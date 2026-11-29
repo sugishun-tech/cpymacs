@@ -3,9 +3,10 @@
 #include <stddef.h>
 #include <stdbool.h>
 #include <sys/types.h>
+#include <signal.h>
 #include <json-c/json.h>
 #define CP_MAX_FRAME (16u*1024u*1024u)
-typedef struct { int fd; pid_t child; char *input; size_t length,capacity,frame_length; } Connection;
+typedef struct { int fd; pid_t child; char *input; size_t length,capacity,frame_length,start; const volatile sig_atomic_t *interrupted; } Connection;
 bool connection_open(Connection *c,const char *socket_path,const char *executable,char **backend_args,int argc);
 json_object *connection_request(Connection *c,json_object *request);
 void connection_close(Connection *c);
@@ -18,5 +19,6 @@ bool jbool(json_object *obj,const char *key,bool fallback);
 json_object *json_field(json_object *obj,const char *key);
 char *protocol_read_line(Connection *c);
 bool protocol_write(int fd,const char *text,size_t n);
+bool protocol_write_line(int fd,const char *text,size_t n);
 int tui_run(Connection *connection, const char *color_policy, const char *cursor_policy, const char *mouse_policy);
 #endif

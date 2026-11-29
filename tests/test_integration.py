@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import errno
 import os
+import random
 from pathlib import Path
 import socket
 import stat
@@ -670,6 +671,33 @@ class EditorTests(unittest.TestCase):
         s.command('call-last-kbd-macro')
         self.assertEqual(s.text(), 'abab')
 
+    def test_macro_failure_stops_before_later_keys_and_repetitions(self):
+        s = self.session('--no-python')
+        s.request('yank_external', text='keep')
+        s.set('')
+        s.keys('C-x', '(', 'C-y', 'C-x', 'C-q', 'C-x', ')')
+        self.assertTrue(s.pane['readonly'])
+        s.command('call-last-kbd-macro', count=5, expected=False)
+        self.assertTrue(s.pane['readonly'])
+        self.assertEqual(s.text(), 'keep')
+
+    def test_macro_cannot_redefine_its_storage_during_playback(self):
+        config = self.config('''from cpymacs import api
+calls = 0
+def redefine(api):
+    global calls
+    calls += 1
+    if calls > 1:
+        api.run_command("start-kbd-macro")
+api.add_command("redefine-macro", redefine)
+api.bind_key("C-c r", "redefine-macro")
+''')
+        s = self.session('--config', config)
+        s.keys('C-x', '(', 'C-c', 'r', 'x', 'C-x', ')')
+        s.command('call-last-kbd-macro', expected=False)
+        self.assertEqual(s.text(), 'x')
+        self.assertIn('during playback', s.state['message'])
+
     def test_filename_completion_keeps_utf8_boundaries(self):
         s = self.session('--no-python')
         for name in ('é-one.txt', 'ê-two.txt'):
@@ -705,6 +733,84 @@ class EditorTests(unittest.TestCase):
         s.request('point', byte='1', expected=False)
         s.request('snapshot', rows='12', expected=False)
         s.request('save', force='yes', expected=False)
+
+    def test_invalid_key_lengths_reject_whole_batch_before_editing(self):
+        s = self.session('--no-python')
+        s.set('safe')
+        for token in ('', 'x' * 81, '日' * 27):
+            with self.subTest(token=token):
+                s.request('keys', keys=['x', token, 'y'], expected=False)
+                self.assertEqual(s.text(), 'safe')
+
+    def test_key_batch_stops_at_detach_and_quit(self):
+        config = self.config('from cpymacs import api\napi.bind_key("C-c d", "detach-client")\n')
+        s = self.session('--config', config)
+        s.keys('C-c', 'd', 'x')
+        self.assertTrue(s.state['detach'])
+        self.assertEqual(s.text(), '')
+        s.keys('C-x', 'C-c', 'x')
+        self.assertTrue(s.state['quit'])
+        self.assertEqual(s.pane['size'], 0)
+
+    def test_pipelined_protocol_frames_cross_read_boundaries(self):
+        requests = [{'op': 'insert', 'text': 'é', 'id': i, 'no_snapshot': True}
+                    for i in range(5000)]
+        requests.append({'op': 'get_text', 'no_snapshot': True})
+        result = subprocess.run(
+            [BINARY, '--batch', '--no-user-config', '--no-python'],
+            input=b''.join(json.dumps(item, ensure_ascii=False).encode() + b'\n'
+                           for item in requests), capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        answers = [json.loads(line) for line in result.stdout.splitlines()]
+        self.assertEqual(len(answers), len(requests))
+        self.assertTrue(all(answer['ok'] for answer in answers))
+        self.assertEqual([answer['id'] for answer in answers[:-1]], list(range(5000)))
+        self.assertEqual(answers[-1]['result'], 'é' * 5000)
+
+    def test_chunked_word_motion_matches_unicode_reference(self):
+        s = self.session('--no-python')
+        text = ('alpha_日本é123 beta\r\n\tZ\u0301_gamma\r delta\n' * 400)
+        s.set(text)
+        offsets = [0]
+        for character in text:
+            offsets.append(offsets[-1] + len(character.encode()))
+        rng = random.Random(20261129)
+        for _ in range(100):
+            start, count = rng.randrange(len(text) + 1), rng.choice((-100000, -100, -9, -1, 0, 1, 9, 100, 100000))
+            expected = start
+            for _ in range(abs(count)):
+                if count > 0:
+                    while expected < len(text) and not text[expected].isalnum():
+                        expected += 1
+                    while expected < len(text) and text[expected].isalnum():
+                        expected += 1
+                    if expected == len(text):
+                        break
+                else:
+                    while expected and not text[expected - 1].isalnum():
+                        expected -= 1
+                    while expected and text[expected - 1].isalnum():
+                        expected -= 1
+                    if not expected:
+                        break
+            s.request('point', byte=offsets[start], no_snapshot=True)
+            s.command('forward-word', count=count)
+            self.assertEqual(s.pane['point'], offsets[expected], (start, count))
+
+    def test_chunked_character_motion_keeps_crlf_and_utf8_together(self):
+        s = self.session('--no-python')
+        text = ('a日\r\n🙂\ré\n' * 700)
+        s.set(text)
+        units = text.replace('\r\n', '\x00')
+        offsets = [0]
+        for character in units:
+            offsets.append(offsets[-1] + (2 if character == '\x00' else len(character.encode())))
+        for start in (0, 1, 1000, len(units)):
+            for count in (-100000, -1000, -9, 0, 9, 1000, 100000):
+                s.request('point', byte=offsets[start], no_snapshot=True)
+                s.command('forward-char', count=count)
+                target = min(max(start + count, 0), len(units))
+                self.assertEqual(s.pane['point'], offsets[target], (start, count))
 
     def test_direct_edits_and_pointer_moves_invalidate_yank_pop(self):
         s = self.session('--no-python')

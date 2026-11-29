@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.4 - 2026-11-29
+
+- Make the native terminal frontend unconditional. Remove the X11 frontend, its build/dependency/test targets, GUI launcher routing, frontend-selection flags, font API/settings and text-scale commands. A positional `nox` is now a filename.
+- Read regular files to EOF, including zero-size procfs files; transfer the read allocation into the piece table without a second whole-file copy.
+- Accelerate repeated-prefix and reverse literal searches, large character/word movement, terminal pane/face rendering, queued protocol framing and JSON-line writes. Preserve UTF-8, CRLF, piece-boundary matching and lexical-cache invalidation.
+- Correct editor-mouse middle-click destinations, cross-pane selection drags and horizontal-wheel/side-button interpretation. Invalidate cached ANSI faces when themes change.
+- Validate complete key batches before editing. Stop queued keys at quit/detach, stop macros at their first failure, and forbid macro redefinition while replaying.
+- Notify text-change hooks after partially completed undo/redo that exhausts history; avoid notifications for zero-count history commands.
+- Preserve pending replies after a client half-closes its write side; enforce limits per frame and stop processing pipelined requests at quit. Reuse the strict JSON parser without accepting malformed raw Unicode escapes.
+- Let idle/partial-frame batch backends stop on SIGTERM/SIGINT while stdin remains open. Reject nonterminal interactive startup before loading configuration and reject conflicting backend modes.
+- Add native, PTY, randomized, file, protocol, Python, sanitizer and installation checks; include reproducible per-workload benchmarks and the 0.2.4 verification record.
+
 ## 0.2.3 - 2026-11-29
 
 - Highlight the current incremental-search match in yellow, other visible matches in purple, and failed queries in red in both frontends. Include Unicode, tabs, overlapping and multiline matches with bounded viewport work.

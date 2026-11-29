@@ -98,8 +98,12 @@ json_object *editor_request(Editor *e,json_object *req) {
         if(!field_type(req,"key",json_type_string,true))return failure("key must be a string");ok=editor_key(e,json_string(req,"key",""));
     }else if(!strcmp(op,"keys")) {
         json_object *keys=json_field(req,"keys");if(!keys || !json_object_is_type(keys,json_type_array) || json_object_array_length(keys)>10000)return failure("keys must be an array of at most 10000 strings");
-        for(size_t i=0;i<json_object_array_length(keys);i++)if(!json_object_is_type(json_object_array_get_idx(keys,i),json_type_string))return failure("Every key must be a string");
-        for(size_t i=0;i<json_object_array_length(keys);i++)if(!editor_key(e,json_object_get_string(json_object_array_get_idx(keys,i))))ok=false;
+        for(size_t i=0;i<json_object_array_length(keys);i++){
+            json_object *key=json_object_array_get_idx(keys,i);
+            if(!json_object_is_type(key,json_type_string))return failure("Every key must be a string");
+            int length=json_object_get_string_len(key);if(length<1 || length>80)return failure("Every key must contain 1 to 80 UTF-8 bytes");
+        }
+        for(size_t i=0;i<json_object_array_length(keys) && !e->quit && !e->detach;i++)if(!editor_key(e,json_object_get_string(json_object_array_get_idx(keys,i))))ok=false;
     }else if(!strcmp(op,"insert")) {
         if(!field_type(req,"text",json_type_string,true))return failure("text must be a string");
         json_object *text=json_field(req,"text");const char *s=json_object_get_string(text);size_t n=(size_t)json_object_get_string_len(text);e->group++;e->last_kind=0;

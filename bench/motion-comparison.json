@@ -1,0 +1,83 @@
+{
+  "runs": 7,
+  "order": "alternating",
+  "compiler": "gcc 14.2.0 -O3 -DNDEBUG -flto -std=c11",
+  "workloads": {
+    "ascii_word_24_mib_ms": "12 forward/backward word traversals over a 1 MiB single ASCII word",
+    "character_48x100000_ms": "24 forward/backward character movements, 100000 code points each"
+  },
+  "medians": {
+    "ascii_word_24_mib_ms": {
+      "before": 893.649126,
+      "after": 59.974123,
+      "speedup": 14.900578471151634
+    },
+    "character_48x100000_ms": {
+      "before": 58.421945,
+      "after": 7.086523,
+      "speedup": 8.244091637041183
+    }
+  },
+  "samples": {
+    "before": [
+      {
+        "ascii_word_24_mib_ms": 923.588241,
+        "character_48x100000_ms": 58.74163
+      },
+      {
+        "ascii_word_24_mib_ms": 894.078039,
+        "character_48x100000_ms": 60.731839
+      },
+      {
+        "ascii_word_24_mib_ms": 867.952005,
+        "character_48x100000_ms": 57.646455
+      },
+      {
+        "ascii_word_24_mib_ms": 893.649126,
+        "character_48x100000_ms": 58.421945
+      },
+      {
+        "ascii_word_24_mib_ms": 876.268827,
+        "character_48x100000_ms": 57.170464
+      },
+      {
+        "ascii_word_24_mib_ms": 860.100942,
+        "character_48x100000_ms": 58.35986
+      },
+      {
+        "ascii_word_24_mib_ms": 917.430569,
+        "character_48x100000_ms": 59.221044
+      }
+    ],
+    "after": [
+      {
+        "ascii_word_24_mib_ms": 59.520287,
+        "character_48x100000_ms": 7.216098
+      },
+      {
+        "ascii_word_24_mib_ms": 58.145709,
+        "character_48x100000_ms": 7.008354
+      },
+      {
+        "ascii_word_24_mib_ms": 60.669964,
+        "character_48x100000_ms": 7.265794
+      },
+      {
+        "ascii_word_24_mib_ms": 58.501077,
+        "character_48x100000_ms": 7.086523
+      },
+      {
+        "ascii_word_24_mib_ms": 61.285225,
+        "character_48x100000_ms": 7.015625
+      },
+      {
+        "ascii_word_24_mib_ms": 59.974123,
+        "character_48x100000_ms": 6.987403
+      },
+      {
+        "ascii_word_24_mib_ms": 61.134146,
+        "character_48x100000_ms": 7.171372
+      }
+    ]
+  }
+}

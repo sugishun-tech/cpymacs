@@ -89,6 +89,7 @@ static unsigned scan(Buffer *b,const char *s,size_t n,unsigned state,json_object
 void editor_lex_invalidate(Buffer *b,size_t at) {
     if(at<b->column_cache.point)b->column_cache.valid=false;
     if(at<b->seek_cache.point)b->seek_cache.valid=false;
+    if(!b->lex_valid)return;
     size_t row=text_line_of(&b->text,at);
     if(b->lex_valid>row+1)b->lex_valid=row+1;
 }

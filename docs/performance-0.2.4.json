@@ -1,0 +1,1475 @@
+{
+  "release": "0.2.4",
+  "baseline": "0.2.3",
+  "date": "2026-11-29",
+  "native": {
+    "schema": 2,
+    "environment": "Linux-6.18.57-x86_64-with-glibc2.41",
+    "compiler": "cc (Debian 14.2.0-19) 14.2.0",
+    "flags": [
+      "-O3",
+      "-DNDEBUG",
+      "-flto",
+      "-std=c11"
+    ],
+    "runs_per_version": 7,
+    "execution_order": "Alternating before/after and after/before within each workload",
+    "conditions": [
+      "Each version uses its own headers and implementation with the same current harness.",
+      "Native search: 8 MiB, 12 searches; cold syntax: 100,000 Python lines, 3 jumps.",
+      "TUI: 3,000 frames at 50x160; a distinct snapshot object on every frame.",
+      "TUI deep-copy and release time are excluded; output is written to /dev/null.",
+      "Motion: 1 MiB ASCII word, 12 forward/back pairs; 100,000-character moves, 24 pairs.",
+      "Open: one 64 MiB ASCII file, reading plus indexing, no plugins/snapshots; warm filesystem cache.",
+      "Open peak_rss_kib measures the whole process, not just the text allocation.",
+      "Storage, native backend and TUI painting are separate workloads.",
+      "No general editor speedup or GNU Emacs comparison is implied."
+    ],
+    "results": {
+      "search_syntax": {
+        "medians": {
+          "forward_miss_ms": {
+            "before": 1.343531,
+            "after": 1.358263,
+            "speedup": 0.9891537942210014
+          },
+          "backward_miss_ms": {
+            "before": 7.759044,
+            "after": 1.631946,
+            "speedup": 4.754473493608245
+          },
+          "reverse_byte_miss_ms": {
+            "before": 7.842208,
+            "after": 1.352043,
+            "speedup": 5.800265228250876
+          },
+          "repeated_forward_ms": {
+            "before": 169.3362,
+            "after": 1.364001,
+            "speedup": 124.14668317691849
+          },
+          "repeated_backward_ms": {
+            "before": 183.052493,
+            "after": 1.664014,
+            "speedup": 110.00658227635103
+          },
+          "syntax_cold_ms": {
+            "before": 50.802566,
+            "after": 50.953064,
+            "speedup": 0.9970463405301789
+          }
+        },
+        "samples": {
+          "before": [
+            {
+              "input_bytes": 8388608,
+              "searches": 12,
+              "forward_miss_ms": 1.343531,
+              "backward_miss_ms": 7.717655,
+              "reverse_byte_miss_ms": 7.78086,
+              "repeated_forward_ms": 168.027265,
+              "repeated_backward_ms": 182.414751,
+              "syntax_rows": 100000,
+              "syntax_cold_jumps": 3,
+              "syntax_cold_ms": 51.848136
+            },
+            {
+              "input_bytes": 8388608,
+              "searches": 12,
+              "forward_miss_ms": 1.68061,
+              "backward_miss_ms": 8.271442,
+              "reverse_byte_miss_ms": 8.046192,
+              "repeated_forward_ms": 170.719405,
+              "repeated_backward_ms": 192.314516,
+              "syntax_rows": 100000,
+              "syntax_cold_jumps": 3,
+              "syntax_cold_ms": 50.431024
+            },
+            {
+              "input_bytes": 8388608,
+              "searches": 12,
+              "forward_miss_ms": 1.338534,
+              "backward_miss_ms": 8.594361,
+              "reverse_byte_miss_ms": 7.903959,
+              "repeated_forward_ms": 169.3362,
+              "repeated_backward_ms": 183.052493,
+              "syntax_rows": 100000,
+              "syntax_cold_jumps": 3,
+              "syntax_cold_ms": 50.404064
+            },
+            {
+              "input_bytes": 8388608,
+              "searches": 12,
+              "forward_miss_ms": 1.332123,
+              "backward_miss_ms": 7.685412,
+              "reverse_byte_miss_ms": 7.718221,
+              "repeated_forward_ms": 169.754265,
+              "repeated_backward_ms": 203.136601,
+              "syntax_rows": 100000,
+              "syntax_cold_jumps": 3,
+              "syntax_cold_ms": 52.293378
+            },
+            {
+              "input_bytes": 8388608,
+              "searches": 12,
+              "forward_miss_ms": 1.321847,
+              "backward_miss_ms": 7.693964,
+              "reverse_byte_miss_ms": 8.624872,
+              "repeated_forward_ms": 171.110784,
+              "repeated_backward_ms": 189.037049,
+              "syntax_rows": 100000,
+              "syntax_cold_jumps": 3,
+              "syntax_cold_ms": 50.802566
+            },
+            {
+              "input_bytes": 8388608,
+              "searches": 12,
+              "forward_miss_ms": 1.351962,
+              "backward_miss_ms": 7.759044,
+              "reverse_byte_miss_ms": 7.842208,
+              "repeated_forward_ms": 167.571537,
+              "repeated_backward_ms": 182.799835,
+              "syntax_rows": 100000,
+              "syntax_cold_jumps": 3,
+              "syntax_cold_ms": 50.081477
+            },
+            {
+              "input_bytes": 8388608,
+              "searches": 12,
+              "forward_miss_ms": 1.518685,
+              "backward_miss_ms": 7.764271,
+              "reverse_byte_miss_ms": 7.780895,
+              "repeated_forward_ms": 167.502182,
+              "repeated_backward_ms": 182.994079,
+              "syntax_rows": 100000,
+              "syntax_cold_jumps": 3,
+              "syntax_cold_ms": 51.875287
+            }
+          ],
+          "after": [
+            {
+              "input_bytes": 8388608,
+              "searches": 12,
+              "forward_miss_ms": 1.468249,
+              "backward_miss_ms": 1.675021,
+              "reverse_byte_miss_ms": 1.453647,
+              "repeated_forward_ms": 1.365944,
+              "repeated_backward_ms": 1.702243,
+              "syntax_rows": 100000,
+              "syntax_cold_jumps": 3,
+              "syntax_cold_ms": 51.864962
+            },
+            {
+              "input_bytes": 8388608,
+              "searches": 12,
+              "forward_miss_ms": 1.358263,
+              "backward_miss_ms": 1.587129,
+              "reverse_byte_miss_ms": 1.349941,
+              "repeated_forward_ms": 1.394197,
+              "repeated_backward_ms": 1.644746,
+              "syntax_rows": 100000,
+              "syntax_cold_jumps": 3,
+              "syntax_cold_ms": 50.953064
+            },
+            {
+              "input_bytes": 8388608,
+              "searches": 12,
+              "forward_miss_ms": 1.525034,
+              "backward_miss_ms": 1.631946,
+              "reverse_byte_miss_ms": 1.352043,
+              "repeated_forward_ms": 1.364001,
+              "repeated_backward_ms": 1.642061,
+              "syntax_rows": 100000,
+              "syntax_cold_jumps": 3,
+              "syntax_cold_ms": 51.151783
+            },
+            {
+              "input_bytes": 8388608,
+              "searches": 12,
+              "forward_miss_ms": 1.341857,
+              "backward_miss_ms": 1.743945,
+              "reverse_byte_miss_ms": 1.335919,
+              "repeated_forward_ms": 1.361437,
+              "repeated_backward_ms": 1.733759,
+              "syntax_rows": 100000,
+              "syntax_cold_jumps": 3,
+              "syntax_cold_ms": 50.663136
+            },
+            {
+              "input_bytes": 8388608,
+              "searches": 12,
+              "forward_miss_ms": 1.347906,
+              "backward_miss_ms": 1.666618,
+              "reverse_byte_miss_ms": 1.369049,
+              "repeated_forward_ms": 1.355878,
+              "repeated_backward_ms": 1.651475,
+              "syntax_rows": 100000,
+              "syntax_cold_jumps": 3,
+              "syntax_cold_ms": 51.905292
+            },
+            {
+              "input_bytes": 8388608,
+              "searches": 12,
+              "forward_miss_ms": 1.355428,
+              "backward_miss_ms": 1.617384,
+              "reverse_byte_miss_ms": 1.338753,
+              "repeated_forward_ms": 1.353294,
+              "repeated_backward_ms": 1.664014,
+              "syntax_rows": 100000,
+              "syntax_cold_jumps": 3,
+              "syntax_cold_ms": 50.073655
+            },
+            {
+              "input_bytes": 8388608,
+              "searches": 12,
+              "forward_miss_ms": 1.358412,
+              "backward_miss_ms": 1.625346,
+              "reverse_byte_miss_ms": 1.44292,
+              "repeated_forward_ms": 1.392804,
+              "repeated_backward_ms": 1.874903,
+              "syntax_rows": 100000,
+              "syntax_cold_jumps": 3,
+              "syntax_cold_ms": 50.936719
+            }
+          ]
+        }
+      },
+      "backend": {
+        "medians": {
+          "one_byte_search_40_ms": {
+            "before": 2.255538,
+            "after": 2.205892,
+            "speedup": 1.0225060882400407
+          },
+          "ascii_column_scan_30_ms": {
+            "before": 38.673901,
+            "after": 39.367569,
+            "speedup": 0.9823797095522967
+          },
+          "set_text_one_byte_change_20_ms": {
+            "before": 10.418481,
+            "after": 10.574596,
+            "speedup": 0.9852367882423121
+          }
+        },
+        "samples": {
+          "before": [
+            {
+              "one_byte_search_40_ms": 2.161195,
+              "ascii_column_scan_30_ms": 38.673901,
+              "set_text_one_byte_change_20_ms": 10.357769,
+              "bytes": 4194304
+            },
+            {
+              "one_byte_search_40_ms": 2.312254,
+              "ascii_column_scan_30_ms": 39.344985,
+              "set_text_one_byte_change_20_ms": 53.46651,
+              "bytes": 4194304
+            },
+            {
+              "one_byte_search_40_ms": 2.255538,
+              "ascii_column_scan_30_ms": 39.095308,
+              "set_text_one_byte_change_20_ms": 10.463939,
+              "bytes": 4194304
+            },
+            {
+              "one_byte_search_40_ms": 2.153854,
+              "ascii_column_scan_30_ms": 38.397644,
+              "set_text_one_byte_change_20_ms": 10.414635,
+              "bytes": 4194304
+            },
+            {
+              "one_byte_search_40_ms": 2.140494,
+              "ascii_column_scan_30_ms": 39.329382,
+              "set_text_one_byte_change_20_ms": 10.551352,
+              "bytes": 4194304
+            },
+            {
+              "one_byte_search_40_ms": 2.404353,
+              "ascii_column_scan_30_ms": 38.553659,
+              "set_text_one_byte_change_20_ms": 10.355144,
+              "bytes": 4194304
+            },
+            {
+              "one_byte_search_40_ms": 2.473267,
+              "ascii_column_scan_30_ms": 38.664116,
+              "set_text_one_byte_change_20_ms": 10.418481,
+              "bytes": 4194304
+            }
+          ],
+          "after": [
+            {
+              "one_byte_search_40_ms": 2.448449,
+              "ascii_column_scan_30_ms": 39.367569,
+              "set_text_one_byte_change_20_ms": 10.485412,
+              "bytes": 4194304
+            },
+            {
+              "one_byte_search_40_ms": 2.135126,
+              "ascii_column_scan_30_ms": 39.349772,
+              "set_text_one_byte_change_20_ms": 10.915692,
+              "bytes": 4194304
+            },
+            {
+              "one_byte_search_40_ms": 2.134895,
+              "ascii_column_scan_30_ms": 40.471648,
+              "set_text_one_byte_change_20_ms": 10.661487,
+              "bytes": 4194304
+            },
+            {
+              "one_byte_search_40_ms": 2.23011,
+              "ascii_column_scan_30_ms": 39.648583,
+              "set_text_one_byte_change_20_ms": 10.370018,
+              "bytes": 4194304
+            },
+            {
+              "one_byte_search_40_ms": 2.205892,
+              "ascii_column_scan_30_ms": 38.704548,
+              "set_text_one_byte_change_20_ms": 10.526605,
+              "bytes": 4194304
+            },
+            {
+              "one_byte_search_40_ms": 2.324812,
+              "ascii_column_scan_30_ms": 38.837358,
+              "set_text_one_byte_change_20_ms": 10.637872,
+              "bytes": 4194304
+            },
+            {
+              "one_byte_search_40_ms": 2.119543,
+              "ascii_column_scan_30_ms": 39.389542,
+              "set_text_one_byte_change_20_ms": 10.574596,
+              "bytes": 4194304
+            }
+          ]
+        }
+      },
+      "text": {
+        "medians": {
+          "load_seconds": {
+            "before": 0.04441662,
+            "after": 0.033530039,
+            "speedup": 1.3246814296875706
+          },
+          "edit_pair_microseconds": {
+            "before": 2.005297,
+            "after": 1.858532,
+            "speedup": 1.0789682394491997
+          },
+          "seek_pair_microseconds": {
+            "before": 1.094682,
+            "after": 1.07953,
+            "speedup": 1.0140357377747722
+          },
+          "typing_microseconds_per_character": {
+            "before": 0.078737,
+            "after": 0.079264,
+            "speedup": 0.9933513322567622
+          },
+          "stream_to_dev_null_seconds": {
+            "before": 0.005641537,
+            "after": 0.005876592,
+            "speedup": 0.9600014770465604
+          },
+          "utf8_validation_seconds": {
+            "before": 0.004852716,
+            "after": 0.004971965,
+            "speedup": 0.9760157201428409
+          },
+          "dense_insert_4095_seconds": {
+            "before": 0.000795924,
+            "after": 0.000812248,
+            "speedup": 0.9799026898188731
+          },
+          "dense_read_seconds": {
+            "before": 0.000985269,
+            "after": 0.00101226,
+            "speedup": 0.9733359018433998
+          },
+          "peak_rss_kib": {
+            "before": 132992,
+            "after": 132992,
+            "ratio": 1.0
+          }
+        },
+        "samples": {
+          "before": [
+            {
+              "benchmark": "native piece table only; not editor or disk latency",
+              "input_bytes": 67108864,
+              "edit_pairs": 20000,
+              "seek_pairs": 20000,
+              "typed_characters": 100000,
+              "load_seconds": 0.177364449,
+              "edit_pair_microseconds": 2.001156,
+              "seek_pair_microseconds": 1.093145,
+              "typing_microseconds_per_character": 0.079017,
+              "stream_to_dev_null_seconds": 0.005615618,
+              "utf8_validation_seconds": 0.004813813,
+              "dense_insert_4095_seconds": 0.000787992,
+              "dense_read_operations": 48200,
+              "dense_read_seconds": 0.001059752,
+              "peak_rss_kib": 132992,
+              "checksum": 675817772900
+            },
+            {
+              "benchmark": "native piece table only; not editor or disk latency",
+              "input_bytes": 67108864,
+              "edit_pairs": 20000,
+              "seek_pairs": 20000,
+              "typed_characters": 100000,
+              "load_seconds": 0.04441662,
+              "edit_pair_microseconds": 2.288557,
+              "seek_pair_microseconds": 1.135498,
+              "typing_microseconds_per_character": 0.078737,
+              "stream_to_dev_null_seconds": 0.006487266,
+              "utf8_validation_seconds": 0.004845785,
+              "dense_insert_4095_seconds": 0.000795924,
+              "dense_read_operations": 48200,
+              "dense_read_seconds": 0.000985269,
+              "peak_rss_kib": 132992,
+              "checksum": 675817772900
+            },
+            {
+              "benchmark": "native piece table only; not editor or disk latency",
+              "input_bytes": 67108864,
+              "edit_pairs": 20000,
+              "seek_pairs": 20000,
+              "typed_characters": 100000,
+              "load_seconds": 0.040984221,
+              "edit_pair_microseconds": 2.005297,
+              "seek_pair_microseconds": 1.094682,
+              "typing_microseconds_per_character": 0.078477,
+              "stream_to_dev_null_seconds": 0.005789501,
+              "utf8_validation_seconds": 0.005099759,
+              "dense_insert_4095_seconds": 0.000802563,
+              "dense_read_operations": 48200,
+              "dense_read_seconds": 0.00099872,
+              "peak_rss_kib": 132992,
+              "checksum": 675817772900
+            },
+            {
+              "benchmark": "native piece table only; not editor or disk latency",
+              "input_bytes": 67108864,
+              "edit_pairs": 20000,
+              "seek_pairs": 20000,
+              "typed_characters": 100000,
+              "load_seconds": 0.040006513,
+              "edit_pair_microseconds": 1.993381,
+              "seek_pair_microseconds": 1.271379,
+              "typing_microseconds_per_character": 0.079359,
+              "stream_to_dev_null_seconds": 0.006005157,
+              "utf8_validation_seconds": 0.004852716,
+              "dense_insert_4095_seconds": 0.000828332,
+              "dense_read_operations": 48200,
+              "dense_read_seconds": 0.000963266,
+              "peak_rss_kib": 132992,
+              "checksum": 675817772900
+            },
+            {
+              "benchmark": "native piece table only; not editor or disk latency",
+              "input_bytes": 67108864,
+              "edit_pairs": 20000,
+              "seek_pairs": 20000,
+              "typed_characters": 100000,
+              "load_seconds": 0.040374909,
+              "edit_pair_microseconds": 2.042615,
+              "seek_pair_microseconds": 1.110681,
+              "typing_microseconds_per_character": 0.07869,
+              "stream_to_dev_null_seconds": 0.005641537,
+              "utf8_validation_seconds": 0.004877432,
+              "dense_insert_4095_seconds": 0.000835773,
+              "dense_read_operations": 48200,
+              "dense_read_seconds": 0.000971969,
+              "peak_rss_kib": 132992,
+              "checksum": 675817772900
+            },
+            {
+              "benchmark": "native piece table only; not editor or disk latency",
+              "input_bytes": 67108864,
+              "edit_pairs": 20000,
+              "seek_pairs": 20000,
+              "typed_characters": 100000,
+              "load_seconds": 0.05554486,
+              "edit_pair_microseconds": 2.176445,
+              "seek_pair_microseconds": 1.066274,
+              "typing_microseconds_per_character": 0.079595,
+              "stream_to_dev_null_seconds": 0.005331208,
+              "utf8_validation_seconds": 0.004886146,
+              "dense_insert_4095_seconds": 0.000793991,
+              "dense_read_operations": 48200,
+              "dense_read_seconds": 0.001016727,
+              "peak_rss_kib": 132992,
+              "checksum": 675817772900
+            },
+            {
+              "benchmark": "native piece table only; not editor or disk latency",
+              "input_bytes": 67108864,
+              "edit_pairs": 20000,
+              "seek_pairs": 20000,
+              "typed_characters": 100000,
+              "load_seconds": 0.045554939,
+              "edit_pair_microseconds": 1.988654,
+              "seek_pair_microseconds": 1.046447,
+              "typing_microseconds_per_character": 0.078571,
+              "stream_to_dev_null_seconds": 0.005260752,
+              "utf8_validation_seconds": 0.004842109,
+              "dense_insert_4095_seconds": 0.000795743,
+              "dense_read_operations": 48200,
+              "dense_read_seconds": 0.000970477,
+              "peak_rss_kib": 132992,
+              "checksum": 675817772900
+            }
+          ],
+          "after": [
+            {
+              "benchmark": "native piece table only; not editor or disk latency",
+              "input_bytes": 67108864,
+              "edit_pairs": 20000,
+              "seek_pairs": 20000,
+              "typed_characters": 100000,
+              "load_seconds": 0.165562091,
+              "edit_pair_microseconds": 1.852409,
+              "seek_pair_microseconds": 1.07953,
+              "typing_microseconds_per_character": 0.082211,
+              "stream_to_dev_null_seconds": 0.005567696,
+              "utf8_validation_seconds": 0.004799665,
+              "dense_insert_4095_seconds": 0.000796985,
+              "dense_read_operations": 48200,
+              "dense_read_seconds": 0.00101226,
+              "peak_rss_kib": 132992,
+              "checksum": 675817772900
+            },
+            {
+              "benchmark": "native piece table only; not editor or disk latency",
+              "input_bytes": 67108864,
+              "edit_pairs": 20000,
+              "seek_pairs": 20000,
+              "typed_characters": 100000,
+              "load_seconds": 0.176282535,
+              "edit_pair_microseconds": 2.102128,
+              "seek_pair_microseconds": 1.116247,
+              "typing_microseconds_per_character": 0.086256,
+              "stream_to_dev_null_seconds": 0.00613921,
+              "utf8_validation_seconds": 0.00508085,
+              "dense_insert_4095_seconds": 0.000812248,
+              "dense_read_operations": 48200,
+              "dense_read_seconds": 0.001120874,
+              "peak_rss_kib": 132992,
+              "checksum": 675817772900
+            },
+            {
+              "benchmark": "native piece table only; not editor or disk latency",
+              "input_bytes": 67108864,
+              "edit_pairs": 20000,
+              "seek_pairs": 20000,
+              "typed_characters": 100000,
+              "load_seconds": 0.033530039,
+              "edit_pair_microseconds": 1.85337,
+              "seek_pair_microseconds": 1.005274,
+              "typing_microseconds_per_character": 0.079264,
+              "stream_to_dev_null_seconds": 0.005876592,
+              "utf8_validation_seconds": 0.004987739,
+              "dense_insert_4095_seconds": 0.000937777,
+              "dense_read_operations": 48200,
+              "dense_read_seconds": 0.001046242,
+              "peak_rss_kib": 132992,
+              "checksum": 675817772900
+            },
+            {
+              "benchmark": "native piece table only; not editor or disk latency",
+              "input_bytes": 67108864,
+              "edit_pairs": 20000,
+              "seek_pairs": 20000,
+              "typed_characters": 100000,
+              "load_seconds": 0.03127184,
+              "edit_pair_microseconds": 1.867565,
+              "seek_pair_microseconds": 1.091443,
+              "typing_microseconds_per_character": 0.078522,
+              "stream_to_dev_null_seconds": 0.00548406,
+              "utf8_validation_seconds": 0.004823191,
+              "dense_insert_4095_seconds": 0.000775382,
+              "dense_read_operations": 48200,
+              "dense_read_seconds": 0.001010077,
+              "peak_rss_kib": 132992,
+              "checksum": 675817772900
+            },
+            {
+              "benchmark": "native piece table only; not editor or disk latency",
+              "input_bytes": 67108864,
+              "edit_pairs": 20000,
+              "seek_pairs": 20000,
+              "typed_characters": 100000,
+              "load_seconds": 0.031011456,
+              "edit_pair_microseconds": 1.849507,
+              "seek_pair_microseconds": 1.052799,
+              "typing_microseconds_per_character": 0.078463,
+              "stream_to_dev_null_seconds": 0.006001341,
+              "utf8_validation_seconds": 0.004858303,
+              "dense_insert_4095_seconds": 0.000811607,
+              "dense_read_operations": 48200,
+              "dense_read_seconds": 0.00099947,
+              "peak_rss_kib": 132992,
+              "checksum": 675817772900
+            },
+            {
+              "benchmark": "native piece table only; not editor or disk latency",
+              "input_bytes": 67108864,
+              "edit_pairs": 20000,
+              "seek_pairs": 20000,
+              "typed_characters": 100000,
+              "load_seconds": 0.033926137,
+              "edit_pair_microseconds": 1.884559,
+              "seek_pair_microseconds": 1.187329,
+              "typing_microseconds_per_character": 0.082165,
+              "stream_to_dev_null_seconds": 0.008817338,
+              "utf8_validation_seconds": 0.004971965,
+              "dense_insert_4095_seconds": 0.000826008,
+              "dense_read_operations": 48200,
+              "dense_read_seconds": 0.00102562,
+              "peak_rss_kib": 132992,
+              "checksum": 675817772900
+            },
+            {
+              "benchmark": "native piece table only; not editor or disk latency",
+              "input_bytes": 67108864,
+              "edit_pairs": 20000,
+              "seek_pairs": 20000,
+              "typed_characters": 100000,
+              "load_seconds": 0.032178841,
+              "edit_pair_microseconds": 1.858532,
+              "seek_pair_microseconds": 1.060648,
+              "typing_microseconds_per_character": 0.078974,
+              "stream_to_dev_null_seconds": 0.005809232,
+              "utf8_validation_seconds": 0.005130175,
+              "dense_insert_4095_seconds": 0.000880131,
+              "dense_read_operations": 48200,
+              "dense_read_seconds": 0.000958368,
+              "peak_rss_kib": 132992,
+              "checksum": 675817772900
+            }
+          ]
+        }
+      },
+      "motion": {
+        "medians": {
+          "ascii_word_24_mib_ms": {
+            "before": 879.093336,
+            "after": 61.23202,
+            "speedup": 14.356758702391332
+          },
+          "character_48x100000_ms": {
+            "before": 57.873026,
+            "after": 7.089814,
+            "speedup": 8.162841225453871
+          }
+        },
+        "samples": {
+          "before": [
+            {
+              "ascii_word_24_mib_ms": 859.071965,
+              "character_48x100000_ms": 57.563236
+            },
+            {
+              "ascii_word_24_mib_ms": 879.093336,
+              "character_48x100000_ms": 57.497777
+            },
+            {
+              "ascii_word_24_mib_ms": 875.515464,
+              "character_48x100000_ms": 57.600412
+            },
+            {
+              "ascii_word_24_mib_ms": 927.513658,
+              "character_48x100000_ms": 58.559473
+            },
+            {
+              "ascii_word_24_mib_ms": 898.433381,
+              "character_48x100000_ms": 59.213232
+            },
+            {
+              "ascii_word_24_mib_ms": 879.308934,
+              "character_48x100000_ms": 57.873026
+            },
+            {
+              "ascii_word_24_mib_ms": 864.852884,
+              "character_48x100000_ms": 58.37785
+            }
+          ],
+          "after": [
+            {
+              "ascii_word_24_mib_ms": 59.257686,
+              "character_48x100000_ms": 7.045607
+            },
+            {
+              "ascii_word_24_mib_ms": 61.069104,
+              "character_48x100000_ms": 7.214712
+            },
+            {
+              "ascii_word_24_mib_ms": 62.007672,
+              "character_48x100000_ms": 7.495146
+            },
+            {
+              "ascii_word_24_mib_ms": 61.23202,
+              "character_48x100000_ms": 7.089814
+            },
+            {
+              "ascii_word_24_mib_ms": 60.920903,
+              "character_48x100000_ms": 7.353885
+            },
+            {
+              "ascii_word_24_mib_ms": 62.007556,
+              "character_48x100000_ms": 7.014792
+            },
+            {
+              "ascii_word_24_mib_ms": 62.516415,
+              "character_48x100000_ms": 6.799548
+            }
+          ]
+        }
+      },
+      "tui": {
+        "medians": {
+          "seconds": {
+            "before": 0.050029574,
+            "after": 0.034671469,
+            "speedup": 1.442960896753466
+          }
+        },
+        "samples": {
+          "before": [
+            {
+              "benchmark": "tui-render",
+              "frames": 3000,
+              "rows": 50,
+              "cols": 160,
+              "distinct_snapshots": true,
+              "syntax_spans": false,
+              "seconds": 0.047737613
+            },
+            {
+              "benchmark": "tui-render",
+              "frames": 3000,
+              "rows": 50,
+              "cols": 160,
+              "distinct_snapshots": true,
+              "syntax_spans": false,
+              "seconds": 0.049348172
+            },
+            {
+              "benchmark": "tui-render",
+              "frames": 3000,
+              "rows": 50,
+              "cols": 160,
+              "distinct_snapshots": true,
+              "syntax_spans": false,
+              "seconds": 0.050029574
+            },
+            {
+              "benchmark": "tui-render",
+              "frames": 3000,
+              "rows": 50,
+              "cols": 160,
+              "distinct_snapshots": true,
+              "syntax_spans": false,
+              "seconds": 0.049857435
+            },
+            {
+              "benchmark": "tui-render",
+              "frames": 3000,
+              "rows": 50,
+              "cols": 160,
+              "distinct_snapshots": true,
+              "syntax_spans": false,
+              "seconds": 0.051181082
+            },
+            {
+              "benchmark": "tui-render",
+              "frames": 3000,
+              "rows": 50,
+              "cols": 160,
+              "distinct_snapshots": true,
+              "syntax_spans": false,
+              "seconds": 0.051607146
+            },
+            {
+              "benchmark": "tui-render",
+              "frames": 3000,
+              "rows": 50,
+              "cols": 160,
+              "distinct_snapshots": true,
+              "syntax_spans": false,
+              "seconds": 0.050238472
+            }
+          ],
+          "after": [
+            {
+              "benchmark": "tui-render",
+              "frames": 3000,
+              "rows": 50,
+              "cols": 160,
+              "distinct_snapshots": true,
+              "syntax_spans": false,
+              "seconds": 0.035274473
+            },
+            {
+              "benchmark": "tui-render",
+              "frames": 3000,
+              "rows": 50,
+              "cols": 160,
+              "distinct_snapshots": true,
+              "syntax_spans": false,
+              "seconds": 0.045554292
+            },
+            {
+              "benchmark": "tui-render",
+              "frames": 3000,
+              "rows": 50,
+              "cols": 160,
+              "distinct_snapshots": true,
+              "syntax_spans": false,
+              "seconds": 0.03232643
+            },
+            {
+              "benchmark": "tui-render",
+              "frames": 3000,
+              "rows": 50,
+              "cols": 160,
+              "distinct_snapshots": true,
+              "syntax_spans": false,
+              "seconds": 0.03487512
+            },
+            {
+              "benchmark": "tui-render",
+              "frames": 3000,
+              "rows": 50,
+              "cols": 160,
+              "distinct_snapshots": true,
+              "syntax_spans": false,
+              "seconds": 0.033070295
+            },
+            {
+              "benchmark": "tui-render",
+              "frames": 3000,
+              "rows": 50,
+              "cols": 160,
+              "distinct_snapshots": true,
+              "syntax_spans": false,
+              "seconds": 0.034671469
+            },
+            {
+              "benchmark": "tui-render",
+              "frames": 3000,
+              "rows": 50,
+              "cols": 160,
+              "distinct_snapshots": true,
+              "syntax_spans": false,
+              "seconds": 0.033200786
+            }
+          ]
+        }
+      },
+      "tui_syntax": {
+        "medians": {
+          "seconds": {
+            "before": 0.186308275,
+            "after": 0.153607894,
+            "speedup": 1.2128821647668706
+          }
+        },
+        "samples": {
+          "before": [
+            {
+              "benchmark": "tui-render",
+              "frames": 3000,
+              "rows": 50,
+              "cols": 160,
+              "distinct_snapshots": true,
+              "syntax_spans": true,
+              "seconds": 0.185940675
+            },
+            {
+              "benchmark": "tui-render",
+              "frames": 3000,
+              "rows": 50,
+              "cols": 160,
+              "distinct_snapshots": true,
+              "syntax_spans": true,
+              "seconds": 0.191005884
+            },
+            {
+              "benchmark": "tui-render",
+              "frames": 3000,
+              "rows": 50,
+              "cols": 160,
+              "distinct_snapshots": true,
+              "syntax_spans": true,
+              "seconds": 0.186308275
+            },
+            {
+              "benchmark": "tui-render",
+              "frames": 3000,
+              "rows": 50,
+              "cols": 160,
+              "distinct_snapshots": true,
+              "syntax_spans": true,
+              "seconds": 0.184135995
+            },
+            {
+              "benchmark": "tui-render",
+              "frames": 3000,
+              "rows": 50,
+              "cols": 160,
+              "distinct_snapshots": true,
+              "syntax_spans": true,
+              "seconds": 0.194659151
+            },
+            {
+              "benchmark": "tui-render",
+              "frames": 3000,
+              "rows": 50,
+              "cols": 160,
+              "distinct_snapshots": true,
+              "syntax_spans": true,
+              "seconds": 0.182156486
+            },
+            {
+              "benchmark": "tui-render",
+              "frames": 3000,
+              "rows": 50,
+              "cols": 160,
+              "distinct_snapshots": true,
+              "syntax_spans": true,
+              "seconds": 0.190356948
+            }
+          ],
+          "after": [
+            {
+              "benchmark": "tui-render",
+              "frames": 3000,
+              "rows": 50,
+              "cols": 160,
+              "distinct_snapshots": true,
+              "syntax_spans": true,
+              "seconds": 0.191568618
+            },
+            {
+              "benchmark": "tui-render",
+              "frames": 3000,
+              "rows": 50,
+              "cols": 160,
+              "distinct_snapshots": true,
+              "syntax_spans": true,
+              "seconds": 0.156712626
+            },
+            {
+              "benchmark": "tui-render",
+              "frames": 3000,
+              "rows": 50,
+              "cols": 160,
+              "distinct_snapshots": true,
+              "syntax_spans": true,
+              "seconds": 0.153425801
+            },
+            {
+              "benchmark": "tui-render",
+              "frames": 3000,
+              "rows": 50,
+              "cols": 160,
+              "distinct_snapshots": true,
+              "syntax_spans": true,
+              "seconds": 0.15950137
+            },
+            {
+              "benchmark": "tui-render",
+              "frames": 3000,
+              "rows": 50,
+              "cols": 160,
+              "distinct_snapshots": true,
+              "syntax_spans": true,
+              "seconds": 0.151384914
+            },
+            {
+              "benchmark": "tui-render",
+              "frames": 3000,
+              "rows": 50,
+              "cols": 160,
+              "distinct_snapshots": true,
+              "syntax_spans": true,
+              "seconds": 0.153607894
+            },
+            {
+              "benchmark": "tui-render",
+              "frames": 3000,
+              "rows": 50,
+              "cols": 160,
+              "distinct_snapshots": true,
+              "syntax_spans": true,
+              "seconds": 0.151954624
+            }
+          ]
+        }
+      },
+      "open": {
+        "medians": {
+          "open_ms": {
+            "before": 270.806298,
+            "after": 90.409305,
+            "speedup": 2.995336575145667
+          },
+          "peak_rss_kib": {
+            "before": 137600,
+            "after": 72064,
+            "ratio": 1.9094138543516874
+          }
+        },
+        "samples": {
+          "before": [
+            {
+              "input_bytes": 67108864,
+              "open_ms": 303.35752,
+              "peak_rss_kib": 137600
+            },
+            {
+              "input_bytes": 67108864,
+              "open_ms": 401.741679,
+              "peak_rss_kib": 137600
+            },
+            {
+              "input_bytes": 67108864,
+              "open_ms": 270.806298,
+              "peak_rss_kib": 137600
+            },
+            {
+              "input_bytes": 67108864,
+              "open_ms": 406.442816,
+              "peak_rss_kib": 137600
+            },
+            {
+              "input_bytes": 67108864,
+              "open_ms": 128.893625,
+              "peak_rss_kib": 137600
+            },
+            {
+              "input_bytes": 67108864,
+              "open_ms": 122.264935,
+              "peak_rss_kib": 137600
+            },
+            {
+              "input_bytes": 67108864,
+              "open_ms": 115.738771,
+              "peak_rss_kib": 137600
+            }
+          ],
+          "after": [
+            {
+              "input_bytes": 67108864,
+              "open_ms": 128.823178,
+              "peak_rss_kib": 72064
+            },
+            {
+              "input_bytes": 67108864,
+              "open_ms": 166.378935,
+              "peak_rss_kib": 72064
+            },
+            {
+              "input_bytes": 67108864,
+              "open_ms": 90.409305,
+              "peak_rss_kib": 72064
+            },
+            {
+              "input_bytes": 67108864,
+              "open_ms": 149.831593,
+              "peak_rss_kib": 72064
+            },
+            {
+              "input_bytes": 67108864,
+              "open_ms": 90.079627,
+              "peak_rss_kib": 72064
+            },
+            {
+              "input_bytes": 67108864,
+              "open_ms": 89.839905,
+              "peak_rss_kib": 72064
+            },
+            {
+              "input_bytes": 67108864,
+              "open_ms": 84.033298,
+              "peak_rss_kib": 72064
+            }
+          ]
+        }
+      }
+    }
+  },
+  "protocol": {
+    "environment": "Linux-6.18.57-x86_64-with-glibc2.41",
+    "samples": 7,
+    "conditions": "40x120 viewport; 300 key requests per run; same host and inputs",
+    "results": {
+      "1_MiB": {
+        "runs": {
+          "before": [
+            {
+              "file_bytes": 1048576,
+              "iterations": 300,
+              "viewport_rows": 40,
+              "viewport_columns": 120,
+              "open_seconds_excluding_startup": 0.0022707420012011426,
+              "median_key_roundtrip_ms": 0.166837,
+              "p95_key_roundtrip_ms": 0.290038,
+              "mean_response_bytes": 5624.2266666666665,
+              "includes": "Python driver serialization/parsing, local pipe IPC, native editing and viewport generation; excludes display painting"
+            },
+            {
+              "file_bytes": 1048576,
+              "iterations": 300,
+              "viewport_rows": 40,
+              "viewport_columns": 120,
+              "open_seconds_excluding_startup": 0.0022738869993190747,
+              "median_key_roundtrip_ms": 0.159972,
+              "p95_key_roundtrip_ms": 0.743353,
+              "mean_response_bytes": 5624.2266666666665,
+              "includes": "Python driver serialization/parsing, local pipe IPC, native editing and viewport generation; excludes display painting"
+            },
+            {
+              "file_bytes": 1048576,
+              "iterations": 300,
+              "viewport_rows": 40,
+              "viewport_columns": 120,
+              "open_seconds_excluding_startup": 0.0024305639999511186,
+              "median_key_roundtrip_ms": 0.1591105,
+              "p95_key_roundtrip_ms": 0.259362,
+              "mean_response_bytes": 5624.2266666666665,
+              "includes": "Python driver serialization/parsing, local pipe IPC, native editing and viewport generation; excludes display painting"
+            },
+            {
+              "file_bytes": 1048576,
+              "iterations": 300,
+              "viewport_rows": 40,
+              "viewport_columns": 120,
+              "open_seconds_excluding_startup": 0.0021156469993002247,
+              "median_key_roundtrip_ms": 0.1632115,
+              "p95_key_roundtrip_ms": 0.267745,
+              "mean_response_bytes": 5624.2266666666665,
+              "includes": "Python driver serialization/parsing, local pipe IPC, native editing and viewport generation; excludes display painting"
+            },
+            {
+              "file_bytes": 1048576,
+              "iterations": 300,
+              "viewport_rows": 40,
+              "viewport_columns": 120,
+              "open_seconds_excluding_startup": 0.0021490580002136994,
+              "median_key_roundtrip_ms": 0.2092115,
+              "p95_key_roundtrip_ms": 0.262136,
+              "mean_response_bytes": 5624.2266666666665,
+              "includes": "Python driver serialization/parsing, local pipe IPC, native editing and viewport generation; excludes display painting"
+            },
+            {
+              "file_bytes": 1048576,
+              "iterations": 300,
+              "viewport_rows": 40,
+              "viewport_columns": 120,
+              "open_seconds_excluding_startup": 0.0021333940003387397,
+              "median_key_roundtrip_ms": 0.173036,
+              "p95_key_roundtrip_ms": 0.282897,
+              "mean_response_bytes": 5624.2266666666665,
+              "includes": "Python driver serialization/parsing, local pipe IPC, native editing and viewport generation; excludes display painting"
+            },
+            {
+              "file_bytes": 1048576,
+              "iterations": 300,
+              "viewport_rows": 40,
+              "viewport_columns": 120,
+              "open_seconds_excluding_startup": 0.0022679169996990822,
+              "median_key_roundtrip_ms": 0.2279695,
+              "p95_key_roundtrip_ms": 0.368738,
+              "mean_response_bytes": 5624.2266666666665,
+              "includes": "Python driver serialization/parsing, local pipe IPC, native editing and viewport generation; excludes display painting"
+            }
+          ],
+          "after": [
+            {
+              "file_bytes": 1048576,
+              "iterations": 300,
+              "viewport_rows": 40,
+              "viewport_columns": 120,
+              "open_seconds_excluding_startup": 0.0017704760011838516,
+              "median_key_roundtrip_ms": 0.16208,
+              "p95_key_roundtrip_ms": 0.262347,
+              "mean_response_bytes": 5590.203333333333,
+              "includes": "Python driver serialization/parsing, local pipe IPC, native editing and viewport generation; excludes display painting"
+            },
+            {
+              "file_bytes": 1048576,
+              "iterations": 300,
+              "viewport_rows": 40,
+              "viewport_columns": 120,
+              "open_seconds_excluding_startup": 0.0018864210014726268,
+              "median_key_roundtrip_ms": 0.1623855,
+              "p95_key_roundtrip_ms": 0.267835,
+              "mean_response_bytes": 5590.203333333333,
+              "includes": "Python driver serialization/parsing, local pipe IPC, native editing and viewport generation; excludes display painting"
+            },
+            {
+              "file_bytes": 1048576,
+              "iterations": 300,
+              "viewport_rows": 40,
+              "viewport_columns": 120,
+              "open_seconds_excluding_startup": 0.0022036609989299905,
+              "median_key_roundtrip_ms": 0.16868,
+              "p95_key_roundtrip_ms": 0.339383,
+              "mean_response_bytes": 5590.203333333333,
+              "includes": "Python driver serialization/parsing, local pipe IPC, native editing and viewport generation; excludes display painting"
+            },
+            {
+              "file_bytes": 1048576,
+              "iterations": 300,
+              "viewport_rows": 40,
+              "viewport_columns": 120,
+              "open_seconds_excluding_startup": 0.0018733120014076121,
+              "median_key_roundtrip_ms": 0.164048,
+              "p95_key_roundtrip_ms": 0.28486,
+              "mean_response_bytes": 5590.203333333333,
+              "includes": "Python driver serialization/parsing, local pipe IPC, native editing and viewport generation; excludes display painting"
+            },
+            {
+              "file_bytes": 1048576,
+              "iterations": 300,
+              "viewport_rows": 40,
+              "viewport_columns": 120,
+              "open_seconds_excluding_startup": 0.001796865999494912,
+              "median_key_roundtrip_ms": 0.18079849999999997,
+              "p95_key_roundtrip_ms": 0.310479,
+              "mean_response_bytes": 5590.203333333333,
+              "includes": "Python driver serialization/parsing, local pipe IPC, native editing and viewport generation; excludes display painting"
+            },
+            {
+              "file_bytes": 1048576,
+              "iterations": 300,
+              "viewport_rows": 40,
+              "viewport_columns": 120,
+              "open_seconds_excluding_startup": 0.0017302849992120173,
+              "median_key_roundtrip_ms": 0.162491,
+              "p95_key_roundtrip_ms": 0.301846,
+              "mean_response_bytes": 5590.203333333333,
+              "includes": "Python driver serialization/parsing, local pipe IPC, native editing and viewport generation; excludes display painting"
+            },
+            {
+              "file_bytes": 1048576,
+              "iterations": 300,
+              "viewport_rows": 40,
+              "viewport_columns": 120,
+              "open_seconds_excluding_startup": 0.0017437559999962104,
+              "median_key_roundtrip_ms": 0.158029,
+              "p95_key_roundtrip_ms": 0.260744,
+              "mean_response_bytes": 5590.203333333333,
+              "includes": "Python driver serialization/parsing, local pipe IPC, native editing and viewport generation; excludes display painting"
+            }
+          ]
+        },
+        "medians": {
+          "median_key_roundtrip_ms": {
+            "before": 0.166837,
+            "after": 0.162491,
+            "speedup": 1.0267460967068947
+          },
+          "p95_key_roundtrip_ms": {
+            "before": 0.282897,
+            "after": 0.28486,
+            "speedup": 0.9931088955978375
+          },
+          "open_seconds_excluding_startup": {
+            "before": 0.0022679169996990822,
+            "after": 0.001796865999494912,
+            "speedup": 1.2621514349631968
+          }
+        }
+      },
+      "64_MiB": {
+        "runs": {
+          "before": [
+            {
+              "file_bytes": 67108864,
+              "iterations": 300,
+              "viewport_rows": 40,
+              "viewport_columns": 120,
+              "open_seconds_excluding_startup": 0.15063730600013514,
+              "median_key_roundtrip_ms": 0.16949599999999998,
+              "p95_key_roundtrip_ms": 0.245882,
+              "mean_response_bytes": 5637.543333333333,
+              "includes": "Python driver serialization/parsing, local pipe IPC, native editing and viewport generation; excludes display painting"
+            },
+            {
+              "file_bytes": 67108864,
+              "iterations": 300,
+              "viewport_rows": 40,
+              "viewport_columns": 120,
+              "open_seconds_excluding_startup": 0.15643239699966216,
+              "median_key_roundtrip_ms": 0.163157,
+              "p95_key_roundtrip_ms": 0.188875,
+              "mean_response_bytes": 5637.543333333333,
+              "includes": "Python driver serialization/parsing, local pipe IPC, native editing and viewport generation; excludes display painting"
+            },
+            {
+              "file_bytes": 67108864,
+              "iterations": 300,
+              "viewport_rows": 40,
+              "viewport_columns": 120,
+              "open_seconds_excluding_startup": 0.11568529400028638,
+              "median_key_roundtrip_ms": 0.162776,
+              "p95_key_roundtrip_ms": 0.20483,
+              "mean_response_bytes": 5637.543333333333,
+              "includes": "Python driver serialization/parsing, local pipe IPC, native editing and viewport generation; excludes display painting"
+            },
+            {
+              "file_bytes": 67108864,
+              "iterations": 300,
+              "viewport_rows": 40,
+              "viewport_columns": 120,
+              "open_seconds_excluding_startup": 0.11412492599993129,
+              "median_key_roundtrip_ms": 0.164223,
+              "p95_key_roundtrip_ms": 0.201545,
+              "mean_response_bytes": 5637.543333333333,
+              "includes": "Python driver serialization/parsing, local pipe IPC, native editing and viewport generation; excludes display painting"
+            },
+            {
+              "file_bytes": 67108864,
+              "iterations": 300,
+              "viewport_rows": 40,
+              "viewport_columns": 120,
+              "open_seconds_excluding_startup": 0.11371262300053786,
+              "median_key_roundtrip_ms": 0.210543,
+              "p95_key_roundtrip_ms": 0.283769,
+              "mean_response_bytes": 5637.543333333333,
+              "includes": "Python driver serialization/parsing, local pipe IPC, native editing and viewport generation; excludes display painting"
+            },
+            {
+              "file_bytes": 67108864,
+              "iterations": 300,
+              "viewport_rows": 40,
+              "viewport_columns": 120,
+              "open_seconds_excluding_startup": 0.17042600800050423,
+              "median_key_roundtrip_ms": 0.163828,
+              "p95_key_roundtrip_ms": 0.190988,
+              "mean_response_bytes": 5637.543333333333,
+              "includes": "Python driver serialization/parsing, local pipe IPC, native editing and viewport generation; excludes display painting"
+            },
+            {
+              "file_bytes": 67108864,
+              "iterations": 300,
+              "viewport_rows": 40,
+              "viewport_columns": 120,
+              "open_seconds_excluding_startup": 0.11421960900042905,
+              "median_key_roundtrip_ms": 0.16877,
+              "p95_key_roundtrip_ms": 0.263378,
+              "mean_response_bytes": 5637.543333333333,
+              "includes": "Python driver serialization/parsing, local pipe IPC, native editing and viewport generation; excludes display painting"
+            }
+          ],
+          "after": [
+            {
+              "file_bytes": 67108864,
+              "iterations": 300,
+              "viewport_rows": 40,
+              "viewport_columns": 120,
+              "open_seconds_excluding_startup": 0.08506190499974764,
+              "median_key_roundtrip_ms": 0.164023,
+              "p95_key_roundtrip_ms": 0.216758,
+              "mean_response_bytes": 5603.5633333333335,
+              "includes": "Python driver serialization/parsing, local pipe IPC, native editing and viewport generation; excludes display painting"
+            },
+            {
+              "file_bytes": 67108864,
+              "iterations": 300,
+              "viewport_rows": 40,
+              "viewport_columns": 120,
+              "open_seconds_excluding_startup": 0.08159560599960969,
+              "median_key_roundtrip_ms": 0.16303099999999998,
+              "p95_key_roundtrip_ms": 0.193042,
+              "mean_response_bytes": 5603.5633333333335,
+              "includes": "Python driver serialization/parsing, local pipe IPC, native editing and viewport generation; excludes display painting"
+            },
+            {
+              "file_bytes": 67108864,
+              "iterations": 300,
+              "viewport_rows": 40,
+              "viewport_columns": 120,
+              "open_seconds_excluding_startup": 0.08226506800019706,
+              "median_key_roundtrip_ms": 0.161935,
+              "p95_key_roundtrip_ms": 0.195495,
+              "mean_response_bytes": 5603.5633333333335,
+              "includes": "Python driver serialization/parsing, local pipe IPC, native editing and viewport generation; excludes display painting"
+            },
+            {
+              "file_bytes": 67108864,
+              "iterations": 300,
+              "viewport_rows": 40,
+              "viewport_columns": 120,
+              "open_seconds_excluding_startup": 0.08275389700065716,
+              "median_key_roundtrip_ms": 0.1629515,
+              "p95_key_roundtrip_ms": 0.192611,
+              "mean_response_bytes": 5603.5633333333335,
+              "includes": "Python driver serialization/parsing, local pipe IPC, native editing and viewport generation; excludes display painting"
+            },
+            {
+              "file_bytes": 67108864,
+              "iterations": 300,
+              "viewport_rows": 40,
+              "viewport_columns": 120,
+              "open_seconds_excluding_startup": 0.08151049700063595,
+              "median_key_roundtrip_ms": 0.1608935,
+              "p95_key_roundtrip_ms": 0.188986,
+              "mean_response_bytes": 5603.5633333333335,
+              "includes": "Python driver serialization/parsing, local pipe IPC, native editing and viewport generation; excludes display painting"
+            },
+            {
+              "file_bytes": 67108864,
+              "iterations": 300,
+              "viewport_rows": 40,
+              "viewport_columns": 120,
+              "open_seconds_excluding_startup": 0.08101872299994284,
+              "median_key_roundtrip_ms": 0.15867,
+              "p95_key_roundtrip_ms": 0.194534,
+              "mean_response_bytes": 5603.5633333333335,
+              "includes": "Python driver serialization/parsing, local pipe IPC, native editing and viewport generation; excludes display painting"
+            },
+            {
+              "file_bytes": 67108864,
+              "iterations": 300,
+              "viewport_rows": 40,
+              "viewport_columns": 120,
+              "open_seconds_excluding_startup": 0.09125778100133175,
+              "median_key_roundtrip_ms": 0.16880499999999998,
+              "p95_key_roundtrip_ms": 0.280033,
+              "mean_response_bytes": 5603.5633333333335,
+              "includes": "Python driver serialization/parsing, local pipe IPC, native editing and viewport generation; excludes display painting"
+            }
+          ]
+        },
+        "medians": {
+          "median_key_roundtrip_ms": {
+            "before": 0.164223,
+            "after": 0.1629515,
+            "speedup": 1.007802935229194
+          },
+          "p95_key_roundtrip_ms": {
+            "before": 0.20483,
+            "after": 0.194534,
+            "speedup": 1.0529264807180236
+          },
+          "open_seconds_excluding_startup": {
+            "before": 0.11568529400028638,
+            "after": 0.08226506800019706,
+            "speedup": 1.4062505120643582
+          }
+        }
+      }
+    }
+  },
+  "interpretation": [
+    "Medians from seven alternating before/after samples of the same workloads.",
+    "These are per-operation timings, not an overall editor speedup.",
+    "The native file-open samples have substantial host timing variance; all raw samples are retained.",
+    "Ordinary key-plus-snapshot latency is essentially unchanged; repeated-prefix search is a stress workload.",
+    "Native and protocol file-open workloads have different contents and measurement boundaries."
+  ]
+}

@@ -30,7 +30,7 @@ def one_run(binary: Path) -> dict:
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
         process = subprocess.Popen(
-            [str(binary), "--nox", "--no-python", "--no-user-config", str(target)],
+            [str(binary), "--no-python", "--no-user-config", str(target)],
             stdin=slave, stdout=slave, stderr=subprocess.PIPE,
             env=dict(os.environ, TERM="putty-256color", LC_ALL="C.UTF-8"),
         )

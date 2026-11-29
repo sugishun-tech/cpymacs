@@ -19,8 +19,8 @@ uint64_t editor_state_id(const Editor *e,int rows,int cols) {
 #define STRING(v) do { const char *str=(v); if(str)h=hash_bytes(h,str,strlen(str)+1);else{const char zero=0;h=hash_bytes(h,&zero,1);} } while(0)
     HASH(rows);HASH(cols);HASH(e->current);HASH(e->active_pane);HASH(e->pane_count);
     HASH(e->split_vertical);HASH(e->kill_generation);HASH(e->show_line_numbers);HASH(e->show_highlight);
-    HASH(e->font_size);HASH(e->colors);HASH(e->quit);HASH(e->detach);HASH(e->input_point);
-    STRING(e->message);STRING(e->prompt);STRING(e->prompt_command);STRING(e->input);STRING(e->key_prefix);STRING(e->font);STRING(e->theme);
+    HASH(e->colors);HASH(e->quit);HASH(e->detach);HASH(e->input_point);
+    STRING(e->message);STRING(e->prompt);STRING(e->prompt_command);STRING(e->input);STRING(e->key_prefix);STRING(e->theme);
     HASH(e->search_buffer);HASH(e->search_has_match);HASH(e->search_match_start);HASH(e->search_match_end);
     HASH(e->search_revision);HASH(e->search_failed);HASH(e->search_backward);HASH(e->search_wrapped);STRING(e->search_good);
     HASH(e->replace_at);HASH(e->replace_count);STRING(e->replace_from);STRING(e->replace_to);
@@ -181,7 +181,7 @@ json_object *editor_snapshot(Editor *e,int rows,int cols) {
     json_set_int(out,"prompt_face",isearch && e->search_failed?CP_FACE_ERROR:CP_FACE_PROMPT);
     json_set_int(out,"input_face",isearch && e->search_failed?CP_FACE_ERROR:CP_FACE_DEFAULT);
     json_set_string(out,"prefix",e->key_prefix);json_object_object_add(out,"quit",json_object_new_boolean(e->quit));json_object_object_add(out,"detach",json_object_new_boolean(e->detach));
-    json_set_string(out,"theme",e->theme);json_set_string(out,"font",e->font);json_set_int(out,"font_size",e->font_size);
+    json_set_string(out,"theme",e->theme);
     for(int i=0;i<CP_COLOR_COUNT;i++)json_object_array_add(colors,json_object_new_int64((int64_t)e->colors[i]));json_object_object_add(out,"colors",colors);
     Buffer *current=editor_buffer(e);e->panes[e->active_pane].point=current->point;
     SearchPaint search;prepare_search(e,&search);

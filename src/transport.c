@@ -3,6 +3,8 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+#include <sys/uio.h>
+#include <poll.h>
 #include <unistd.h>
 #include <errno.h>
 #include <signal.h>
@@ -19,12 +21,33 @@ void json_set_string(json_object *o,const char *key,const char *value){json_obje
 void json_set_int(json_object *o,const char *key,int64_t value){json_object_object_add(o,key,json_object_new_int64(value));}
 json_object *request_new(const char *op){json_object *r=json_object_new_object();json_set_string(r,"op",op);return r;}
 bool protocol_write(int fd,const char *s,size_t n){while(n){ssize_t k=write(fd,s,n);if(k<0 && errno==EINTR)continue;if(k<=0)return false;s+=k;n-=(size_t)k;}return true;}
+bool protocol_write_line(int fd,const char *s,size_t n) {
+    struct iovec parts[2]={{(void *)s,n},{(void *)"\n",1}};
+    ssize_t written;do{written=writev(fd,parts,2);}while(written<0 && errno==EINTR);
+    if(written<=0)return false;
+    size_t sent=(size_t)written;
+    return sent>n || (protocol_write(fd,s+sent,n-sent) && protocol_write(fd,"\n",1));
+}
 char *protocol_read_line(Connection *c) {
     size_t searched=0;
     for(;;) {
-        if(c->length>searched){char *lf=memchr(c->input+searched,'\n',c->length-searched);if(lf){size_t n=(size_t)(lf-c->input);if(n>CP_MAX_FRAME){errno=EMSGSIZE;return NULL;}char *line=malloc(n+1);if(!line)return NULL;memcpy(line,c->input,n);line[n]=0;c->frame_length=n;memmove(c->input,lf+1,c->length-n-1);c->length-=n+1;return line;}searched=c->length;}
+        if(c->interrupted && *c->interrupted){errno=EINTR;return NULL;}
+        if(c->length>searched){char *lf=memchr(c->input+c->start+searched,'\n',c->length-searched);if(lf){size_t n=(size_t)(lf-c->input-c->start);if(n>CP_MAX_FRAME){errno=EMSGSIZE;return NULL;}char *line=malloc(n+1);if(!line)return NULL;memcpy(line,c->input+c->start,n);line[n]=0;c->frame_length=n;c->start+=n+1;c->length-=n+1;if(!c->length)c->start=0;return line;}searched=c->length;}
         if(c->length>CP_MAX_FRAME){errno=EMSGSIZE;return NULL;}
+        /* Consume queued frames by advancing an offset. Compact only when
+         * reading more bytes, rather than moving the tail after every frame. */
+        if(c->start){memmove(c->input,c->input+c->start,c->length);c->start=0;}
         if(c->capacity-c->length<4096){size_t cap=c->capacity?c->capacity*2:8192;if(cap>CP_MAX_FRAME+1)cap=CP_MAX_FRAME+1;char *buf=realloc(c->input,cap);if(!buf)return NULL;c->input=buf;c->capacity=cap;}
+        if(c->interrupted){
+            /* A signal can arrive between checking its flag and waiting for
+             * input. Bound that wait so an idle backend still stops promptly. */
+            struct pollfd ready={.fd=c->fd,.events=POLLIN};
+            int status=poll(&ready,1,250);
+            if(*c->interrupted){errno=EINTR;return NULL;}
+            if(status==0 || (status<0 && errno==EINTR))continue;
+            if(status<0)return NULL;
+            if(ready.revents&POLLNVAL){errno=EBADF;return NULL;}
+        }
         ssize_t n=read(c->fd,c->input+c->length,c->capacity-c->length);if(n<0 && errno==EINTR)continue;if(n<=0)return NULL;c->length+=(size_t)n;
     }
 }
@@ -46,7 +69,7 @@ bool connection_open(Connection *c,const char *path,const char *executable,char 
 }
 json_object *connection_request(Connection *c,json_object *request) {
     const char *s=json_object_to_json_string_ext(request,JSON_C_TO_STRING_PLAIN);size_t n=strlen(s);
-    if(n>CP_MAX_FRAME || !protocol_write(c->fd,s,n) || !protocol_write(c->fd,"\n",1))return NULL;
+    if(n>CP_MAX_FRAME || !protocol_write_line(c->fd,s,n))return NULL;
     char *line=protocol_read_line(c);if(!line)return NULL;json_object *response=json_tokener_parse(line);free(line);return response;
 }
 void connection_close(Connection *c) {

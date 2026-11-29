@@ -22,7 +22,7 @@ static const char *builtin_names[]={
  "open-line","other-window","previous-buffer","previous-line","query-replace",
  "recenter-top-bottom","redo","replace-string","save-buffer","save-buffers-kill-terminal",
  "scroll-down-command","scroll-up-command","set-mark-command","split-window-below",
- "split-window-right","switch-to-buffer","text-scale-decrease","text-scale-increase",
+ "split-window-right","switch-to-buffer",
  "toggle-read-only","transpose-chars","undo","undo-only","undo-redo","universal-argument",
  "upcase-word","write-file","yank","yank-pop","start-kbd-macro","end-kbd-macro",
  "call-last-kbd-macro","describe-bindings","describe-mode","detach-client",
@@ -64,37 +64,79 @@ void editor_default_bindings(Editor *e) {
         {"<home>","beginning-of-line"},{"<end>","end-of-line"},{"<prior>","scroll-down-command"},
         {"<next>","scroll-up-command"},{"C-x (","start-kbd-macro"},{"C-x )","end-kbd-macro"},
         {"C-x e","call-last-kbd-macro"},{"C-h b","describe-bindings"},{"C-h m","describe-mode"},
-        {"C-x +","text-scale-increase"},{"C-x -","text-scale-decrease"},{NULL,NULL}
+        {NULL,NULL}
     };
     for(int i=0;pairs[i][0];i++) editor_bind(e,pairs[i][0],pairs[i][1],NULL);
 }
 static size_t eol(Buffer *b,size_t at) {
     return text_line_end(&b->text,text_line_of(&b->text,at));
 }
-static bool word_at(Buffer *b,size_t at) {
-    if(at>=text_size(&b->text)) return false;
-    char s[5]={0}; size_t n=text_next(&b->text,at)-at; text_copy(&b->text,at,n,s); size_t used; uint32_t c=utf8_decode(s,n,&used);
+/* Repeated motion reads contiguous chunks instead of walking the piece tree
+ * several times per character. Chunks may start inside UTF-8; decoding always
+ * starts at a known character boundary and has up to four bytes available. */
+typedef struct {
+    const Text *text;
+    size_t start,end,size;
+    bool backward;
+    char bytes[4096];
+} MotionReader;
+static const char *motion_bytes(MotionReader *r,size_t at) {
+    size_t need=r->size-at;if(need>4)need=4;
+    if(at<r->start || at+need>r->end){
+        r->start=r->backward && at>sizeof r->bytes-4?at-(sizeof r->bytes-4):r->backward?0:at;
+        size_t n=r->size-r->start;if(n>sizeof r->bytes)n=sizeof r->bytes;
+        text_copy(r->text,r->start,n,r->bytes);r->end=r->start+n;
+    }
+    return r->bytes+at-r->start;
+}
+static size_t motion_prev(MotionReader *r,size_t at) {
+    if(at){do{at--;}while(at && ((unsigned char)*motion_bytes(r,at)&0xc0)==0x80);}return at;
+}
+static bool motion_word(MotionReader *r,size_t at,size_t *width) {
+    const char *s=motion_bytes(r,at);unsigned char first=(unsigned char)*s;
+    if(first<128){*width=1;return (first>='a' && first<='z') || (first>='A' && first<='Z') || (first>='0' && first<='9');}
+    uint32_t c=utf8_decode(s,r->end-at,width);
     /* Programming modes treat '_' as a symbol constituent, not an Emacs word. */
     return iswalnum((wint_t)c)!=0;
 }
 static size_t move_word(Buffer *b,size_t at,long n) {
-    if(n>=0) while(n--) {
-        while(at<text_size(&b->text) && !word_at(b,at)) at=text_next(&b->text,at);
-        while(at<text_size(&b->text) && word_at(b,at)) at=text_next(&b->text,at);
-    } else while(n++) {
-        while(at && !word_at(b,text_prev(&b->text,at))) at=text_prev(&b->text,at);
-        while(at && word_at(b,text_prev(&b->text,at))) at=text_prev(&b->text,at);
+    MotionReader r={.text=&b->text,.size=text_size(&b->text),.backward=n<0};
+    bool inside=false;
+    while(n>0 && at<r.size){
+        size_t width;bool word=motion_word(&r,at,&width);
+        if(word)inside=true;else if(inside){if(!--n)break;inside=false;}
+        at+=width;
+    }
+    while(n<0 && at){
+        size_t previous=motion_prev(&r,at),width;bool word=motion_word(&r,previous,&width);
+        if(word)inside=true;else if(inside){if(!++n)break;inside=false;}
+        at=previous;
     }
     return at;
 }
 static size_t move_char(Buffer *b,size_t at,long n) {
-    if(n>0) while(n-- && at<text_size(&b->text)) {
-        if(text_byte(&b->text,at)=='\r' && text_byte(&b->text,at+1)=='\n')at+=2;
-        else at=text_next(&b->text,at);
+    /* A single key needs only a few tree lookups, not a 4 KiB read. */
+    if(n>=-8 && n<=8){
+        if(n>0)while(n-- && at<text_size(&b->text)){
+            if(text_byte(&b->text,at)=='\r' && text_byte(&b->text,at+1)=='\n')at+=2;
+            else at=text_next(&b->text,at);
+        }
+        else while(n++<0 && at){
+            if(at>=2 && text_byte(&b->text,at-1)=='\n' && text_byte(&b->text,at-2)=='\r')at-=2;
+            else at=text_prev(&b->text,at);
+        }
+        return at;
+    }
+    MotionReader r={.text=&b->text,.size=text_size(&b->text),.backward=n<0};
+    if(n>0) while(n-- && at<r.size) {
+        const char *s=motion_bytes(&r,at);
+        if(*s=='\r' && at+1<r.size && s[1]=='\n')at+=2;
+        else if((unsigned char)*s<128)at++;
+        else {size_t width;utf8_decode(s,r.end-at,&width);at+=width;}
     }
     else while(n++<0 && at) {
-        if(at>=2 && text_byte(&b->text,at-1)=='\n' && text_byte(&b->text,at-2)=='\r')at-=2;
-        else at=text_prev(&b->text,at);
+        if(at>=2 && *motion_bytes(&r,at-1)=='\n' && *motion_bytes(&r,at-2)=='\r')at-=2;
+        else at=motion_prev(&r,at);
     }
     return at;
 }
@@ -143,8 +185,9 @@ void editor_finish_search(Editor *e,bool cancel) {
 static bool undo(Editor *e,bool redo,long n) {
     Buffer *b=editor_buffer(e); if(b->readonly) { editor_message(e,"Buffer is read-only"); return false; }
     if(n<0) { redo=!redo;n=-n; }
+    bool changed=false;const char *failure=NULL;
     while(n--) {
-        if((!redo && !b->history_pos)||(redo && b->history_pos==b->history_len)) { editor_message(e,redo?"No further redo information":"No further undo information"); return false; }
+        if((!redo && !b->history_pos)||(redo && b->history_pos==b->history_len)) { failure=redo?"No further redo information":"No further undo information";break; }
         uint64_t group=b->history[redo?b->history_pos:b->history_pos-1].group;
         do {
             Edit *d=&b->history[redo?b->history_pos:b->history_pos-1]; editor_lex_invalidate(b,d->at);
@@ -154,10 +197,11 @@ static bool undo(Editor *e,bool redo,long n) {
             b->point=redo?d->after_point:d->before_point; b->mark=redo?d->after_mark:d->before_mark;
             b->state=redo?d->after_state:d->before_state;
             if(redo) b->history_pos++; else b->history_pos--;
-            b->revision++;
+            b->revision++;changed=true;
         } while((redo?b->history_pos<b->history_len:b->history_pos>0) && b->history[redo?b->history_pos:b->history_pos-1].group==group);
     }
-    b->mark_active=false; plugins_event(e,"text_changed"); editor_message(e,redo?"Redo":"Undo"); return true;
+    if(changed){b->mark_active=false;plugins_event(e,"text_changed");}
+    editor_message(e,"%s",failure?failure:redo?"Redo":"Undo");return !failure;
 }
 static bool changed_buffers(Editor *e) { for(size_t i=0;i<e->buffer_count;i++) if(e->buffers[i]->state!=e->buffers[i]->saved_state) return true; return false; }
 static void show_text(Editor *e,const char *name,const char *s) {
@@ -417,14 +461,18 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
     }
     if(CMD("display-line-numbers-mode")){e->show_line_numbers=!e->show_line_numbers;return true;}
     if(CMD("toggle-read-only")){b->readonly=!b->readonly;return true;}
-    if(CMD("text-scale-increase") || CMD("text-scale-decrease")){e->font_size+=(CMD("text-scale-increase")?1:-1)*(int)count;if(e->font_size<8)e->font_size=8;if(e->font_size>48)e->font_size=48;return true;}
     if(CMD("start-kbd-macro")) {
+        if(e->macro_playing){editor_message(e,"Cannot redefine a keyboard macro during playback");return false;}
         for(size_t i=0;i<e->macro_len;i++)free(e->macro_keys[i]);e->macro_len=0;e->macro_recording=true;editor_message(e,"Defining keyboard macro");return true;
     }
-    if(CMD("end-kbd-macro")){e->macro_recording=false;if(e->macro_len>=2 && !strcmp(e->macro_keys[e->macro_len-2],"C-x") && !strcmp(e->macro_keys[e->macro_len-1],")")){free(e->macro_keys[--e->macro_len]);free(e->macro_keys[--e->macro_len]);}editor_message(e,"Keyboard macro defined");return true;}
+    if(CMD("end-kbd-macro")){if(e->macro_playing){editor_message(e,"Cannot redefine a keyboard macro during playback");return false;}e->macro_recording=false;if(e->macro_len>=2 && !strcmp(e->macro_keys[e->macro_len-2],"C-x") && !strcmp(e->macro_keys[e->macro_len-1],")")){free(e->macro_keys[--e->macro_len]);free(e->macro_keys[--e->macro_len]);}editor_message(e,"Keyboard macro defined");return true;}
     if(CMD("call-last-kbd-macro")) {
         if(e->macro_playing || e->macro_recording){editor_message(e,"Recursive macro rejected");return false;}
-        e->macro_playing=true;for(long k=0;k<count;k++)for(size_t i=0;i<e->macro_len;i++)editor_key(e,e->macro_keys[i]);e->macro_playing=false;return true;
+        bool ok=true;e->macro_playing=true;
+        for(long k=0;k<count && ok && !e->quit && !e->detach;k++)
+            for(size_t i=0;i<e->macro_len && !e->quit && !e->detach;i++)
+                if(!editor_key(e,e->macro_keys[i])){ok=false;break;}
+        e->macro_playing=false;return ok;
     }
     if(CMD("describe-bindings")) {
         size_t cap=128+e->binding_count*(sizeof(Binding)+4);char *out=xmalloc(cap);size_t n=(size_t)snprintf(out,cap,"Key bindings\n\n");
@@ -612,7 +660,7 @@ bool editor_key(Editor *e,const char *key) {
     else memcpy(full,key,key_len+1);
     const char *command=NULL;bool is_prefix=false;size_t len=strlen(full);Buffer *b=editor_buffer(e);
     for(int pass=0;pass<2;pass++)for(size_t i=0;i<e->binding_count;i++) {
-        Binding *k=&e->bindings[i];if(pass==0?*k->mode!=0:strcmp(k->mode,b->mode)!=0)continue;
+        Binding *k=&e->bindings[i];if(k->key[0]!=full[0] || (pass==0?*k->mode!=0:strcmp(k->mode,b->mode)!=0))continue;
         if(!strcmp(k->key,full))command=k->command;
         if(!strncmp(k->key,full,len) && k->key[len]==' ')is_prefix=true;
     }

@@ -56,8 +56,7 @@ class PythonAPITests(unittest.TestCase):
     def test_option_getter_reads_every_supported_scope(self):
         self.check_config('''
             values = {"tab_width": 7, "indent_width": 3, "auto_indent": True,
-                      "read_only": True, "line_numbers": True, "highlight": False,
-                      "font": "fixed", "font_size": 20}
+                      "read_only": True, "line_numbers": True, "highlight": False}
             for name, value in values.items():
                 api.set_option(name, value)
                 assert api.get_option(name) == value, name
@@ -127,6 +126,49 @@ class PythonAPITests(unittest.TestCase):
             assert api.point == 9
         ''')
 
+    def test_partial_undo_redo_reports_completed_changes_to_hooks(self):
+        self.check_config('''
+            changes = []
+            api.on("text_changed", lambda api: changes.append(api.get_text()))
+            api.insert("keep")
+            assert changes == ["keep"]
+            api.run_command("set-mark-command")
+            for name, expected in (("undo", ""), ("redo", "keep")):
+                try:
+                    api.run_command(name, count=2)
+                except RuntimeError as exc:
+                    assert "No further" in str(exc)
+                else:
+                    raise AssertionError("history exhaustion must be reported")
+                assert api.get_text() == expected
+                assert changes[-1] == expected
+                assert not api.buffer["mark_active"]
+            assert changes == ["keep", "", "keep"]
+            api.run_command("undo", count=0)
+            assert changes == ["keep", "", "keep"]
+        ''')
+
+    def test_removed_gui_options_and_font_api_are_unavailable(self):
+        self.check_config('''
+            assert not hasattr(api, "set_font")
+            for name, value in (("font", "fixed"), ("font_size", 20)):
+                for operation in (lambda: api.set_option(name, value),
+                                  lambda: api.get_option(name)):
+                    try:
+                        operation()
+                    except RuntimeError:
+                        pass
+                    else:
+                        raise AssertionError("GUI option must be unavailable")
+            for name in ("text-scale-increase", "text-scale-decrease"):
+                try:
+                    api.run_command(name)
+                except RuntimeError:
+                    pass
+                else:
+                    raise AssertionError("GUI command must be unavailable")
+        ''')
+
     def test_hook_cannot_destroy_active_buffer_through_log(self):
         self.check_config('''
             def changed(api):
@@ -142,12 +184,10 @@ class PythonAPITests(unittest.TestCase):
             assert api.get_text() == ""
         ''')
 
-    def test_unicode_font_and_theme_names_are_truncated_at_boundaries(self):
+    def test_unicode_theme_name_is_truncated_at_boundary(self):
         state = self.check_config('''
-            api.set_option("font", "x" + "日" * 100)
             api.set_theme("xy" + "🙂" * 20, [0x123456] * 21)
         ''')
-        self.assertEqual(state["font"], "x" + "日" * 42)
         self.assertEqual(state["theme"], "xy" + "🙂" * 7)
 
     def test_unicode_status_modeline_buffer_list_and_long_key_sequence(self):

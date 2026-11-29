@@ -153,26 +153,29 @@ static bool same_layout(json_object *panes,json_object *previous) {
     }
     return true;
 }
-static bool same_row(json_object *panes,json_object *previous,int screenrow,const char *hint,const char *previous_hint) {
-    for(size_t i=0;i<json_object_array_length(panes);i++){
-        json_object *p=json_object_array_get_idx(panes,i),*old=json_object_array_get_idx(previous,i);
-        int y=(int)json_int(p,"y",0),height=(int)json_int(p,"height",0);
-        if(screenrow<y || screenrow>=y+height)continue;
-        if(screenrow==y+height-1){
-            bool active=jbool(p,"active",false);
-            const char *current=active && *hint?hint:json_string(p,"modeline","");
-            const char *before=active && *previous_hint?previous_hint:json_string(old,"modeline","");
+typedef struct {
+    json_object *lines,*previous_lines;
+    const char *modeline,*previous_modeline;
+    int x,y,width,height,gutter;
+    bool active;
+} PanePaint;
+static bool same_row(const PanePaint *panes,size_t count,int screenrow) {
+    for(size_t i=0;i<count;i++){
+        const PanePaint *p=&panes[i];
+        if(screenrow<p->y || screenrow>=p->y+p->height)continue;
+        if(screenrow==p->y+p->height-1){
+            const char *current=p->modeline,*before=p->previous_modeline;
             if(strcmp(current,before))return false;
         }else{
-            json_object *a=json_object_array_get_idx(json_field(p,"lines"),(size_t)(screenrow-y));
-            json_object *b=json_object_array_get_idx(json_field(old,"lines"),(size_t)(screenrow-y));
+            json_object *a=json_object_array_get_idx(p->lines,(size_t)(screenrow-p->y));
+            json_object *b=json_object_array_get_idx(p->previous_lines,(size_t)(screenrow-p->y));
             if(a==b)continue;
             /* An edit above the viewport shifts raw byte offsets without
              * changing these cells. Compare only rendered fields. */
             static const char *const fields[]={"text","spans","eol_selected","eol_face"};
             for(size_t j=0;j<sizeof fields/sizeof *fields;j++)
                 if(!json_object_equal(json_field(a,fields[j]),json_field(b,fields[j])))return false;
-            if(json_int(p,"gutter",0)>0 && json_int(a,"line",-1)!=json_int(b,"line",-1))return false;
+            if(p->gutter>0 && json_int(a,"line",-1)!=json_int(b,"line",-1))return false;
         }
     }
     return true;
@@ -204,11 +207,24 @@ static void draw_state(Terminal *terminal, char **cache, int *oldrows, int *oldc
     const char *prompt = json_string(state,"prompt","");
     const char *input = json_string(state,"input","");
     const char *hint=*prompt?(*terminal->notice?terminal->notice:json_string(state,"message","")):"";
-    for (size_t i = 0; i < json_object_array_length(panes); ++i) {
+    /* Read pane geometry once, rather than repeating dictionary lookups for
+       every visible row in both the comparison and painting passes. */
+    size_t pane_count=json_object_array_length(panes);
+    if(pane_count>200)return;
+    PanePaint layout[200];
+    for (size_t i = 0; i < pane_count; ++i) {
         json_object *p = json_object_array_get_idx(panes,i);
-        if (jbool(p,"active",false)) {
-            cursor_y = (int)json_int(p,"y",0) + (int)json_int(p,"cursor_row",0);
-            cursor_x = (int)json_int(p,"x",0) + (int)json_int(p,"cursor_col",0);
+        json_object *old=terminal->painted_panes?json_object_array_get_idx(terminal->painted_panes,i):NULL;
+        PanePaint *info=&layout[i];
+        *info=(PanePaint){.lines=json_field(p,"lines"),.previous_lines=json_field(old,"lines"),
+            .x=(int)json_int(p,"x",0),.y=(int)json_int(p,"y",0),
+            .width=(int)json_int(p,"width",cols),.height=(int)json_int(p,"height",rows-1),
+            .gutter=(int)json_int(p,"gutter",0),.active=jbool(p,"active",false)};
+        info->modeline=info->active && *hint?hint:json_string(p,"modeline","");
+        info->previous_modeline=info->active && *terminal->painted_hint?terminal->painted_hint:json_string(old,"modeline","");
+        if (info->active) {
+            cursor_y = info->y + (int)json_int(p,"cursor_row",0);
+            cursor_x = info->x + (int)json_int(p,"cursor_col",0);
         }
     }
     if (*prompt) {
@@ -230,7 +246,7 @@ static void draw_state(Terminal *terminal, char **cache, int *oldrows, int *oldc
         int current_cursor=body_cursor && screenrow==cursor_y?cursor_x:-1;
         int previous_cursor=terminal->painted_body_cursor && screenrow==terminal->painted_cursor_y?terminal->painted_cursor_x:-1;
         if(compatible && cache[screenrow] && screenrow<rows-1 && !menu_row && current_cursor==previous_cursor &&
-           same_row(panes,terminal->painted_panes,screenrow,hint,terminal->painted_hint))continue;
+           same_row(layout,pane_count,screenrow))continue;
         char *line = NULL; size_t length = 0;
         FILE *out = open_memstream(&line,&length); if (!out) return;
         if (screenrow == rows-1) {
@@ -245,23 +261,21 @@ static void draw_state(Terminal *terminal, char **cache, int *oldrows, int *oldc
                 paint_text(&paint,message,strlen(message),*terminal->notice?CP_FACE_ERROR:CP_FACE_DEFAULT);
             }
             paint_padding(&paint,0);
-        } else for (size_t i = 0; i < json_object_array_length(panes); ++i) {
-            json_object *p = json_object_array_get_idx(panes,i);
-            int x=(int)json_int(p,"x",0), y=(int)json_int(p,"y",0);
-            int width=(int)json_int(p,"width",cols), height=(int)json_int(p,"height",rows-1);
-            int gutter=(int)json_int(p,"gutter",0);
+        } else for (size_t i = 0; i < pane_count; ++i) {
+            const PanePaint *info=&layout[i];
+            int x=info->x, y=info->y,width=info->width,height=info->height,gutter=info->gutter;
             if (screenrow < y || screenrow >= y+height || x < 0 || x+width > cols) continue;
             bool modeline = screenrow == y+height-1;
-            int face = modeline ? (jbool(p,"active",false) ? 9 : 15) : 0;
+            int face = modeline ? (info->active ? 9 : 15) : 0;
             fprintf(out,"\033[%d;%dH",screenrow+1,x+1);
             Paint paint = {.out=out,.limit=width,.face=-1,.cursor=-1};
             if (!*prompt && !modeline && screenrow == cursor_y && cursor_x>=x && cursor_x<x+width &&
-                (terminal->dragging || jbool(p,"active",false)))paint.cursor = cursor_x-x;
+                (terminal->dragging || info->active))paint.cursor = cursor_x-x;
             if (modeline) {
-                const char *text = jbool(p,"active",false) && *hint?hint:json_string(p,"modeline","");
+                const char *text = info->modeline;
                 paint_text(&paint,text,strlen(text),face);
             } else {
-                json_object *row = json_object_array_get_idx(json_field(p,"lines"),(size_t)(screenrow-y));
+                json_object *row = json_object_array_get_idx(info->lines,(size_t)(screenrow-y));
                 if (gutter) {
                     char text[32]; int64_t n = json_int(row,"line",-1);
                     if (n >= 0) snprintf(text,sizeof text,"%6lld  ",(long long)n+1);
@@ -570,8 +584,9 @@ static void mouse_event(Terminal *terminal,const InputEvent *event) {
     bool shift=(event->button&4)!=0,copy=(event->button&16)!=0;
     int pane=0;int64_t line=0,column=0;
     bool inside=coordinates(terminal,event->x,event->y,&pane,&line,&column);
+    if(event->button&128)return; /* Extra side buttons are not left clicks. */
     if(event->button&64) {
-        if(event->release)return;
+        if(event->release || button>1)return; /* Horizontal wheel is not vertical scrolling. */
         json_object *r=request_new("command");json_set_string(r,"name",button==0?"scroll-down-command":"scroll-up-command");json_set_int(r,"count",3);issue(terminal,r);return;
     }
     if(terminal->menu && !event->release && !motion) {
@@ -591,18 +606,25 @@ static void mouse_event(Terminal *terminal,const InputEvent *event) {
                 issue(terminal,r);
             }
             terminal->changed=true;
-        } else if(terminal->selecting && inside && (event->x!=terminal->mouse_x || event->y!=terminal->mouse_y)) {
+        } else if(terminal->selecting && inside && pane==terminal->source_pane && (event->x!=terminal->mouse_x || event->y!=terminal->mouse_y)) {
             json_object *r=position_request("click",pane,line,column);json_object_object_add(r,"extend",json_object_new_boolean(true));issue(terminal,r);
         }
         terminal->selecting=terminal->drag_pending=terminal->dragging=false;return;
     }
     if(motion) {
+        if(terminal->menu) {
+            int index=event->x>=terminal->menu_x && event->x<terminal->menu_x+MENU_WIDTH ? event->y-terminal->menu_y : -1;
+            if(index>=0 && index<MENU_ROWS && index!=terminal->menu_hover) {
+                terminal->menu_hover=index;terminal->changed=true;
+            }
+            return;
+        }
         if(event->x==terminal->mouse_x && event->y==terminal->mouse_y)return;
         terminal->mouse_x=event->x;terminal->mouse_y=event->y;
         if(terminal->drag_pending) {
             terminal->dragging=true;terminal->changed=true;
             snprintf(terminal->notice,sizeof terminal->notice,"Drag selection: release to move, hold Ctrl to copy");
-        } else if(terminal->selecting && inside) {
+        } else if(terminal->selecting && inside && pane==terminal->source_pane) {
             json_object *r=position_request("click",pane,line,column);json_object_object_add(r,"extend",json_object_new_boolean(true));issue(terminal,r);
         }
         return;
@@ -629,7 +651,16 @@ static void mouse_event(Terminal *terminal,const InputEvent *event) {
         if(terminal->menu_y<0)terminal->menu_y=0;
         terminal->changed=true;return;
     }
-    if(button==1){menu_action(terminal,2);return;}
+    if(button==1) {
+        if(!inside)return;
+        terminal->selecting=terminal->drag_pending=terminal->dragging=false;
+        json_object *request=position_request("click",pane,line,column);
+        json_object *answer=send_request(terminal,request);
+        bool ok=answer && jbool(answer,"ok",false);
+        if(answer)json_object_put(answer);
+        if(ok && !terminal->done)menu_action(terminal,2);
+        return;
+    }
     if(button!=0 || !inside)return;
     terminal->start_x=terminal->mouse_x=event->x;terminal->start_y=terminal->mouse_y=event->y;
     if(!shift) {
@@ -642,7 +673,7 @@ static void mouse_event(Terminal *terminal,const InputEvent *event) {
         }
         if(answer)json_object_put(answer);if(terminal->done)return;
     }
-    json_object *r=position_request("click",pane,line,column);json_object_object_add(r,"extend",json_object_new_boolean(shift));issue(terminal,r);terminal->selecting=true;
+    json_object *r=position_request("click",pane,line,column);json_object_object_add(r,"extend",json_object_new_boolean(shift));issue(terminal,r);terminal->selecting=true;terminal->source_pane=pane;
 }
 static void flush_keys(Terminal *terminal,json_object **keys) {
     if(!*keys)return;

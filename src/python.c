@@ -67,20 +67,15 @@ static PyObject *py_on(PyObject *self,PyObject *args) {
 static PyObject *py_option(PyObject *self,PyObject *args) {
     (void)self;const char *name;PyObject *value;if(!PyArg_ParseTuple(args,"sO",&name,&value))return NULL;
     Buffer *b=editor_buffer(active);
-    if(!strcmp(name,"tab_width") || !strcmp(name,"indent_width") || !strcmp(name,"font_size")) {
+    if(!strcmp(name,"tab_width") || !strcmp(name,"indent_width")) {
         long n=PyLong_AsLong(value);if(PyErr_Occurred())return NULL;if(n<1 || n>64)return error_result("Option must be between 1 and 64");
-        if(!strcmp(name,"tab_width")){b->tab_width=(int)n;b->column_cache.valid=b->seek_cache.valid=false;}else if(!strcmp(name,"indent_width"))b->indent_width=(int)n;else active->font_size=(int)n;
+        if(!strcmp(name,"tab_width")){b->tab_width=(int)n;b->column_cache.valid=b->seek_cache.valid=false;}else b->indent_width=(int)n;
     }else if(!strcmp(name,"auto_indent") || !strcmp(name,"line_numbers") || !strcmp(name,"highlight") || !strcmp(name,"read_only")) {
         int enabled=PyObject_IsTrue(value);if(enabled<0)return NULL;
         if(!strcmp(name,"auto_indent"))b->auto_indent=enabled!=0;
         else if(!strcmp(name,"line_numbers"))active->show_line_numbers=enabled!=0;
         else if(!strcmp(name,"highlight"))active->show_highlight=enabled!=0;
         else b->readonly=enabled!=0;
-    }
-    else if(!strcmp(name,"font")){
-        const char *s=PyUnicode_AsUTF8(value);if(!s)return NULL;
-        size_t n=strlen(s);if(n>=sizeof active->font)n=sizeof active->font-1;n=utf8_complete_prefix(s,n);
-        memcpy(active->font,s,n);active->font[n]=0;
     }
     else return error_result("Unknown option; inspect docs/api.html for supported names");
     Py_RETURN_NONE;
@@ -94,8 +89,6 @@ static PyObject *py_get_option(PyObject *self,PyObject *args) {
     if(!strcmp(name,"read_only"))return PyBool_FromLong(b->readonly);
     if(!strcmp(name,"line_numbers"))return PyBool_FromLong(active->show_line_numbers);
     if(!strcmp(name,"highlight"))return PyBool_FromLong(active->show_highlight);
-    if(!strcmp(name,"font_size"))return PyLong_FromLong(active->font_size);
-    if(!strcmp(name,"font"))return PyUnicode_FromString(active->font);
     return error_result("Unknown option; inspect docs/api.html for supported names");
 }
 static PyObject *py_mode(PyObject *self,PyObject *args) {

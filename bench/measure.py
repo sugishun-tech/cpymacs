@@ -92,7 +92,7 @@ def main():
                        'Peak RSS includes transient input duplication during load.',
                        'Streaming output goes to /dev/null, not durable disk.',
                        'Syntax highlighting is deliberately disabled above 16 MiB.',
-                       'Protocol roundtrip excludes actual GUI/terminal painting and input-method latency.']}
+                       'Protocol roundtrip excludes actual terminal painting and input-method latency.']}
     print(json.dumps(result,indent=2))
 
 

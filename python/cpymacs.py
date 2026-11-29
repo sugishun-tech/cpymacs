@@ -84,10 +84,6 @@ class EditorAPI:
     def get_option(self, name: str) -> Any:
         return _native.get_option(name)
 
-    def set_font(self, family: str = "fixed", size: int = 16) -> None:
-        self.set_option("font", family)
-        self.set_option("font_size", size)
-
     def set_theme(self, name: str, colors: list[int]) -> None:
         _native.set_theme(name, colors)
 

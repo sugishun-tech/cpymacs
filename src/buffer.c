@@ -31,7 +31,7 @@ Buffer *editor_new_buffer(Editor *e,const char *name) {
 }
 void editor_init(Editor *e) {
     memset(e,0,sizeof(*e)); e->rows=24; e->cols=80; e->show_highlight=true;
-    e->font_size=16; strcpy(e->font,"fixed"); strcpy(e->theme,"cyberpunk");
+    strcpy(e->theme,"cyberpunk");
     unsigned long c[]=CP_CYBERPUNK_COLORS;
     memcpy(e->colors,c,sizeof c); e->pane_count=1;
     Buffer *b=editor_new_buffer(e,"*scratch*"); e->panes[0].buffer=b->id;
@@ -201,9 +201,22 @@ bool editor_open(Editor *e,const char *path) {
         if(fstat(fd,&st)!=0 || !S_ISREG(st.st_mode)) { editor_message(e,"Not a regular file"); close(fd); free(p); return false; }
         if(st.st_size<0 || (uintmax_t)st.st_size>SIZE_MAX-1) { editor_message(e,"File is too large"); close(fd); free(p); return false; }
         FILE *f=fdopen(fd,"rb");if(!f){editor_message(e,"Open failed: %s",strerror(errno));close(fd);free(p);return false;}
-        n=(size_t)st.st_size; s=xmalloc(n+1);
-        if(fread(s,1,n,f)!=n) { editor_message(e,"Read failed: %s",strerror(errno)); fclose(f); free(s); free(p); return false; }
-        fclose(f); s[n]=0; known=true;
+        /* st_size is only an allocation hint: regular /proc files often
+           report zero, and another process can append before the read. */
+        size_t capacity=st.st_size?(size_t)st.st_size:4096;s=xmalloc(capacity+1);
+        bool failed=false;
+        for(;;) {
+            n+=fread(s+n,1,capacity-n,f);
+            if(ferror(f)){failed=true;break;}
+            if(feof(f))break;
+            int next=fgetc(f);
+            if(next==EOF){failed=ferror(f)!=0;break;}
+            if(capacity>SIZE_MAX/2-1){errno=EFBIG;failed=true;break;}
+            capacity*=2;s=xrealloc(s,capacity+1);s[n++]=(char)next;
+        }
+        int read_error=errno;if(fclose(f)!=0){read_error=errno;failed=true;}
+        if(failed){editor_message(e,"Read failed: %s",strerror(read_error));free(s);free(p);return false;}
+        s[n]=0; known=true;
     } else s=xstrdup("");
     bool bom=n>=3 && !memcmp(s,"\xef\xbb\xbf",3); if(bom) { memmove(s,s+3,n-3); n-=3; s[n]=0; }
     if(!utf8_valid(s,n)) { editor_message(e,"Unsupported encoding: use UTF-8 text without NUL bytes"); free(s); free(p); return false; }
@@ -219,7 +232,7 @@ bool editor_open(Editor *e,const char *path) {
     bool cr_only=any_cr && !any_lf && !crlf;crlf=crlf && !any_lf && !any_cr;
     const char *base=strrchr(p,'/'); Buffer *b=editor_new_buffer(e,base ? base+1 : p);
     if(!b) { free(s); free(p); return false; }
-    text_free(&b->text); text_init(&b->text,s,n); free(s); b->path=p; b->bom=bom; b->crlf=crlf;b->cr_only=cr_only;
+    text_free(&b->text); text_init_take(&b->text,s,n); b->path=p; b->bom=bom; b->crlf=crlf;b->cr_only=cr_only;
     b->disk_known=known; if(known) { b->disk_stat=st; b->readonly=access(p,W_OK)!=0; }
     editor_switch(e,b); e->panes[e->active_pane].top=e->panes[e->active_pane].left=0;
     plugins_event(e,"after_open"); editor_message(e,"%s%s",known ? "Opened " : "New file: ",p); return true;

@@ -119,6 +119,29 @@ static void search_piece_boundaries(void) {
     CHECK(text_find(&t,"aaaac",0,false)==SIZE_MAX);CHECK(text_find(&t,"caaaa",18,true)==SIZE_MAX);
     text_free(&t);
 }
+static void search_skipped_piece_tails(void) {
+    /* A piece without the byte that finishes a search can still supply the
+       prefix of a match finishing in the next piece, in either direction. */
+    const size_t size=16387,lengths[]={2,3,7,255,256,257,4095,4096,4097};
+    const size_t positions[]={4094,4095,4096,4097,8190,8191,8192,8193};
+    char *raw=xmalloc(size+1);char needle[4098];
+    for(size_t p=0;p<sizeof positions/sizeof positions[0];p++) {
+        memset(raw,'a',size);raw[positions[p]]='z';raw[size]=0;
+        Text t;text_init(&t,raw,size);
+        for(size_t i=0;i<sizeof lengths/sizeof lengths[0];i++) {
+            size_t n=lengths[i];memset(needle,'a',n);needle[n]=0;
+            needle[n-1]='z';
+            CHECK(text_find(&t,needle,0,false)==reference_find(raw,size,needle,0,false));
+            needle[n-1]='a';needle[0]='z';
+            CHECK(text_find(&t,needle,size,true)==reference_find(raw,size,needle,size,true));
+        }
+        text_free(&t);
+    }
+    /* Ownership transfer retains the supplied allocation and supports edits. */
+    memcpy(raw,"日\r\n",5);Text t;text_init_take(&t,raw,5);
+    CHECK(t.original==raw);CHECK(text_lines(&t)==2);CHECK(text_chars(&t)==3);
+    CHECK(text_insert(&t,3,"x",1));CHECK(text_check(&t));text_free(&t);
+}
 int main(void) {
     Text t;text_init(&t,"",0);char *reference=malloc(1);reference[0]=0;size_t n=0;
     const char *samples[]={"a","\n"," ","123","\xce\xbb","\xe6\x97\xa5","\xf0\x9f\x98\x80","\t","\xe3\x81\x82\nxyz","\r","\r\n"};
@@ -173,6 +196,6 @@ int main(void) {
         text_free(&t);
     }
     text_init(&t,"A\rX\nB",5);CHECK(text_delete(&t,2,1));check_line_map(&t,"A\r\nB",4);text_free(&t);
-    large_mixed_edits();dense_fragmentation();validator_boundaries();search_piece_boundaries();
+    large_mixed_edits();dense_fragmentation();validator_boundaries();search_piece_boundaries();search_skipped_piece_tails();
     printf("PASS: 60000 randomized UTF-8/CR/LF edits, %zu property checks, 6000 large-buffer edits, 50000 contiguous inserts, dense fragmentation, raw EOL/seam/UTF-8 checks\n",checks);return 0;
 }

@@ -42,10 +42,13 @@ def main():
         'search_syntax': ('bench_search_syntax.c', []),
         'backend': ('bench_backend.c', []),
         'text': ('bench_text.c', ['64', '20000']),
+        'motion': ('bench_motion.c', []),
         'tui': ('bench_tui.c', []),
+        'tui_syntax': ('bench_tui.c', ['--syntax']),
+        'open': ('bench_open.c', []),
     }
     output = {
-        'schema': 1,
+        'schema': 2,
         'environment': platform.platform(),
         'compiler': subprocess.check_output([compiler, '--version'], text=True).splitlines()[0],
         'flags': options,
@@ -56,18 +59,27 @@ def main():
             'Native search: 8 MiB, 12 searches; cold syntax: 100,000 Python lines, 3 jumps.',
             'TUI: 3,000 frames at 50x160; a distinct snapshot object on every frame.',
             'TUI deep-copy and release time are excluded; output is written to /dev/null.',
+            'Motion: 1 MiB ASCII word, 12 forward/back pairs; 100,000-character moves, 24 pairs.',
+            'Open: one 64 MiB ASCII file, reading plus indexing, no plugins/snapshots; warm filesystem cache.',
+            'Open peak_rss_kib measures the whole process, not just the text allocation.',
             'Storage, native backend and TUI painting are separate workloads.',
             'No general editor speedup or GNU Emacs comparison is implied.',
         ],
         'results': {},
     }
     with tempfile.TemporaryDirectory(prefix='cpymacs-native-compare-') as temporary:
+        fixture = Path(temporary) / 'open-64m.txt'
+        with fixture.open('wb') as stream:
+            block = b'a' * (1024 * 1024)
+            for _ in range(64):
+                stream.write(block)
+        workloads['open'][1].append(str(fixture))
         executables = {}
         for name, (source, _) in workloads.items():
             for label, tree in trees.items():
                 target = Path(temporary) / f'{name}-{label}'
                 command = [compiler, *options, '-I', str(tree / 'include')]
-                if name == 'tui':
+                if name.startswith('tui'):
                     command += [f'-DCPYMACS_TUI_SOURCE="{tree / "src/tui.c"}"',
                                 str(harness / source),
                                 *[str(tree / 'src' / p) for p in ('term_style.c', 'transport.c', 'text.c')],
@@ -87,17 +99,18 @@ def main():
                 order = list(trees) if run % 2 == 0 else list(reversed(trees))
                 for label in order:
                     result = subprocess.run([str(executables[name, label]), *arguments],
-                                            stdout=subprocess.DEVNULL if name == 'tui' else subprocess.PIPE,
+                                            stdout=subprocess.DEVNULL if name.startswith('tui') else subprocess.PIPE,
                                             stderr=subprocess.PIPE, text=True, check=True, timeout=30)
-                    samples[label].append(json.loads(result.stderr if name == 'tui' else result.stdout))
+                    samples[label].append(json.loads(result.stderr if name.startswith('tui') else result.stdout))
             metrics = [key for key in samples['before'][0]
                        if key.endswith(('_ms', '_seconds', '_microseconds', '_per_character'))
-                       or key == 'seconds']
+                       or key in ('seconds', 'peak_rss_kib')]
             medians = {}
             for key in metrics:
                 before, after = (statistics.median(sample[key] for sample in samples[label])
                                  for label in trees)
-                medians[key] = {'before': before, 'after': after, 'speedup': before / after}
+                ratio = 'ratio' if key == 'peak_rss_kib' else 'speedup'
+                medians[key] = {'before': before, 'after': after, ratio: before / after}
             output['results'][name] = {'medians': medians, 'samples': samples}
     print(json.dumps(output, indent=2))
 

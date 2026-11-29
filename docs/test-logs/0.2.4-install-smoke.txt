@@ -1,0 +1,7 @@
+PASS: executable-relative Python discovery after renaming install prefix
+PASS: installed terminal executable, no GUI executable or font fields
+cpymacs 0.2.4
+PASS: no X11/Xft/XCB binary dependencies
+0x0000000000000001 (NEEDED)             Shared library: [libpython3.12.so.1.0]
+0x0000000000000001 (NEEDED)             Shared library: [libjson-c.so.5]
+0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]

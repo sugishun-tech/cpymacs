@@ -66,6 +66,7 @@ class TerminalInputTests(unittest.TestCase):
             '    if op == "set_text": editor.set_text(req["text"])\n'
             '    elif op == "point": editor.point = req["byte"]\n'
             '    elif op == "save": editor.save_file()\n'
+            '    elif op == "open": editor.open_file(req["path"])\n'
             '    elif op == "command": editor.run_command(req["name"])\n'
             '    elif op == "get_text": result = editor.get_text()\n'
             '    elif op == "selection": result = editor.get_selection()\n'
@@ -88,7 +89,7 @@ class TerminalInputTests(unittest.TestCase):
         self.before = termios.tcgetattr(self.slave)
         fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
         self.terminal = self.launch(
-            [BINARY, "--nox", "--tui-mouse=editor", "--no-user-config", "--config", config,
+            [BINARY, "--tui-mouse=editor", "--no-user-config", "--config", config,
              self.directory / "test.py"], stdin=self.slave, stdout=self.slave,
             env=dict(os.environ, TERM="putty-256color", LC_ALL="C.UTF-8"),
         )
@@ -352,6 +353,50 @@ class TerminalInputTests(unittest.TestCase):
         self.assertEqual(self.point(), 7)
         self.request("command", name="undo")
         self.assertEqual(self.text(), "abcdef")
+
+    def test_middle_click_pastes_at_pointer_and_ignores_status_rows(self):
+        self.seed("abcdef")
+        self.select(1, 3)
+        until(lambda: self.request("selection")["result"] == "bc")
+        self.context_action(0, 1)
+        # The insertion caret is at byte 3, but middle-click targets byte 5.
+        self.sgr(1, 5, 0)
+        self.sgr(1, 5, 0, release=True)
+        until(lambda: self.text() == "abcdebcf")
+        self.assertEqual(self.point(), 7)
+        for row in (22, 23):
+            self.sgr(1, 5, row)
+            self.sgr(1, 5, row, release=True)
+        self.assertEqual(self.text(), "abcdebcf")
+        self.request("command", name="undo")
+        self.assertEqual(self.text(), "abcdef")
+
+    def test_selection_drag_does_not_switch_to_another_pane(self):
+        self.seed("source buffer")
+        self.request("command", name="split-window-right")
+        self.request("command", name="other-window")
+        other = self.directory / "other.py"
+        other.write_text("other buffer")
+        self.request("open", path=str(other))
+        self.request("command", name="other-window")
+        self.sgr(0, 1, 0)
+        self.sgr(32, 4, 0)
+        until(lambda: self.request("selection")["result"] == "our")
+        self.sgr(32, 45, 0)
+        self.sgr(0, 45, 0, release=True)
+        self.assertEqual(self.text(), "source buffer")
+        self.assertEqual(self.request("selection")["result"], "our")
+        self.request("command", name="other-window")
+        self.assertEqual(self.text(), "other buffer")
+        self.assertEqual(self.request("selection")["result"], "")
+
+    def test_horizontal_wheel_and_side_buttons_do_not_edit_or_move_point(self):
+        self.seed("first\nsecond\nthird\nfourth\n", point=0)
+        for button in (66, 67, 128, 129):
+            self.sgr(button, 4, 1)
+            self.sgr(button, 4, 1, release=True)
+        self.assertEqual(self.point(), 0)
+        self.assertEqual(self.text(), "first\nsecond\nthird\nfourth\n")
 
     def test_context_cut_and_paste_preserve_tabs_and_raw_newlines(self):
         payload = "A\t 日本  \r\n"

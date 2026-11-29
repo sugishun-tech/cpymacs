@@ -51,7 +51,7 @@ def main():
     if not 1 <= args.samples <= 20:
         parser.error('--samples must be between 1 and 20')
     binary = (args.build / 'cpymacs').resolve()
-    result = {'conditions': '40x120; same visible text and query; 300 warm snapshots per run; includes IPC and Python JSON decoding; excludes GUI/TUI paint',
+    result = {'conditions': '40x120; same visible text and query; 300 warm snapshots per run; includes IPC and Python JSON decoding; excludes TUI paint',
               'runs_per_size': args.samples, 'results': {}}
     with tempfile.TemporaryDirectory(prefix='cpymacs-search-paint-') as temporary:
         line = b'needle alpha beta gamma delta epsilon needle\n'

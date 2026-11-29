@@ -4,7 +4,7 @@
 Usage: python bench/compare_core.py BASELINE_BUILD CURRENT_BUILD
 Prints measured JSON; no claim about other editors or different hardware.
 Both binaries run without Python plugins, over local JSON-line pipes. Rendering
-snapshots are included for navigation; actual terminal/X11 painting is excluded.
+snapshots are included for navigation; actual terminal painting is excluded.
 """
 from __future__ import annotations
 
@@ -127,7 +127,7 @@ def main():
                       'limitations': [
                           'Warm local process pipes; timings depend on this machine.',
                           '4 MiB long line; 16 MiB backward-search file.',
-                          'No Python plugins, network latency or terminal/X11 painting.',
+                          'No Python plugins, network latency or terminal painting.',
                           'Navigation includes 40x120 snapshots and driver JSON overhead.',
                           'Repeated-newline timing inserts 20,000 LF bytes in one command.',
                           'No comparison with GNU Emacs or other editors.']}, indent=2))

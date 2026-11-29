@@ -97,6 +97,18 @@ void term_palette_update(TermPalette *palette, const uint32_t source[CP_COLOR_CO
         /* Theme fidelity: exact RGB, nearest indexed value, no contrast rewrite. */
         f->bg256 = quantize(f->bg);
         f->fg256 = quantize(f->fg);
+        /* Compile once per theme change. Cursor movement reuses these exact
+           escape bytes instead of formatting six decimal channels per face. */
+        const char *reset = f->reverse ? "\033[0;7m" : "\033[0m";
+        uint32_t fg = f->reverse ? f->bg : f->fg, bg = f->reverse ? f->fg : f->bg;
+        snprintf(f->rgb_escape, sizeof f->rgb_escape,
+                 "%s\033[38;2;%u;%u;%um\033[48;2;%u;%u;%um", reset,
+                 (fg >> 16) & 255, (fg >> 8) & 255, fg & 255,
+                 (bg >> 16) & 255, (bg >> 8) & 255, bg & 255);
+        snprintf(f->indexed_escape, sizeof f->indexed_escape,
+                 "%s\033[38;5;%um\033[48;5;%um", reset,
+                 f->reverse ? f->bg256 : f->fg256,
+                 f->reverse ? f->fg256 : f->bg256);
     }
     palette->initialized = true;
 }
@@ -111,19 +123,7 @@ void term_face_write(FILE *out, const TermPalette *palette, TermColors mode, int
         fputs(f->reverse ? "\033[0;7m" : "\033[0m", out);
         return;
     }
-    /* Reset the complete SGR state before every face. In particular, remove
-       underline/bold/blink left behind by an earlier program or old release. */
-    fputs(f->reverse ? "\033[0;7m" : "\033[0m", out);
-    unsigned fg256 = f->reverse ? f->bg256 : f->fg256;
-    unsigned bg256 = f->reverse ? f->fg256 : f->bg256;
-    uint32_t fg = f->reverse ? f->bg : f->fg, bg = f->reverse ? f->fg : f->bg;
-    if (mode == TERM_COLORS_RGB) {
-        fprintf(out, "\033[38;2;%u;%u;%um\033[48;2;%u;%u;%um",
-                (fg >> 16) & 255, (fg >> 8) & 255, fg & 255,
-                (bg >> 16) & 255, (bg >> 8) & 255, bg & 255);
-    } else {
-        /* Separate foreground/background sequences, using only slots 16-255.
-           No RGB suffix: unknown RGB is not guaranteed to be ignored. */
-        fprintf(out, "\033[38;5;%um\033[48;5;%um", fg256, bg256);
-    }
+    /* Every cached sequence resets underline/bold/blink, uses one colour
+       grammar, and retains the indexed palette's exclusion of slots 0-15. */
+    fputs(mode == TERM_COLORS_RGB ? f->rgb_escape : f->indexed_escape, out);
 }

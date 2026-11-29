@@ -15,6 +15,8 @@ void *xmalloc(size_t n);
 void *xrealloc(void *p, size_t n);
 char *xstrdup(const char *s);
 void text_init(Text *t, const char *s, size_t n);
+/* Takes ownership of a malloc-compatible buffer with room for n+1 bytes. */
+void text_init_take(Text *t, char *s, size_t n);
 void text_free(Text *t);
 size_t text_size(const Text *t);
 size_t text_lines(const Text *t);

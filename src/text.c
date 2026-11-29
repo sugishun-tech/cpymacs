@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #include "text.h"
 #include <stdlib.h>
 #include <string.h>
@@ -46,7 +47,9 @@ static Piece *node(Text *t, unsigned source, size_t off, size_t n) {
     p->source=source; p->offset=off; p->length=n; p->priority=random_next(t);
     const char *s=data(t,p);
     p->begins_lf=s[0]=='\n';p->ends_cr=s[n-1]=='\r';
-    size_t chars=0,lines=0;
+    /* Pieces never exceed 4096 bytes. Narrow reductions let the compiler
+       count more bytes per SIMD lane without widening every byte to size_t. */
+    unsigned chars=0,lines=0;
     /* Independent reductions vectorize and remain linear for newline-dense
        documents; repeated memchr calls would cost one function call per LF. */
     for(size_t i=0;i<n;i++) {
@@ -54,7 +57,7 @@ static Piece *node(Text *t, unsigned source, size_t off, size_t n) {
     }
     p->chars=chars;p->has_cr=memchr(s,'\r',n)!=NULL;
     if(p->has_cr) {
-        size_t bare_cr=s[n-1]=='\r';
+        unsigned bare_cr=s[n-1]=='\r';
         for(size_t i=0;i+1<n;i++)bare_cr+=s[i]=='\r' && s[i+1]!='\n';
         lines+=bare_cr;
     }
@@ -143,10 +146,13 @@ static Piece *pieces(Text *t,unsigned src,size_t off,size_t n) {
     }
     return r;
 }
+void text_init_take(Text *t,char *s,size_t n) {
+    memset(t,0,sizeof(*t));t->random=0x9e3779b9u;t->original=s;
+    s[n]=0;t->original_len=n;t->root=pieces(t,0,0,n);
+}
 void text_init(Text *t,const char *s,size_t n) {
-    memset(t,0,sizeof(*t)); t->random=0x9e3779b9u; t->original=xmalloc(n+1);
-    if(n) memcpy(t->original,s,n);
-    t->original[n]=0; t->original_len=n; t->root=pieces(t,0,0,n);
+    char *owned=xmalloc(n+1);if(n)memcpy(owned,s,n);
+    text_init_take(t,owned,n);
 }
 void text_free(Text *t) { destroy(t->root); free(t->original); free(t->added); memset(t,0,sizeof(*t)); }
 size_t text_size(const Text *t) { return nb(t->root); }
@@ -336,16 +342,7 @@ typedef struct {
     bool backward;
 } TextSearch;
 static const char *last_byte(const char *s,size_t n,unsigned char c) {
-    const uint64_t ones=UINT64_C(0x0101010101010101),high=UINT64_C(0x8080808080808080);
-    uint64_t repeated=ones*c;
-    while(n>=sizeof(uint64_t)) {
-        n-=sizeof(uint64_t);uint64_t word;memcpy(&word,s+n,sizeof word);word^=repeated;
-        if((word-ones)&~word&high) {
-            for(size_t i=sizeof(uint64_t);i;)if((unsigned char)s[n+--i]==c)return s+n+i;
-        }
-    }
-    while(n)if((unsigned char)s[--n]==c)return s+n;
-    return NULL;
+    return memrchr(s,c,n);
 }
 static size_t search_bytes(const char *s,size_t n,size_t base,TextSearch *search) {
     size_t m=search->length,j=search->matched;
@@ -353,6 +350,15 @@ static size_t search_bytes(const char *s,size_t n,size_t base,TextSearch *search
     if(m==1) {
         const char *at=search->backward?last_byte(s,n,(unsigned char)needle[0]):memchr(s,(unsigned char)needle[0],n);
         return at?base+(size_t)(at-s):SIZE_MAX;
+    }
+    /* A match can finish only on its final byte (its first byte in reverse).
+       If a whole piece lacks that byte, no incoming partial match can finish
+       here. Only the last m-1 scanned bytes can influence the next piece.
+       This avoids walking repetitive prefixes byte by byte without changing
+       KMP's worst-case linear bound or allocating a flattened text copy. */
+    if(n>=m && !memchr(s,(unsigned char)needle[search->backward?0:m-1],n)) {
+        if(!search->backward){size_t skip=n-(m-1);s+=skip;base+=skip;}
+        n=m-1;j=0;
     }
     if(search->backward) {
         size_t i=n;

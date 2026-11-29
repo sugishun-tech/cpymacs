@@ -5,7 +5,7 @@
 ```sh
 sudo apt-get update
 sudo apt-get install build-essential cmake ninja-build pkg-config \
-    python3-dev libjson-c-dev libx11-dev xfonts-base
+    python3-dev libjson-c-dev
 
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DPython3_EXECUTABLE=/usr/bin/python3
@@ -16,11 +16,11 @@ cmake --install build --prefix "$HOME/.local"
 ## 使い方
 
 ```sh
-~/.local/bin/cpymacs file.py        # GUI（DISPLAYがなければ端末）
-~/.local/bin/cpymacs --nox file.py  # 端末で起動
+~/.local/bin/cpymacs file.py
 ```
 
-UTF-8テキストに対応。`C-`はCtrl、`M-`はAlt。
+端末専用。起動オプションの指定は不要。UTF-8テキストに対応。
+`C-`はCtrl、`M-`はAlt。
 
 | 操作 | キー |
 |---|---|
@@ -38,8 +38,9 @@ UTF-8テキストに対応。`C-`はCtrl、`M-`はAlt。
 `C-s` / `C-r`で次・前の一致へ移動し、`Enter`で確定、`C-g`で取り消す。
 検索失敗中の`C-g`は直前の一致へ戻り、もう一度押すと検索を取り消す。
 
-GUIはドラッグで範囲選択し、右クリックでコピー・切り取り・貼り付け。
-端末のマウス操作は、通常どおり端末側の選択・クリップボードを使う。
+マウス操作は端末側の選択・クリップボードを使う。
+エディタ内の選択・コピー・切り取り・貼り付けは `--tui-mouse=editor` で使える。
+このモードのクリップボードは端末やOSのクリップボードとは独立している。
 
 Python設定は `~/.config/cpymacs/init.py` に置く。
 付属設定を試す場合は `~/.local/bin/cpymacs --config examples/dotemacs.py file.py`。

@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include "theme.h"
 
-/* Frontend-local policy: never changes a shared backend or the GUI theme. */
+/* Frontend-local policy: never changes the shared backend theme. */
 typedef enum {
     TERM_COLORS_AUTO, TERM_COLORS_RGB, TERM_COLORS_256, TERM_COLORS_MONO
 } TermColors;
@@ -14,6 +14,7 @@ typedef struct {
     uint32_t fg, bg;
     unsigned fg256, bg256;
     bool reverse;
+    char rgb_escape[64], indexed_escape[40];
 } TermFace;
 typedef struct {
     uint32_t source[CP_COLOR_COUNT];

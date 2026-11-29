@@ -85,8 +85,8 @@ typedef struct Editor {
     long prefix_value;
     uint64_t group, next_state;
     bool quit, detach, python_enabled, show_line_numbers;
-    int rows, cols, font_size;
-    char font[128], theme[32];
+    int rows, cols;
+    char theme[32];
     bool show_highlight;
     unsigned long colors[CP_COLOR_COUNT];
     void *python_commands, *python_hooks, *python_globals;

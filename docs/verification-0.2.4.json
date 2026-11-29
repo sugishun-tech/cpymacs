@@ -1,0 +1,88 @@
+{
+  "release": "0.2.4",
+  "baseline": "0.2.3",
+  "date": "2026-11-29",
+  "input_sha256": "385f2314ee1dc435c84ca13da6ce409dee54f9f067901fa21d7ede8c698dfd22",
+  "environment": {
+    "platform": "Linux-6.18.57-x86_64-with-glibc2.41",
+    "compiler": "cc (Debian 14.2.0-19) 14.2.0",
+    "cmake": "cmake version 4.4.5",
+    "python": "3.12.14 (main, Aug 25 2026, 14:00:49) [Clang 22.1.3 ]",
+    "json_c": "0.18"
+  },
+  "results": {
+    "release": {
+      "ctest_groups_passed": 14,
+      "ctest_groups_failed": 0,
+      "python_cases": 211,
+      "python_passed": 209,
+      "python_skipped": 2,
+      "skip_reasons": [
+        {
+          "case": "test_private_server_shared_session_and_detach (__main__.EditorTests.test_private_server_shared_session_and_detach)",
+          "reason": "'This execution environment forbids AF_UNIX sockets'"
+        },
+        {
+          "case": "test_connected_frontend_does_not_change_backend_theme (__main__.TerminalColourTests.test_connected_frontend_does_not_change_backend_theme)",
+          "reason": "'Runtime forbids AF_UNIX sockets: [Errno 1] Operation not permitted'"
+        }
+      ],
+      "native_groups": [
+        "terminal_palette",
+        "text_properties",
+        "backend_framing"
+      ],
+      "documentation_group": "documentation",
+      "log": "test-logs/0.2.4-release-ctest.txt"
+    },
+    "asan_ubsan": {
+      "ctest_groups_passed": 14,
+      "ctest_groups_failed": 0,
+      "python_cases": 211,
+      "python_passed": 209,
+      "python_skipped": 2,
+      "skip_reasons": [
+        {
+          "case": "test_connected_frontend_does_not_change_backend_theme (__main__.TerminalColourTests.test_connected_frontend_does_not_change_backend_theme)",
+          "reason": "'Runtime forbids AF_UNIX sockets: [Errno 1] Operation not permitted'"
+        },
+        {
+          "case": "test_private_server_shared_session_and_detach (__main__.EditorTests.test_private_server_shared_session_and_detach)",
+          "reason": "'This execution environment forbids AF_UNIX sockets'"
+        }
+      ],
+      "native_groups": [
+        "terminal_palette",
+        "text_properties",
+        "backend_framing"
+      ],
+      "documentation_group": "documentation",
+      "log": "test-logs/0.2.4-sanitized-ctest.txt"
+    }
+  },
+  "install": {
+    "status": "passed",
+    "relocated_prefix": true,
+    "source_path_overrides_removed": true,
+    "terminal_executable_only": true,
+    "x11_xft_xcb_dependencies": false,
+    "log": "test-logs/0.2.4-install-smoke.txt"
+  },
+  "native_properties": {
+    "random_text_edits": 60000,
+    "text_property_checks": 660000,
+    "large_buffer_edits": 6000,
+    "continuous_inserts": 50000,
+    "random_search_comparisons": 24000
+  },
+  "sanitizer_environment": {
+    "ASAN_OPTIONS": "detect_leaks=0:halt_on_error=1",
+    "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1"
+  },
+  "limits": [
+    "AF_UNIX listening sockets forbidden; two attachment tests skipped. Standalone socketpair and peer framing helpers exercised.",
+    "LeakSanitizer unavailable under ptrace; no leak-freedom claim.",
+    "No physical terminal emulator, Windows PuTTY executable or physical Japanese IME session tested."
+  ],
+  "performance": "performance-0.2.4.json"
+}

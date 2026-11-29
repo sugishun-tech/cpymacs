@@ -3,7 +3,7 @@
 
 Usage: python bench/compare_protocol.py BASELINE_BUILD CURRENT_BUILD
 Includes pipe IPC, native editing, snapshot generation and Python driver JSON;
-excludes terminal/X11 painting. Both versions use the same default mode plugins.
+excludes terminal painting. Both versions use the same default mode plugins.
 """
 from __future__ import annotations
 import argparse

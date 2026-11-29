@@ -167,7 +167,7 @@ class Session:
         for key in ('CPYMACS_TUI_COLORS','CPYMACS_TUI_CURSOR','CPYMACS_TUI_MOUSE','COLORTERM'):
             environment.pop(key,None)
         environment.update(env or {})
-        args=[BINARY,'--nox',*extra]
+        args=[BINARY,*extra]
         if '--connect' not in extra:
             args+=['--no-user-config']
             if profile:args+=['--config',str(ROOT/'examples/dotemacs.py')]
@@ -259,6 +259,47 @@ class TerminalColourTests(unittest.TestCase):
         selected=TerminalModel().feed(bytes(s.output))
         self.assertEqual(selected.cells[(0,0)][1:3],(0x8b8989,0x7f073f))
         self.assertFalse(any(cell[3] for cell in selected.cells.values()))
+
+    def test_runtime_theme_change_repaints_cached_rows_and_faces(self):
+        # Change only the theme: text, cursor, pane geometry and syntax spans
+        # stay unchanged, exercising both row and face escape caches.
+        first = [0xd3d3d3, 0x000000, 0x8b8989, 0x919191, 0x61ce3c,
+                 0x4c83ff, 0xff1493, 0x96cbfe, 0x7f073f, 0x333333,
+                 0xdcdccc, 0x4c83ff, 0xafd8af, 0xff69b4, 0xfbde2d,
+                 0x1a1a1a, 0x4d4d4d, 0x4c83ff, 0x61ce3c, 0x9fc59f,
+                 0x5f5f5f, 0xffd75f, 0x3a3a5f, 0xff5f5f]
+        second = first[:]
+        second[1], second[2], second[9] = 0x123456, 0xaabbcc, 0x334455
+        config = self.directory/'theme-switch.py'
+        config.write_text(
+            'from cpymacs import api\n'
+            f'first = {first!r}\nsecond = {second!r}\n'
+            'api.set_theme("first", first)\n'
+            'api.add_command("theme-second", lambda e: e.set_theme("second", second))\n'
+            'api.add_command("theme-first", lambda e: e.set_theme("first", first))\n'
+            'api.bind_key("<f9>", "theme-second")\n'
+            'api.bind_key("<f10>", "theme-first")\n'
+        )
+        def quantized(rgb):
+            def distance(index):
+                value = indexed_rgb(index)
+                return sum(((rgb >> shift & 255)-(value >> shift & 255))**2
+                           for shift in (0, 8, 16))
+            return indexed_rgb(min(range(16, 256), key=distance))
+        for policy in ('truecolor', '256'):
+            with self.subTest(policy=policy):
+                s = self.session((f'--tui-colors={policy}', '--config', str(config)), profile=False)
+                before = TerminalModel().feed(bytes(s.output))
+                s.keys(b'\x1b[20~')
+                changed = TerminalModel().feed(bytes(s.output))
+                color = (lambda value: value) if policy == 'truecolor' else quantized
+                self.assertEqual(changed.cells[(0, 2)][1:3], (color(second[2]), color(second[1])))
+                self.assertEqual(changed.cells[(1, 79)][2], color(second[1]))
+                self.assertEqual(changed.cells[(22, 0)][2], color(second[9]))
+                s.keys(b'\x1b[21~')
+                restored = TerminalModel().feed(bytes(s.output))
+                for cell in ((0, 2), (1, 79), (22, 0)):
+                    self.assertEqual(restored.cells[cell], before.cells[cell])
 
     def test_selected_empty_line_paints_region_background(self):
         self.target.write_bytes(b'a\n\nb')
@@ -465,8 +506,8 @@ class TerminalColourTests(unittest.TestCase):
         self.assertEqual(len(model.cells),24*80)
 
     def test_terminal_options_reject_typos_without_backend(self):
-        for args in (['--nox','--tui-colors=nope'],['--nox','--tui-cursor=nope'],
-                     ['--nox','--tui-mouse=nope'],['--tui-mouse'],
+        for args in (['--tui-colors=nope'],['--tui-cursor=nope'],
+                     ['--tui-mouse=nope'],['--tui-mouse'],
                      ['--batch','--tui-mouse=terminal'],
                      ['--tui-colors'],['--tui-cursor'],['--batch','--tui-colors=256']):
             result=subprocess.run([BINARY,*args],capture_output=True,timeout=3)
@@ -497,7 +538,7 @@ class TerminalColourTests(unittest.TestCase):
                 self.assertEqual(b'\x1b[?1006h' in s.output,editor)
                 self.assertNotIn(b'\x1b]',s.output)  # No assumed OSC52 clipboard.
 
-    def test_tui_colors_implies_nox_even_with_display_set(self):
+    def test_tui_colors_with_display_set(self):
         master,slave=pty.openpty()
         try:
             env=dict(os.environ,DISPLAY='invalid:73',TERM='xterm')
@@ -516,7 +557,7 @@ class TerminalColourTests(unittest.TestCase):
             self.assertNotIn(b'X11',p.stderr.read()); p.stderr.close()
         finally:os.close(master);os.close(slave)
 
-    def test_tui_mouse_implies_nox_even_with_display_set(self):
+    def test_tui_mouse_with_display_set(self):
         master,slave=pty.openpty()
         p=None
         try:
