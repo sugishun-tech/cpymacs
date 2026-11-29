@@ -18,6 +18,8 @@
 #include <time.h>
 #include <limits.h>
 
+#define CPYMACS_TUI_ROW_CACHE 1
+
 static struct termios saved_terminal;
 static bool terminal_active;
 static volatile sig_atomic_t stopping;
@@ -30,17 +32,19 @@ static void resize_terminal(int signo){(void)signo;resized=1;}
 
 typedef struct {
     Connection *connection;
-    json_object *state, *clipboard;
+    json_object *state, *clipboard, *painted_panes;
     int rows, cols;
     bool done, failed, changed, menu, selecting, drag_pending, dragging, notice_presented, editor_mouse;
-    int menu_x, menu_y, start_x, start_y, mouse_x, mouse_y, source_pane;
+    int menu_x, menu_y, menu_hover, start_x, start_y, mouse_x, mouse_y, source_pane;
+    int painted_cursor_x, painted_cursor_y, painted_menu_y;
+    bool painted_body_cursor, painted_menu;
     int64_t drag_start, drag_end, drag_revision;
-    char notice[256];
+    char notice[256],painted_hint[2048];
 } Terminal;
 
 /* This explicit editor mode has an independent clipboard. The default terminal
  * mode leaves mouse selection and the system clipboard to the terminal client. */
-static const char *const menu_items[] = {"Copy", "Cut", "Paste"};
+static const char *const menu_items[] = {"Copy  (c)", "Cut   (x)", "Paste (v)"};
 #define MENU_ROWS 3
 #define MENU_WIDTH 12
 static TermPalette terminal_palette;
@@ -58,9 +62,30 @@ static void paint_face(Paint *p, int face) {
         p->face = face;
     }
 }
+/* Ordinary code and padding are overwhelmingly ASCII. Write each same-face run
+ * at once, splitting only at the one software-cursor cell. */
+static void paint_ascii(Paint *p,const char *text,size_t length,int face) {
+    if(length>(size_t)(p->limit-p->used))length=(size_t)(p->limit-p->used);
+    if(!length)return;
+    size_t before=length;
+    if(software_cursor && p->cursor>=p->used && (size_t)(p->cursor-p->used)<length)
+        before=(size_t)(p->cursor-p->used);
+    if(before){paint_face(p,face);fwrite(text,1,before,p->out);}
+    if(before<length){
+        paint_face(p,TERM_CURSOR_FACE);fputc((unsigned char)text[before],p->out);
+        if(before+1<length){paint_face(p,face);fwrite(text+before+1,1,length-before-1,p->out);}
+    }
+    p->used+=(int)length;p->last_cursor=before<length && before+1==length;
+}
 static void paint_text(Paint *p, const char *text, size_t length, int face) {
     mbstate_t state = {0};
     for (size_t i = 0; i < length;) {
+        if((unsigned char)text[i]>=32 && (unsigned char)text[i]<127) {
+            size_t end=i,available=(size_t)(p->limit-p->used);
+            while(end<length && end-i<available && (unsigned char)text[end]>=32 && (unsigned char)text[end]<127)end++;
+            if(end==i)break;
+            paint_ascii(p,text+i,end-i,face);i=end;continue;
+        }
         wchar_t wc;
         size_t n = mbrtowc(&wc, text+i, length-i, &state);
         bool invalid = n == (size_t)-1 || n == (size_t)-2 || !n;
@@ -97,14 +122,14 @@ static void paint_scrolled(Paint *p,const char *text,size_t length,int face,int 
     if(!*skip)paint_text(p,text+at,length-at,face);
 }
 static void paint_padding(Paint *p, int face) {
-    while (p->used < p->limit) {
-        paint_face(p, software_cursor && p->used == p->cursor ? TERM_CURSOR_FACE : face);
-        fputc(' ', p->out); ++p->used; p->last_cursor = false;
-    }
+    static const char spaces[]="                                                                ";
+    while(p->used<p->limit)paint_ascii(p,spaces,sizeof spaces-1,face);
+    p->last_cursor=false;
 }
 static int text_columns(const char *text, size_t length, int limit) {
     int columns = 0; mbstate_t state = {0};
     for (size_t i = 0; i < length && columns < limit;) {
+        if((unsigned char)text[i]>=32 && (unsigned char)text[i]<127){columns++;i++;continue;}
         wchar_t wc; size_t n = mbrtowc(&wc, text+i, length-i, &state);
         if (n == (size_t)-1 || n == (size_t)-2 || !n) {
             memset(&state, 0, sizeof state); n = 1; wc = L'?';
@@ -114,6 +139,43 @@ static int text_columns(const char *text, size_t length, int limit) {
         columns += width; i += n;
     }
     return columns;
+}
+/* Snapshot rows are immutable protocol values. Compare their inputs before
+ * allocating streams and composing SGR output: cursor movement normally needs
+ * only the two cursor rows, the modeline and the minibuffer. */
+static bool same_layout(json_object *panes,json_object *previous) {
+    if(!previous || json_object_array_length(panes)!=json_object_array_length(previous))return false;
+    static const char *const fields[]={"x","y","width","height","gutter","active"};
+    for(size_t i=0;i<json_object_array_length(panes);i++){
+        json_object *a=json_object_array_get_idx(panes,i),*b=json_object_array_get_idx(previous,i);
+        for(size_t j=0;j<sizeof fields/sizeof *fields;j++)
+            if(!json_object_equal(json_field(a,fields[j]),json_field(b,fields[j])))return false;
+    }
+    return true;
+}
+static bool same_row(json_object *panes,json_object *previous,int screenrow,const char *hint,const char *previous_hint) {
+    for(size_t i=0;i<json_object_array_length(panes);i++){
+        json_object *p=json_object_array_get_idx(panes,i),*old=json_object_array_get_idx(previous,i);
+        int y=(int)json_int(p,"y",0),height=(int)json_int(p,"height",0);
+        if(screenrow<y || screenrow>=y+height)continue;
+        if(screenrow==y+height-1){
+            bool active=jbool(p,"active",false);
+            const char *current=active && *hint?hint:json_string(p,"modeline","");
+            const char *before=active && *previous_hint?previous_hint:json_string(old,"modeline","");
+            if(strcmp(current,before))return false;
+        }else{
+            json_object *a=json_object_array_get_idx(json_field(p,"lines"),(size_t)(screenrow-y));
+            json_object *b=json_object_array_get_idx(json_field(old,"lines"),(size_t)(screenrow-y));
+            if(a==b)continue;
+            /* An edit above the viewport shifts raw byte offsets without
+             * changing these cells. Compare only rendered fields. */
+            static const char *const fields[]={"text","spans","eol_selected","eol_face"};
+            for(size_t j=0;j<sizeof fields/sizeof *fields;j++)
+                if(!json_object_equal(json_field(a,fields[j]),json_field(b,fields[j])))return false;
+            if(json_int(p,"gutter",0)>0 && json_int(a,"line",-1)!=json_int(b,"line",-1))return false;
+        }
+    }
+    return true;
 }
 static void draw_state(Terminal *terminal, char **cache, int *oldrows, int *oldcols) {
     json_object *state = terminal->state;
@@ -126,7 +188,9 @@ static void draw_state(Terminal *terminal, char **cache, int *oldrows, int *oldc
     if (palette && json_object_is_type(palette,json_type_array))
         for (size_t i = 0; i < CP_COLOR_COUNT && i < json_object_array_length(palette); ++i)
             colors[i] = (uint32_t)json_object_get_int64(json_object_array_get_idx(palette,i)) & 0xffffff;
+    bool palette_changed=!terminal_palette.initialized || memcmp(terminal_palette.source,colors,sizeof colors)!=0;
     term_palette_update(&terminal_palette, colors);
+    bool resized_frame=rows!=*oldrows || cols!=*oldcols;
     if (rows != *oldrows || cols != *oldcols) {
         term_face_write(stdout, &terminal_palette, terminal_colors, 0);
         /* Paint spaces too: erase-background behaviour is configurable. */
@@ -139,6 +203,7 @@ static void draw_state(Terminal *terminal, char **cache, int *oldrows, int *oldc
     int cursor_y = 0, cursor_x = 0, minibuffer_left = 0;
     const char *prompt = json_string(state,"prompt","");
     const char *input = json_string(state,"input","");
+    const char *hint=*prompt?(*terminal->notice?terminal->notice:json_string(state,"message","")):"";
     for (size_t i = 0; i < json_object_array_length(panes); ++i) {
         json_object *p = json_object_array_get_idx(panes,i);
         if (jbool(p,"active",false)) {
@@ -157,7 +222,15 @@ static void draw_state(Terminal *terminal, char **cache, int *oldrows, int *oldc
     if (terminal->dragging) { cursor_y = terminal->mouse_y; cursor_x = terminal->mouse_x; }
     if (cursor_y < 0) cursor_y = 0; if (cursor_y >= rows) cursor_y = rows-1;
     if (cursor_x < 0) cursor_x = 0; if (cursor_x >= cols) cursor_x = cols-1;
+    bool compatible=!palette_changed && !resized_frame && same_layout(panes,terminal->painted_panes);
+    bool body_cursor=software_cursor && !*prompt;
     for (int screenrow = 0; screenrow < rows; ++screenrow) {
+        bool menu_row=(terminal->menu && screenrow>=terminal->menu_y && screenrow<terminal->menu_y+MENU_ROWS) ||
+            (terminal->painted_menu && screenrow>=terminal->painted_menu_y && screenrow<terminal->painted_menu_y+MENU_ROWS);
+        int current_cursor=body_cursor && screenrow==cursor_y?cursor_x:-1;
+        int previous_cursor=terminal->painted_body_cursor && screenrow==terminal->painted_cursor_y?terminal->painted_cursor_x:-1;
+        if(compatible && cache[screenrow] && screenrow<rows-1 && !menu_row && current_cursor==previous_cursor &&
+           same_row(panes,terminal->painted_panes,screenrow,hint,terminal->painted_hint))continue;
         char *line = NULL; size_t length = 0;
         FILE *out = open_memstream(&line,&length); if (!out) return;
         if (screenrow == rows-1) {
@@ -165,11 +238,11 @@ static void draw_state(Terminal *terminal, char **cache, int *oldrows, int *oldc
             Paint paint = {.out=out, .limit=cols, .cursor=*prompt?cursor_x:-1, .face=-1};
             if (*prompt) {
                 int skip=minibuffer_left;
-                paint_scrolled(&paint,prompt,strlen(prompt),18,&skip);
-                paint_scrolled(&paint,input,strlen(input),0,&skip);
+                paint_scrolled(&paint,prompt,strlen(prompt),(int)json_int(state,"prompt_face",CP_FACE_PROMPT),&skip);
+                paint_scrolled(&paint,input,strlen(input),(int)json_int(state,"input_face",CP_FACE_DEFAULT),&skip);
             } else {
                 const char *message = *terminal->notice ? terminal->notice : json_string(state,"message","");
-                paint_text(&paint,message,strlen(message),0);
+                paint_text(&paint,message,strlen(message),*terminal->notice?CP_FACE_ERROR:CP_FACE_DEFAULT);
             }
             paint_padding(&paint,0);
         } else for (size_t i = 0; i < json_object_array_length(panes); ++i) {
@@ -185,7 +258,7 @@ static void draw_state(Terminal *terminal, char **cache, int *oldrows, int *oldc
             if (!*prompt && !modeline && screenrow == cursor_y && cursor_x>=x && cursor_x<x+width &&
                 (terminal->dragging || jbool(p,"active",false)))paint.cursor = cursor_x-x;
             if (modeline) {
-                const char *text = json_string(p,"modeline","");
+                const char *text = jbool(p,"active",false) && *hint?hint:json_string(p,"modeline","");
                 paint_text(&paint,text,strlen(text),face);
             } else {
                 json_object *row = json_object_array_get_idx(json_field(p,"lines"),(size_t)(screenrow-y));
@@ -213,6 +286,8 @@ static void draw_state(Terminal *terminal, char **cache, int *oldrows, int *oldc
                 }
                 paint_text(&paint,text+at,n-at,0);
                 if(jbool(row,"eol_selected",false))face=CP_FACE_REGION;
+                int eol_face=(int)json_int(row,"eol_face",0);
+                if(eol_face==CP_FACE_SEARCH || eol_face==CP_FACE_SEARCH_OTHER)paint_text(&paint," ",1,eol_face);
             }
             paint_padding(&paint,face);
         }
@@ -222,7 +297,8 @@ static void draw_state(Terminal *terminal, char **cache, int *oldrows, int *oldc
             fprintf(out,"\033[%d;%dH",screenrow+1,terminal->menu_x+1);
             Paint menu = {.out=out,.limit=width,.cursor=-1,.face=-1};
             const char *item = menu_items[screenrow-terminal->menu_y];
-            paint_text(&menu,item,strlen(item),9); paint_padding(&menu,9);
+            int face=screenrow-terminal->menu_y==terminal->menu_hover?CP_FACE_REGION:CP_FACE_MODELINE;
+            paint_text(&menu,item,strlen(item),face); paint_padding(&menu,face);
         }
         fclose(out);
         if (!cache[screenrow] || strcmp(cache[screenrow],line)) {
@@ -237,6 +313,12 @@ static void draw_state(Terminal *terminal, char **cache, int *oldrows, int *oldc
         if (!software_cursor) fputs("\033[?25h",stdout);
         fflush(stdout); hardware_x = cursor_x; hardware_y = cursor_y;
     }
+    if(terminal->painted_panes)json_object_put(terminal->painted_panes);
+    terminal->painted_panes=json_object_get(panes);
+    terminal->painted_cursor_x=cursor_x;terminal->painted_cursor_y=cursor_y;
+    terminal->painted_body_cursor=body_cursor;
+    terminal->painted_menu=terminal->menu;terminal->painted_menu_y=terminal->menu_y;
+    snprintf(terminal->painted_hint,sizeof terminal->painted_hint,"%s",hint);
 }
 
 /* Input is a stream, not a sequence of read() calls. A network packet boundary
@@ -540,7 +622,7 @@ static void mouse_event(Terminal *terminal,const InputEvent *event) {
             if(!selected)issue(terminal,position_request("click",pane,line,column));
             if(terminal->done)return;
         }
-        terminal->menu=true;terminal->menu_x=event->x;terminal->menu_y=event->y;
+        terminal->menu=true;terminal->menu_hover=0;terminal->menu_x=event->x;terminal->menu_y=event->y;
         if(terminal->menu_x>terminal->cols-MENU_WIDTH)terminal->menu_x=terminal->cols-MENU_WIDTH;
         if(terminal->menu_x<0)terminal->menu_x=0;
         if(terminal->menu_y>terminal->rows-MENU_ROWS)terminal->menu_y=terminal->rows-MENU_ROWS;
@@ -582,8 +664,13 @@ static void dispatch(Terminal *terminal,InputEvent *event,json_object **keys) {
     else if(event->type==EVENT_MOUSE)mouse_event(terminal,event);
     else if(event->type==EVENT_NOTICE){terminal->notice_presented=false;snprintf(terminal->notice,sizeof terminal->notice,"%s",event->notice);terminal->changed=true;}
     else {
+        if(!strcmp(event->key,"<up>") || !strcmp(event->key,"<down>")){
+            terminal->menu_hover=(terminal->menu_hover+(!strcmp(event->key,"<up>")?MENU_ROWS-1:1))%MENU_ROWS;
+            terminal->changed=true;return;
+        }
         terminal->menu=false;terminal->changed=true;
-        if(!strcmp(event->key,"c"))menu_action(terminal,0);
+        if(!strcmp(event->key,"RET"))menu_action(terminal,terminal->menu_hover);
+        else if(!strcmp(event->key,"c"))menu_action(terminal,0);
         else if(!strcmp(event->key,"x"))menu_action(terminal,1);
         else if(!strcmp(event->key,"v") || !strcmp(event->key,"p"))menu_action(terminal,2);
         else if(strcmp(event->key,"ESC") && strcmp(event->key,"C-g")) {
@@ -671,6 +758,7 @@ int tui_run(Connection *connection,const char *color_policy,const char *cursor_p
     }
     restore();for(int i=0;i<200;i++)free(cache[i]);
     if(terminal.state)json_object_put(terminal.state);
+    if(terminal.painted_panes)json_object_put(terminal.painted_panes);
     if(terminal.clipboard)json_object_put(terminal.clipboard);
     if(have_held && held.request)json_object_put(held.request);
     free(input.bytes);free(input.paste_text);

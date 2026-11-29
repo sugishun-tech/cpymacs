@@ -10,6 +10,7 @@ enum { NORMAL, SINGLE, DOUBLE, TRIPLE_SINGLE, TRIPLE_DOUBLE, BLOCK_COMMENT,
 enum { LEX_CACHE_LINES=128, LEX_CACHE_LINE_BYTES=8192 };
 typedef struct {
     size_t row,length;
+    uint64_t revision;
     unsigned state,end;
     char *text;
     json_object *spans;
@@ -62,6 +63,9 @@ static unsigned scan(Buffer *b,const char *s,size_t n,unsigned state,json_object
         if((kind==3 || kind==5) && i+2<=n && ((!memcmp(s+i,"{{",2))||(!memcmp(s+i,"}}",2))||(!memcmp(s+i,"{%",2))||(!memcmp(s+i,"%}",2)))){span(out,i,i+2,5);i+=2;continue;}
         if(isalpha((unsigned char)s[i]) || s[i]=='_' || (unsigned char)s[i]>=128) {
             i++;while(i<n && (isalnum((unsigned char)s[i])||s[i]=='_'||(unsigned char)s[i]>=128))i++;
+            /* Off-screen lines need only the lexical state. Looking up every
+               identifier in both word lists cannot affect that state. */
+            if(!out)continue;
             int style=has_word(b->syntax.keywords,s+start,i-start)?CP_FACE_KEYWORD:has_word(b->syntax.builtins,s+start,i-start)?CP_FACE_BUILTIN:0;
             if(declaration){style=declaration;declaration=0;}
             else if(kind==1){
@@ -76,7 +80,10 @@ static unsigned scan(Buffer *b,const char *s,size_t n,unsigned state,json_object
         if(kind==1 && s[i]=='@') {i++;while(i<n && (isalnum((unsigned char)s[i])||s[i]=='_'||s[i]=='.'))i++;span(out,start,i,3);continue;}
         i++;
     }
-    if((state==SINGLE || state==DOUBLE) && (n==0 || s[n-1]!='\\'))state=NORMAL;
+    if(state==SINGLE || state==DOUBLE) {
+        size_t slashes=0;while(slashes<n && s[n-slashes-1]=='\\')slashes++;
+        if(!(slashes&1))state=NORMAL;
+    }
     return state;
 }
 void editor_lex_invalidate(Buffer *b,size_t at) {
@@ -88,9 +95,30 @@ void editor_lex_invalidate(Buffer *b,size_t at) {
 static unsigned state_at(Buffer *b,size_t row) {
     if(row+2>b->lex_capacity){size_t cap=b->lex_capacity?b->lex_capacity:256;while(cap<row+2)cap*=2;b->lex_states=xrealloc(b->lex_states,cap);b->lex_capacity=cap;}
     if(!b->lex_valid){b->lex_states[0]=NORMAL;b->lex_valid=1;}
+    if(b->lex_valid>row)return b->lex_states[row];
+    size_t at=text_line_start(&b->text,b->lex_valid-1),size=text_size(&b->text);
+    char chunk[32769];
     while(b->lex_valid<=row) {
-        size_t line=b->lex_valid-1,a=text_line_start(&b->text,line),z=text_line_end(&b->text,line);
-        char *s=text_slice(&b->text,a,z-a);b->lex_states[b->lex_valid]=(unsigned char)scan(b,s,z-a,b->lex_states[line],NULL);free(s);b->lex_valid++;
+        size_t n=size-at;if(n>=sizeof chunk)n=sizeof chunk-1;
+        text_copy(&b->text,at,n,chunk);chunk[n]=0;size_t offset=0;
+        while(b->lex_valid<=row && offset<n) {
+            size_t length=strcspn(chunk+offset,"\r\n"),end=offset+length;
+            /* A chunk may end inside a line or between CR and LF. Keep that
+               tail for the next block instead of inventing a line break. */
+            if(end==n || (chunk[end]=='\r' && end+1==n && at+n<size))break;
+            size_t line=b->lex_valid-1;
+            b->lex_states[b->lex_valid++]=(unsigned char)scan(b,chunk+offset,length,b->lex_states[line],NULL);
+            offset=end+1+(size_t)(chunk[end]=='\r' && chunk[end+1]=='\n');
+        }
+        at+=offset;
+        if(!offset && b->lex_valid<=row) {
+            /* Exceptional long/last lines still use one bounded-by-line copy;
+               ordinary code needs one tree traversal per 32 KiB block. */
+            size_t line=b->lex_valid-1,end=text_line_end(&b->text,line);
+            char *s=text_slice(&b->text,at,end-at);
+            b->lex_states[b->lex_valid++]=(unsigned char)scan(b,s,end-at,b->lex_states[line],NULL);free(s);
+            at=text_line_start(&b->text,line+1);
+        }
     }
     return b->lex_states[row];
 }
@@ -102,7 +130,13 @@ json_object *editor_line_spans(Buffer *b,size_t row,const char *line,size_t n) {
         if(!b->lex_cache){b->lex_cache=xmalloc(sizeof(LexCache));memset(b->lex_cache,0,sizeof(LexCache));}
         cached=&((LexCache *)b->lex_cache)->line[row%LEX_CACHE_LINES];
     }
-    if(cached && cached->spans && cached->row==row && cached->state==state && cached->length==n && !memcmp(cached->text,line,n)){
+    char *owned=NULL;
+    bool same=cached && cached->spans && cached->row==row && cached->state==state && cached->length==n;
+    /* A viewport refresh at the same revision needs neither a new line copy
+       nor a memcmp. After edits, compare bytes to reuse unaffected lines. */
+    if(!line && !(same && cached->revision==b->revision))
+        line=owned=text_slice(&b->text,text_line_start(&b->text,row),n);
+    if(same && (cached->revision==b->revision || !memcmp(cached->text,line,n))){
         a=json_object_get(cached->spans);end=cached->end;
     }else{
         a=json_object_new_array();end=scan(b,line,n,state,a);
@@ -112,6 +146,8 @@ json_object *editor_line_spans(Buffer *b,size_t row,const char *line,size_t n) {
             cached->row=row;cached->length=n;cached->state=state;cached->end=end;cached->spans=json_object_get(a);
         }
     }
+    if(cached)cached->revision=b->revision;
+    free(owned);
     if(row+1<text_lines(&b->text) && row+1==b->lex_valid) {b->lex_states[row+1]=(unsigned char)end;b->lex_valid++;}
     return a;
 }

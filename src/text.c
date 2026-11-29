@@ -46,10 +46,19 @@ static Piece *node(Text *t, unsigned source, size_t off, size_t n) {
     p->source=source; p->offset=off; p->length=n; p->priority=random_next(t);
     const char *s=data(t,p);
     p->begins_lf=s[0]=='\n';p->ends_cr=s[n-1]=='\r';
+    size_t chars=0,lines=0;
+    /* Independent reductions vectorize and remain linear for newline-dense
+       documents; repeated memchr calls would cost one function call per LF. */
     for(size_t i=0;i<n;i++) {
-        p->newlines+=s[i]=='\r' || (s[i]=='\n' && (!i || s[i-1]!='\r'));
-        p->has_cr|=s[i]=='\r';p->chars+=((unsigned char)s[i]&0xc0)!=0x80;
+        chars+=((unsigned char)s[i]&0xc0)!=0x80;lines+=s[i]=='\n';
     }
+    p->chars=chars;p->has_cr=memchr(s,'\r',n)!=NULL;
+    if(p->has_cr) {
+        size_t bare_cr=s[n-1]=='\r';
+        for(size_t i=0;i+1<n;i++)bare_cr+=s[i]=='\r' && s[i+1]!='\n';
+        lines+=bare_cr;
+    }
+    p->newlines=lines;
     update(p); return p;
 }
 static Piece *merge(Piece *a, Piece *b) {
@@ -61,30 +70,67 @@ static Piece *merge(Piece *a, Piece *b) {
 static void split(Text *t, Piece *p, size_t at, Piece **a, Piece **b) {
     if(!p) { *a=*b=NULL; return; }
     size_t left=nb(p->left);
-    if(at<left) { split(t,p->left,at,a,&p->left); update(p); *b=p; }
-    else if(at>left+p->length) { split(t,p->right,at-left-p->length,&p->right,b); update(p); *a=p; }
+    if(at<left) {
+        split(t,p->left,at,a,&p->left);
+        if(p->left && p->left->priority>p->priority) {
+            Piece *middle=p->left;p->left=NULL;update(p);*b=merge(middle,p);
+        } else {update(p);*b=p;}
+    }
+    else if(at>left+p->length) {
+        split(t,p->right,at-left-p->length,&p->right,b);
+        if(p->right && p->right->priority>p->priority) {
+            Piece *middle=p->right;p->right=NULL;update(p);*a=merge(p,middle);
+        } else {update(p);*a=p;}
+    }
     else if(at==left) { *a=p->left; p->left=NULL; update(p); *b=p; }
     else if(at==left+p->length) { *b=p->right; p->right=NULL; update(p); *a=p; }
     else {
         size_t k=at-left;
         const char *s=data(t,p);bool crlf=s[k-1]=='\r' && s[k]=='\n';
-        /* Only count the shorter side. Reuse the other node and subtract its
-           metrics, avoiding two allocations and a whole-piece rescan on each
-           insertion into an existing piece. */
+        /* Count only the shorter side and reuse the other node. Each new
+           fragment needs its own random priority: copying the old priority
+           creates long chains after repeated edits in one original piece.
+           Ancestors restore heap order when the new fragment rises above them. */
         if(k<=p->length/2) {
-            Piece *x=node(t,p->source,p->offset,k);x->priority=p->priority;
+            Piece *x=node(t,p->source,p->offset,k);
             p->offset+=k;p->length-=k;p->newlines=p->newlines-x->newlines+(size_t)crlf;p->chars-=x->chars;
             p->begins_lf=data(t,p)[0]=='\n';
             if(x->has_cr)p->has_cr=memchr(data(t,p),'\r',p->length)!=NULL;
             *a=merge(p->left,x);p->left=NULL;update(p);*b=p;
         } else {
-            Piece *y=node(t,p->source,p->offset+k,p->length-k);y->priority=p->priority;
+            Piece *y=node(t,p->source,p->offset+k,p->length-k);
             p->length=k;p->newlines=p->newlines-y->newlines+(size_t)crlf;p->chars-=y->chars;
             p->ends_cr=s[k-1]=='\r';
             if(y->has_cr)p->has_cr=memchr(data(t,p),'\r',p->length)!=NULL;
             *b=merge(y,p->right);p->right=NULL;update(p);*a=p;
         }
     }
+}
+/* Removing a temporary insertion should restore the adjacent immutable piece,
+ * not leave tiny fragments behind forever. */
+static Piece *take_right(Piece **root) {
+    Piece *p=*root;
+    if(p->right) { Piece *last=take_right(&p->right); update(p); return last; }
+    *root=p->left;p->left=NULL;update(p);return p;
+}
+static Piece *take_left(Piece **root) {
+    Piece *p=*root;
+    if(p->left) { Piece *first=take_left(&p->left); update(p); return first; }
+    *root=p->right;p->right=NULL;update(p);return p;
+}
+static Piece *join(Piece *a,Piece *b) {
+    if(!a)return b;if(!b)return a;
+    Piece *last=a,*first=b;
+    while(last->right)last=last->right;
+    while(first->left)first=first->left;
+    if(last->source!=first->source || last->offset+last->length!=first->offset ||
+       last->length+first->length>4096)return merge(a,b);
+    last=take_right(&a);first=take_left(&b);
+    last->newlines+=first->newlines-(size_t)(last->ends_cr && first->begins_lf);
+    last->length+=first->length;last->chars+=first->chars;
+    last->ends_cr=first->ends_cr;last->has_cr|=first->has_cr;
+    if(first->priority>last->priority)last->priority=first->priority;
+    free(first);update(last);return merge(merge(a,last),b);
 }
 static void destroy(Piece *p) { if(p) { destroy(p->left); destroy(p->right); free(p); } }
 static Piece *pieces(Text *t,unsigned src,size_t off,size_t n) {
@@ -107,10 +153,12 @@ size_t text_size(const Text *t) { return nb(t->root); }
 size_t text_lines(const Text *t) { return nl(t->root)+1; }
 size_t text_chars(const Text *t) { return nc(t->root); }
 bool text_boundary(const Text *t,size_t at) { return at<=text_size(t) && (at==text_size(t) || (text_byte(t,at)&0xc0)!=0x80); }
-static bool append_right(Text *t,Piece *p,size_t offset,const char *s,size_t n) {
+static bool append_at(Piece *p,size_t at,size_t offset,const char *s,size_t n) {
     if(!p)return false;
-    if(p->right) {bool ok=append_right(t,p->right,offset,s,n);if(ok)update(p);return ok;}
-    if(!p->source || p->offset+p->length!=offset || p->length+n>4096)return false;
+    size_t left=nb(p->left);
+    if(at<=left) { bool ok=append_at(p->left,at,offset,s,n);if(ok)update(p);return ok; }
+    if(at>left+p->length) { bool ok=append_at(p->right,at-left-p->length,offset,s,n);if(ok)update(p);return ok; }
+    if(at!=left+p->length || !p->source || p->offset+p->length!=offset || p->length+n>4096)return false;
     p->length+=n;
     for(size_t i=0;i<n;i++) {
         p->newlines+=s[i]=='\r' || (s[i]=='\n' && (i?s[i-1]!='\r':!p->ends_cr));
@@ -129,15 +177,16 @@ bool text_insert(Text *t,size_t at,const char *s,size_t n) {
     }
     memcpy(t->added+t->added_len,s,n); t->added[end]=0;
     Piece *a,*b;size_t offset=t->added_len;t->added_len=end;
-    split(t,t->root,at,&a,&b);
-    if(append_right(t,a,offset,s,n))t->root=merge(a,b);
-    else t->root=merge(merge(a,pieces(t,1,offset,n)),b);
+    if(!append_at(t->root,at,offset,s,n)) {
+        split(t,t->root,at,&a,&b);
+        t->root=merge(merge(a,pieces(t,1,offset,n)),b);
+    }
     return true;
 }
 bool text_delete(Text *t,size_t at,size_t n) {
     if(at>text_size(t) || n>text_size(t)-at || !text_boundary(t,at) || !text_boundary(t,at+n)) return false;
     if(!n)return true;
-    Piece *a,*b,*c; split(t,t->root,at,&a,&b); split(t,b,n,&b,&c); destroy(b); t->root=merge(a,c); return true;
+    Piece *a,*b,*c; split(t,t->root,at,&a,&b); split(t,b,n,&b,&c); destroy(b); t->root=join(a,c); return true;
 }
 static void copy_range(const Text *t,const Piece *p,size_t at,size_t n,char **out) {
     if(!p || !n) return;
@@ -278,6 +327,83 @@ size_t text_char_to_byte(const Text *t,size_t ch) {
     }
     return off;
 }
+/* Scan the immutable pieces directly. KMP carries a partial match across
+ * arbitrary piece seams; first-byte skipping makes long misses inexpensive
+ * without sacrificing its linear worst-case bound on repetitive input. */
+typedef struct {
+    const char *needle;
+    size_t length, matched, *prefix;
+    bool backward;
+} TextSearch;
+static const char *last_byte(const char *s,size_t n,unsigned char c) {
+    const uint64_t ones=UINT64_C(0x0101010101010101),high=UINT64_C(0x8080808080808080);
+    uint64_t repeated=ones*c;
+    while(n>=sizeof(uint64_t)) {
+        n-=sizeof(uint64_t);uint64_t word;memcpy(&word,s+n,sizeof word);word^=repeated;
+        if((word-ones)&~word&high) {
+            for(size_t i=sizeof(uint64_t);i;)if((unsigned char)s[n+--i]==c)return s+n+i;
+        }
+    }
+    while(n)if((unsigned char)s[--n]==c)return s+n;
+    return NULL;
+}
+static size_t search_bytes(const char *s,size_t n,size_t base,TextSearch *search) {
+    size_t m=search->length,j=search->matched;
+    const char *needle=search->needle;
+    if(m==1) {
+        const char *at=search->backward?last_byte(s,n,(unsigned char)needle[0]):memchr(s,(unsigned char)needle[0],n);
+        return at?base+(size_t)(at-s):SIZE_MAX;
+    }
+    if(search->backward) {
+        size_t i=n;
+        while(i) {
+            if(!j){const char *at=last_byte(s,i,(unsigned char)needle[m-1]);if(!at)break;i=(size_t)(at-s)+1;}
+            char c=s[--i];while(j && c!=needle[m-1-j])j=search->prefix[j-1];
+            if(c==needle[m-1-j])j++;
+            if(j==m)return base+i;
+        }
+    } else {
+        size_t i=0;
+        while(i<n) {
+            if(!j){const char *at=memchr(s+i,(unsigned char)needle[0],n-i);if(!at)break;i=(size_t)(at-s);}
+            char c=s[i++];while(j && c!=needle[j])j=search->prefix[j-1];
+            if(c==needle[j])j++;
+            if(j==m)return base+i-m;
+        }
+    }
+    search->matched=j;return SIZE_MAX;
+}
+static size_t search_range(const Text *t,const Piece *p,size_t base,size_t start,size_t end,TextSearch *search) {
+    if(!p || base>=end || base+nb(p)<=start)return SIZE_MAX;
+    size_t own=base+nb(p->left),right=own+p->length,result;
+    if(search->backward)result=search_range(t,p->right,right,start,end,search);
+    else result=search_range(t,p->left,base,start,end,search);
+    if(result!=SIZE_MAX)return result;
+    size_t a=start>own?start:own,z=end<right?end:right;
+    if(a<z){result=search_bytes(data(t,p)+a-own,z-a,a,search);if(result!=SIZE_MAX)return result;}
+    if(search->backward)return search_range(t,p->left,base,start,end,search);
+    return search_range(t,p->right,right,start,end,search);
+}
+size_t text_find(const Text *t,const char *needle,size_t start,bool backward) {
+    size_t m=strlen(needle),size=text_size(t);if(start>size)start=size;
+    if(!m)return start;
+    if(m>(backward?start:size-start))return SIZE_MAX;
+    TextSearch search={.needle=needle,.length=m,.backward=backward};
+    size_t small_prefix[256];
+    if(m>1) {
+        if(m>SIZE_MAX/sizeof(size_t))return SIZE_MAX;
+        search.prefix=m<=sizeof small_prefix/sizeof small_prefix[0]?small_prefix:xmalloc(m*sizeof(size_t));
+        search.prefix[0]=0;
+        for(size_t i=1,j=0;i<m;i++) {
+            char c=needle[backward?m-1-i:i];
+            while(j && c!=needle[backward?m-1-j:j])j=search.prefix[j-1];
+            if(c==needle[backward?m-1-j:j])j++;search.prefix[i]=j;
+        }
+    }
+    size_t result=search_range(t,t->root,0,backward?0:start,backward?start:size,&search);
+    if(search.prefix && search.prefix!=small_prefix)free(search.prefix);
+    return result;
+}
 typedef struct {
     FILE *file;
     bool crlf,previous_cr;
@@ -320,8 +446,31 @@ uint32_t utf8_decode(const char *s,size_t n,size_t *used) {
     if((k==3 && c<0x800)||(k==4 && c<0x10000)||c>0x10ffff||(c>=0xd800 && c<=0xdfff)) return 0xfffd;
     *used=k; return c;
 }
+size_t utf8_complete_prefix(const char *s,size_t n) {
+    if(!n)return 0;
+    size_t at=n-1;while(at && ((unsigned char)s[at]&0xc0)==0x80)at--;
+    if((unsigned char)s[at]>=128){size_t used;utf8_decode(s+at,n-at,&used);if(used==1)return at;}
+    return n;
+}
 bool utf8_valid(const char *s,size_t n) {
-    for(size_t i=0;i<n;) { size_t k; uint32_t c=utf8_decode(s+i,n-i,&k); if((unsigned char)s[i]>=128 && k==1) return false; if(c==0) return false; i+=k; }
+    size_t i=0;
+    while(i<n) {
+        if((unsigned char)s[i]<128) {
+            if(!s[i])return false;
+            i++;
+            /* Skip eight non-NUL ASCII bytes without unaligned loads or
+               overreads. Enter only on ASCII, so multibyte text goes straight
+               to the decoder rather than repeatedly failing this word test. */
+            while(n-i>=sizeof(uint64_t)) {
+                uint64_t word;memcpy(&word,s+i,sizeof word);
+                const uint64_t high=UINT64_C(0x8080808080808080),ones=UINT64_C(0x0101010101010101);
+                if((word&high) || ((word-ones)&~word&high))break;
+                i+=sizeof word;
+            }
+        } else {
+            size_t k;utf8_decode(s+i,n-i,&k);if(k==1)return false;i+=k;
+        }
+    }
     return true;
 }
 static int check_node(const Text *t,const Piece *p) {

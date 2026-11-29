@@ -10,6 +10,7 @@
 #define XFree test_XFree
 #define XLookupKeysym test_XLookupKeysym
 #define XLookupString test_XLookupString
+#define Xutf8LookupString test_Xutf8LookupString
 #define main cpymacs_gui_main_for_helpers
 #include "../src/gui_x11.c"
 #undef main
@@ -23,6 +24,7 @@ static int test_property_format;
 static const unsigned char *test_property_bytes;
 static size_t test_property_length;
 static unsigned long test_incr_size;
+static const char *test_commit;
 
 int test_XStoreName(Display *d,Window w,const char *name) {(void)d;(void)w;(void)name;return 1;}
 int test_XSetSelectionOwner(Display *d,Atom selection,Window owner,Time time) {
@@ -45,6 +47,11 @@ int test_XFree(void *memory){free(memory);return 1;}
 KeySym test_XLookupKeysym(XKeyEvent *event,int index){(void)index;return event->keycode;}
 int test_XLookupString(XKeyEvent *event,char *buffer,int bytes,KeySym *symbol,XComposeStatus *status){
     (void)status;*symbol=event->keycode;if(bytes<1)return 0;buffer[0]=(char)event->keycode;return 1;
+}
+int test_Xutf8LookupString(XIC ic,XKeyPressedEvent *event,char *buffer,int bytes,KeySym *symbol,Status *status){
+    (void)ic;(void)event;size_t n=test_commit?strlen(test_commit):0;*symbol=NoSymbol;
+    if(n>(size_t)bytes){*status=XBufferOverflow;return (int)n;}
+    memcpy(buffer,test_commit,n);*status=XLookupChars;return (int)n;
 }
 
 static json_object *test_call(Gui *g,const char *op,const char *field,const char *text) {
@@ -111,6 +118,65 @@ static void test_frontend_mouse_clipboard(const char *backend){
     test_text_is(&g,"  chunk1\t\n日本語\r\n\n");assert(!g.receiving&&g.pending_selection==None);key_request(&g,"C-/");test_text_is(&g,"");
     after=test_result(&g,"kill_ring");assert(!strcmp(after,ring));free(after);free(ring);
 
+    /* IME commits straddling the old 100-byte key buffer must all be inserted.
+       Include the 255-byte lookup-buffer edge and XBufferOverflow retry. */
+    const size_t commits[]={99,100,101,254,255,256,600};char committed[601];
+    for(size_t i=0;i<sizeof commits/sizeof *commits;i++){
+        test_set_text(&g,"");memset(committed,'x',commits[i]);committed[commits[i]]=0;
+        test_commit=committed;g.ic=(XIC)(uintptr_t)1;
+        XKeyEvent ime={0};key_event(&g,&ime);g.ic=NULL;test_text_is(&g,committed);
+        key_request(&g,"C-/");test_text_is(&g,"");
+    }
+    test_set_text(&g,"");test_commit="日本語の入力確定テスト日本語の入力確定テスト日本語の入力確定テスト日本語の入力確定テスト";
+    g.ic=(XIC)(uintptr_t)1;XKeyEvent ime={0};key_event(&g,&ime);g.ic=NULL;test_text_is(&g,test_commit);test_commit=NULL;
+
+    /* NumLock-off keypad navigation has different X11 keysyms. */
+    test_set_text(&g,"one two\nlast");
+    const KeySym navigation[]={XK_KP_Right,XK_KP_End,XK_KP_Down,XK_KP_Home,XK_KP_Left};
+    const int64_t positions[]={1,7,12,8,7};
+    for(size_t i=0;i<sizeof navigation/sizeof *navigation;i++){
+        XKeyEvent keypad={0};keypad.keycode=(unsigned)navigation[i];key_event(&g,&keypad);
+        json_object *active=json_object_array_get_idx(json_field(g.state,"panes"),0);
+        assert(json_int(active,"point",-1)==positions[i]);
+    }
+    XKeyEvent keypad={0};keypad.keycode=XK_KP_Delete;key_event(&g,&keypad);test_text_is(&g,"one twolast");
+
+    /* GUI navigation must agree with the terminal's Ctrl-modified keys. */
+    test_set_text(&g,"one two\nlast");
+    XKeyEvent modified={0};modified.state=ControlMask;modified.keycode=XK_End;key_event(&g,&modified);
+    pane=json_object_array_get_idx(json_field(g.state,"panes"),0);assert(json_int(pane,"point",-1)==12);
+    modified.keycode=XK_BackSpace;key_event(&g,&modified);test_text_is(&g,"one two\n");
+    modified.keycode=XK_Home;key_event(&g,&modified);
+    pane=json_object_array_get_idx(json_field(g.state,"panes"),0);assert(json_int(pane,"point",-1)==0);
+    modified.keycode=XK_Delete;key_event(&g,&modified);test_text_is(&g," two\n");
+
+    /* Menu arrows/Enter activate an item; they must never reach the buffer. */
+    test_set_text(&g,"menu copy");test_mouse_select(&g,0,4);
+    test_mouse_press(&g,Button3,g.cell_width,g.line_height/2);assert(g.menu_open);
+    XKeyEvent menu={0};menu.keycode=XK_Down;key_event(&g,&menu);assert(g.menu_open&&g.menu_hover==1);
+    menu.keycode=XK_Return;key_event(&g,&menu);assert(!g.menu_open);test_text_is(&g," copy");assert(!strcmp(g.clipboard_text,"menu"));
+    key_request(&g,"C-/");test_text_is(&g,"menu copy");
+
+    /* An unsupported clipboard payload gives feedback and changes no text. */
+    test_set_text(&g,"unchanged");test_clipboard_owner=88;paste(&g,g.clipboard);
+    deliver_selection(&g,"a\0b",3,g.utf8);assert(strstr(g.notice,"UTF-8")&&g.pending_selection==None);
+    test_text_is(&g,"unchanged");
+    test_clipboard_owner=None;paste(&g,g.clipboard);assert(strstr(g.notice,"empty"));
+
+    /* Native queued key events retain search/edit ordering and flush before an
+       IME commit or clipboard request consumes the resulting cursor position. */
+    test_set_text(&g,"");g.batching_keys=true;
+    XKeyEvent typed={0};typed.keycode='a';key_event(&g,&typed);typed.keycode='b';key_event(&g,&typed);
+    assert(g.key_batch&&json_object_array_length(g.key_batch)==2);
+    g.ic=(XIC)(uintptr_t)1;test_commit="日本";XKeyEvent commit={0};key_event(&g,&commit);g.ic=NULL;test_commit=NULL;
+    assert(!g.key_batch);test_text_is(&g,"ab日本");
+    key_request(&g,"C-a");key_request(&g,"C-f");
+    free(g.clipboard_text);g.clipboard_text=strdup("!");test_clipboard_owner=g.window;paste(&g,g.clipboard);
+    assert(!g.key_batch);test_text_is(&g,"a!b日本");
+    key_request(&g,"X");test_clipboard_owner=None;paste(&g,g.clipboard);
+    assert(!g.key_batch&&strstr(g.notice,"empty"));test_text_is(&g,"a!Xb日本");
+    g.batching_keys=false;
+
     json_object *quit=request_new("quit");json_object_object_add(quit,"force",json_object_new_boolean(true));json_object *response=send_request(&g,quit);assert(response&&jbool(response,"ok",false));json_object_put(response);
     connection_close(&g.connection);if(g.state)json_object_put(g.state);free(g.clipboard_text);free(g.primary_text);free(g.incoming);
     puts("Production GUI mouse/menu + backend clipboard isolation + INCR acknowledgement: passed (Xlib boundary simulated)");
@@ -145,6 +211,13 @@ int main(int argc,char **argv) {
     view=text_viewport("a日本e\xcc\x81z",5,1);assert(view&&!strcmp(view,"e\xcc\x81"));free(view);
     view=text_viewport("\xcc\x81" "abc",0,2);assert(view&&!strcmp(view,"ab"));free(view);
     view=text_viewport("path",0,0);assert(view&&!*view);free(view);
+    size_t caret=0;view=input_label("a\n日本\t",2,&caret);assert(view&&!strcmp(view,"a^J日本^I")&&caret==3);free(view);
+    view=input_label("\x7f",1,&caret);assert(view&&!strcmp(view,"^?")&&caret==2);free(view);
+    int foreground,background;
+    assert(face_colors(CP_FACE_SEARCH,&foreground,&background)&&foreground==CP_FACE_BACKGROUND&&background==CP_FACE_SEARCH);
+    assert(face_colors(CP_FACE_SEARCH_OTHER,&foreground,&background)&&foreground==CP_FACE_DEFAULT&&background==CP_FACE_SEARCH_OTHER);
+    assert(face_colors(CP_FACE_MOUSE_SELECTED|CP_FACE_KEYWORD,&foreground,&background)&&foreground==CP_FACE_KEYWORD&&background==CP_FACE_MOUSE_REGION);
+    assert(face_colors(CP_FACE_ERROR,&foreground,&background)&&foreground==CP_FACE_ERROR&&background==-1);
     puts("GUI clipboard encoding, URI validation and display-cell helpers: passed");
     if(argc>1)test_frontend_mouse_clipboard(argv[1]);return 0;
 }

@@ -139,6 +139,94 @@ class EditorTests(unittest.TestCase):
         s.keys('C-n')
         self.assertEqual(s.pane['point'], 14)
 
+    def test_negative_unicode_case_keeps_point_on_boundary(self):
+        s = self.session('--no-python')
+        s.set('İ', 2)
+        s.command('downcase-word', count=-1)
+        self.assertEqual(s.text(), 'i')
+        self.assertEqual(s.pane['point'], 1)
+        s.keys('x')
+        self.assertEqual(s.text(), 'ix')
+        s.command('undo')
+        s.command('undo')
+        self.assertEqual(s.text(), 'İ')
+        s.command('redo')
+        self.assertEqual(s.pane['point'], 1)
+
+    def test_transpose_keeps_crlf_together(self):
+        s = self.session('--no-python')
+        for point in (2, 3, 4):
+            with self.subTest(point=point):
+                s.set('ab\r\ncd', point)
+                s.command('transpose-chars')
+                self.assertEqual(s.text(), 'a\r\nbcd' if point < 4 else 'abc\r\nd')
+                s.command('undo')
+                self.assertEqual(s.text(), 'ab\r\ncd')
+
+    def test_transpose_undo_redo_restores_exact_cursor(self):
+        s = self.session('--no-python')
+        for text, point, count in (('abcd', 4, 1), ('abcd', 2, -1), ('日\r\n本', 8, 1)):
+            with self.subTest(text=text, point=point, count=count):
+                s.set(text, point)
+                s.command('transpose-chars', count=count)
+                after, after_point = s.text(), s.pane['point']
+                s.command('undo')
+                self.assertEqual(s.text(), text)
+                self.assertEqual(s.pane['point'], point)
+                s.command('redo')
+                self.assertEqual(s.text(), after)
+                self.assertEqual(s.pane['point'], after_point)
+        s.set('x', 1)
+        s.command('transpose-chars', expected=False)
+        self.assertEqual(s.pane['point'], 1)
+
+    def test_zero_count_case_conversion_preserves_previous_undo_cursor(self):
+        s = self.session('--no-python')
+        s.set('abc')
+        s.keys('x')
+        s.request('point', byte=4)
+        s.command('downcase-word', count=0)
+        s.command('undo')
+        s.command('redo')
+        self.assertEqual(s.text(), 'xabc')
+        self.assertEqual(s.pane['point'], 1)
+
+    def test_open_line_redo_restores_insertion_point(self):
+        s = self.session('--no-python')
+        s.set('abc', 1)
+        s.command('open-line')
+        self.assertEqual(s.pane['point'], 1)
+        s.command('undo')
+        s.command('redo')
+        self.assertEqual(s.text(), 'a\nbc')
+        self.assertEqual(s.pane['point'], 1)
+
+    def test_inactive_window_markers_follow_edits_and_undo(self):
+        s = self.session('--no-python')
+        s.set('abcd', 2)
+        s.command('split-window-right')
+        s.request('point', byte=0)
+        s.request('replace', start=0, end=1, text='日')
+        self.assertEqual(s.state['panes'][1]['point'], 4)
+        s.command('undo')
+        self.assertEqual(s.state['panes'][1]['point'], 2)
+        s.command('redo')
+        self.assertEqual(s.state['panes'][1]['point'], 4)
+        s.command('other-window')
+        s.keys('x')
+        self.assertEqual(s.text(), '日bxcd')
+
+    def test_delete_window_restores_destination_point(self):
+        s = self.session('--no-python')
+        s.set('abcdef', 1)
+        s.command('split-window-right')
+        s.command('other-window')
+        s.request('point', byte=5)
+        s.command('other-window')
+        self.assertEqual(s.pane['point'], 1)
+        s.command('delete-window')
+        self.assertEqual(s.pane['point'], 5)
+
     def test_end_of_line_and_kill_at_final_empty_line(self):
         s = self.session()
         for content in ('', 'a', 'a\n', '\n', 'a\n\n', '日本語\n', 'a\r\n'):
@@ -536,6 +624,19 @@ class EditorTests(unittest.TestCase):
                     self.assertEqual(s.pane['point'], 17)
                     s.keys('RET')
 
+    def test_backward_search_does_not_skip_adjacent_matches(self):
+        s = self.session('--no-python')
+        for word in ('cat', '日本語'):
+            with self.subTest(word=word):
+                text = f'{word} {word}'
+                s.set(text, len(text.encode()))
+                s.keys('C-r')
+                s.request('insert', text=word)
+                self.assertEqual(s.pane['point'], len((word + ' ').encode()))
+                s.keys('C-r')
+                self.assertEqual(s.pane['point'], 0)
+                s.keys('RET')
+
     def test_query_replace(self):
         s = self.session()
         s.set('cat cat cat')
@@ -560,6 +661,78 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(s.text(), 'abab')
         s.command('call-last-kbd-macro', count=2)
         self.assertEqual(s.text(), 'abababab')
+
+    def test_keyboard_macro_stopped_by_api_keeps_last_keys(self):
+        s = self.session('--no-python')
+        s.command('start-kbd-macro')
+        s.keys('a', 'b')
+        s.command('end-kbd-macro')
+        s.command('call-last-kbd-macro')
+        self.assertEqual(s.text(), 'abab')
+
+    def test_filename_completion_keeps_utf8_boundaries(self):
+        s = self.session('--no-python')
+        for name in ('é-one.txt', 'ê-two.txt'):
+            (self.directory / name).write_text('')
+        s.keys('C-x', 'C-f')
+        prefix = str(self.directory) + '/'
+        s.request('insert', text=prefix)
+        s.keys('TAB')
+        self.assertEqual(s.state['input'], prefix)
+
+    def test_long_prompt_and_input_limit_preserve_utf8(self):
+        s = self.session('--no-python')
+        name = 'x' * 4094 + '日本'
+        s.command('switch-to-buffer', name)
+        s.command('kill-buffer')
+        self.assertEqual(s.state['input'], 'x' * 4094)
+        s.keys('C-g', 'M-x')
+        s.request('insert', text='x' * 4095)
+        s.keys('y', expected=False)
+        self.assertEqual(s.state['input'], 'x' * 4095)
+
+    def test_protocol_rejects_raw_nul_and_malformed_batch_without_edits(self):
+        s = self.session('--no-python')
+        s.set('safe')
+        s.proc.stdin.write(b'{"op":"insert","text":"BAD"}\0ignored\n')
+        s.proc.stdin.flush()
+        response = json.loads(s.proc.stdout.readline())
+        self.assertFalse(response['ok'])
+        self.assertEqual(s.text(), 'safe')
+        s.request('keys', keys=['x', 42], expected=False)
+        self.assertEqual(s.text(), 'safe')
+        s.request('get_text', start='wrong', expected=False)
+        s.request('point', byte='1', expected=False)
+        s.request('snapshot', rows='12', expected=False)
+        s.request('save', force='yes', expected=False)
+
+    def test_direct_edits_and_pointer_moves_invalidate_yank_pop(self):
+        s = self.session('--no-python')
+        for op, fields in (
+            ('set_text', {'text': 'kept'}),
+            ('replace', {'start': 0, 'end': 1, 'text': 'K'}),
+            ('point', {'byte': 0}),
+            ('open', {'path': str(self.directory / 'other.txt')}),
+        ):
+            with self.subTest(op=op):
+                s.set('')
+                s.request('yank_external', text='one')
+                s.request(op, **fields)
+                before = s.text()
+                s.command('yank-pop', expected=False)
+                self.assertEqual(s.text(), before)
+
+    def test_clicking_another_buffer_invalidates_yank_pop(self):
+        s = self.session('--no-python')
+        s.command('split-window-right')
+        s.command('other-window')
+        s.command('switch-to-buffer', 'other')
+        s.set('SAFE')
+        s.command('other-window')
+        s.request('yank_external', text='one')
+        s.request('click', pane=1, line=0, column=0)
+        s.command('yank-pop', expected=False)
+        self.assertEqual(s.text(), 'SAFE')
 
     def test_buffer_switch_and_kill_confirmation(self):
         s = self.session()
@@ -609,6 +782,21 @@ class EditorTests(unittest.TestCase):
         self.assertFalse(s.pane['modified'])
         self.assertEqual(list(self.directory.glob('.cpymacs-*')), [])
 
+    def test_save_hook_cannot_leave_stale_query_replace_target(self):
+        config = self.config('from cpymacs import api\n'
+                             'api.on("before_save", lambda api: api.set_text("XX" + api.get_text()))\n')
+        s = self.session('--config', config)
+        s.set('cat cat')
+        s.keys('M-%', 'c', 'a', 't', 'RET', 'd', 'o', 'g', 'RET')
+        self.assertTrue(s.state['prompt'])
+        target = self.directory / 'query-save.txt'
+        s.request('save', path=str(target))
+        self.assertEqual(s.state['prompt'], '')
+        self.assertEqual(s.text(), 'XXcat cat')
+        self.assertEqual(target.read_text(), 'XXcat cat')
+        s.keys('y')
+        self.assertEqual(s.text(), 'XXcaty cat')
+
     def test_conflicting_external_edit_not_overwritten(self):
         target = self.directory / 'document.txt'
         target.write_text('original')
@@ -629,6 +817,29 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(target.read_text(), 'safe')
         s.request('save', path=str(target), force=True)
         self.assertEqual(target.read_text(), 'new')
+
+    def test_save_maximum_length_filename(self):
+        name_max = os.pathconf(self.directory, 'PC_NAME_MAX')
+        target = self.directory / ('x' * name_max)
+        target.write_text('old')
+        s = self.session('--no-python', target)
+        s.set('new')
+        s.request('save')
+        self.assertEqual(target.read_text(), 'new')
+        self.assertEqual(list(self.directory.glob('.cpymacs-*')), [])
+
+    def test_open_fifo_is_rejected_without_blocking(self):
+        target = self.directory / 'input.fifo'
+        os.mkfifo(target)
+        completed = subprocess.run(
+            [BINARY, '--batch', '--no-python', '--no-user-config'],
+            input=(json.dumps({'op': 'open', 'path': str(target), 'no_snapshot': True}) + '\n').encode(),
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5,
+        )
+        self.assertEqual(completed.returncode, 0)
+        response = json.loads(completed.stdout)
+        self.assertFalse(response['ok'])
+        self.assertIn('regular file', response['error'])
 
     def test_crlf_bom_and_unicode_roundtrip(self):
         target = self.directory / 'utf8.txt'
@@ -837,6 +1048,65 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(s.text(), 'a\u65e5!!!z')
         s.keys('C-/')
         self.assertEqual(s.text(), '')
+
+    def test_python_command_can_grow_keybinding_table(self):
+        config = self.config(
+            "from cpymacs import api\n"
+            "def extend(api):\n"
+            "    for i in range(1000):\n"
+            "        api.bind_key('C-c growth-' + str(i), 'beginning-of-buffer')\n"
+            "    api.insert('ok')\n"
+            "api.add_command('extend-bindings', extend)\n"
+            "api.bind_key('C-c g', 'extend-bindings')\n"
+        )
+        s = self.session('--config', config)
+        s.keys('C-c', 'g')
+        self.assertEqual(s.text(), 'ok')
+        s.keys('C-c', 'g')
+        self.assertEqual(s.text(), 'okok')
+
+    def test_describe_bindings_accepts_maximum_length_fields(self):
+        config = self.config(
+            "from cpymacs import api\n"
+            "for i in range(1000):\n"
+            "    api.bind_key(str(i).zfill(99), 'c'*99, mode='m'*79)\n"
+        )
+        s = self.session('--config', config)
+        s.command('describe-bindings', no_snapshot=True)
+        text = s.text()
+        self.assertEqual(text.count('c' * 99), 1000)
+        self.assertIn('999'.zfill(99), text)
+
+    def test_set_text_block_seams_preserve_unicode_and_undo(self):
+        s = self.session('--no-python')
+        for at in (32766, 32767, 32768):
+            with self.subTest(at=at):
+                before = 'a' * at + '日本語' + 'z' * 65537
+                after = 'a' * at + '明本語' + 'z' * 65537
+                s.set(before)
+                s.request('set_text', text=after)
+                self.assertEqual(s.text(), after)
+                s.command('undo')
+                self.assertEqual(s.text(), before)
+                s.command('redo')
+                self.assertEqual(s.text(), after)
+                s.request('set_text', text=after)
+                s.command('undo')
+                self.assertEqual(s.text(), before)
+
+    def test_ascii_column_seek_reports_actual_column(self):
+        s = self.session('--no-python')
+        text = 'x' * 6000 + 'MARKER' + 'z' * 6000
+        s.set(text)
+        for column in (6000, 6200, 6100, 6000):
+            with self.subTest(column=column):
+                response = s.request('hit_test', line=0, column=column)
+                self.assertEqual(response['result']['byte'], column)
+        s.request('click', line=0, column=6003)
+        self.assertEqual(s.pane['point'], 6003)
+        self.assertEqual(s.pane['left'] + s.pane['cursor_col'], 6003)
+        left = s.pane['left']
+        self.assertEqual(s.pane['lines'][0]['text'], text[left:left+s.pane['width']])
 
     def test_malformed_protocol_and_control_character_rendering(self):
         s = self.session()

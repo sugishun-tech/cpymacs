@@ -1,0 +1,87 @@
+-- Install configuration: "Release"
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/bin/cpymacs-gui
+-- Set non-toolchain portion of runtime path of "/workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/bin/cpymacs-gui" to ""
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/bin/cpymacs
+-- Set non-toolchain portion of runtime path of "/workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/bin/cpymacs" to ""
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/cpymacs/python
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/cpymacs/python/cpymacs_plugins
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/cpymacs/python/cpymacs_plugins/__init__.py
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/cpymacs/python/cpymacs_plugins/dotemacs.py
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/cpymacs/python/cpymacs_plugins/python_mode.py
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/cpymacs/python/cpymacs_plugins/python_format.py
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/cpymacs/python/cpymacs_plugins/modes.py
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/cpymacs/python/cpymacs_plugins/cyberpunk.py
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/cpymacs/python/cpymacs_plugins/web_modes.py
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/cpymacs/python/cpymacs.py
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/architecture.html
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/tui-comparison.json
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/assets
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/assets/render-verification.json
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/assets/nox-cyberpunk.png
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/commands.html
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/verification-results.json
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/verification-0.2.2.json
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/protocol.html
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/verification-0.2.0.json
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/verification-0.2.1.json
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/migration.html
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/api.html
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/getting-started.html
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/performance-0.2.2.json
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/index.html
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/.nojekyll
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/safety.html
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/compatibility.html
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/style.css
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/test-logs
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/test-logs/0.2.0-asan-final-gui-helpers.txt
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/test-logs/release-ctest.txt
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/test-logs/0.2.1-asan-ctest.txt
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/test-logs/asan-profile-final.txt
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/test-logs/0.1.1-backend-integration.txt
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/test-logs/0.1.1-release-ui-ctest.txt
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/test-logs/frontends.txt
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/test-logs/backend-integration.txt
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/test-logs/0.1.1-native-palette-asan.txt
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/test-logs/0.1.1-terminal-colors.txt
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/test-logs/0.1.1-docs.txt
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/test-logs/0.2.3-sanitized-ctest.txt
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/test-logs/asan-backend-20.txt
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/test-logs/0.2.0-release-ctest.txt
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/test-logs/0.2.3-release-ctest.txt
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/test-logs/0.2.0-asan-summary.txt
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/test-logs/installed-relocation.txt
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/test-logs/headless-ctest.txt
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/test-logs/asan-backend-23.txt
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/test-logs/asan-native-properties.txt
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/test-logs/0.2.1-release-ctest.txt
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/test-logs/0.1.1-integration-ctest.txt
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/test-logs/0.2.2-release-ctest.txt
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/test-logs/0.2.2-sanitized-ctest.txt
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/test-logs/0.1.1-asan-terminal-frontends.txt
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/performance.html
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/plugins.html
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/native-comparison.json
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/performance-results.json
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/verification-0.1.0.json
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/performance-0.2.3.json
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/verification-0.2.3.json
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/core-comparison.json
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/terminal-colors.html
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/verification.html
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/review-0.2.2.md
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/LICENSE
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/README.md
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/CHANGELOG.md
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/FIXES-ja.md
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/doc/cpymacs/REVIEW-ja.md
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/cpymacs/examples
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/cpymacs/examples/dotemacs.py
+-- Installing: /workspace/scratch/d0e619722d80/cpymacs-install-95xpfab8/before/share/cpymacs/examples/init.py
+
+Version: cpymacs 0.2.3
+PASS: installed prefix renamed; launched outside the source tree without CPYMACS_PYTHON_DIR or PYTHONPATH.
+PASS: imported Python module path belongs to relocated share/cpymacs/python.
+PASS: native option getter and both search faces via installed backend.
+PASS: GUI executable installed (real X display not exercised).

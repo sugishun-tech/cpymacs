@@ -82,7 +82,7 @@ class EditorAPI:
         _native.set_option(name, value)
 
     def get_option(self, name: str) -> Any:
-        return self.buffer[name]
+        return _native.get_option(name)
 
     def set_font(self, family: str = "fixed", size: int = 16) -> None:
         self.set_option("font", family)

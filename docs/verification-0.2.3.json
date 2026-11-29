@@ -1,0 +1,223 @@
+{
+  "version": "0.2.3",
+  "date": "2026-11-29",
+  "environment": "Linux-6.18.57-x86_64-with-glibc2.41",
+  "builds": {
+    "release": {
+      "groups": [
+        {
+          "name": "terminal_palette",
+          "result": "passed",
+          "seconds": 0.0984893,
+          "python_cases": null,
+          "skipped": 0
+        },
+        {
+          "name": "terminal_colors",
+          "result": "passed",
+          "seconds": 16.3656,
+          "python_cases": 25,
+          "skipped": 1
+        },
+        {
+          "name": "terminal_input",
+          "result": "passed",
+          "seconds": 7.21117,
+          "python_cases": 15,
+          "skipped": 0
+        },
+        {
+          "name": "render_protocol",
+          "result": "passed",
+          "seconds": 0.693518,
+          "python_cases": 19,
+          "skipped": 0
+        },
+        {
+          "name": "search_ui",
+          "result": "passed",
+          "seconds": 0.147682,
+          "python_cases": 22,
+          "skipped": 0
+        },
+        {
+          "name": "core_regressions",
+          "result": "passed",
+          "seconds": 0.239356,
+          "python_cases": 6,
+          "skipped": 0
+        },
+        {
+          "name": "view_randomized",
+          "result": "passed",
+          "seconds": 0.287847,
+          "python_cases": 3,
+          "skipped": 0
+        },
+        {
+          "name": "python_api",
+          "result": "passed",
+          "seconds": 0.265929,
+          "python_cases": 12,
+          "skipped": 0
+        },
+        {
+          "name": "gui_helpers",
+          "result": "passed",
+          "seconds": 0.0199437,
+          "python_cases": null,
+          "skipped": 0
+        },
+        {
+          "name": "frontends",
+          "result": "passed",
+          "seconds": 0.291837,
+          "python_cases": 4,
+          "skipped": 2
+        },
+        {
+          "name": "text_properties",
+          "result": "passed",
+          "seconds": 0.485686,
+          "python_cases": null,
+          "skipped": 0
+        },
+        {
+          "name": "integration",
+          "result": "passed",
+          "seconds": 2.61194,
+          "python_cases": 87,
+          "skipped": 1
+        }
+      ],
+      "passed_groups": 12,
+      "total_python_cases": 193,
+      "passed_python_cases": 189,
+      "skipped_python_cases": 4
+    },
+    "sanitized": {
+      "groups": [
+        {
+          "name": "terminal_palette",
+          "result": "passed",
+          "seconds": 0.989938,
+          "python_cases": null,
+          "skipped": 0
+        },
+        {
+          "name": "terminal_colors",
+          "result": "passed",
+          "seconds": 17.7728,
+          "python_cases": 25,
+          "skipped": 1
+        },
+        {
+          "name": "terminal_input",
+          "result": "passed",
+          "seconds": 7.78366,
+          "python_cases": 15,
+          "skipped": 0
+        },
+        {
+          "name": "render_protocol",
+          "result": "passed",
+          "seconds": 1.15933,
+          "python_cases": 19,
+          "skipped": 0
+        },
+        {
+          "name": "search_ui",
+          "result": "passed",
+          "seconds": 0.276481,
+          "python_cases": 22,
+          "skipped": 0
+        },
+        {
+          "name": "core_regressions",
+          "result": "passed",
+          "seconds": 0.360765,
+          "python_cases": 6,
+          "skipped": 0
+        },
+        {
+          "name": "view_randomized",
+          "result": "passed",
+          "seconds": 0.410864,
+          "python_cases": 3,
+          "skipped": 0
+        },
+        {
+          "name": "python_api",
+          "result": "passed",
+          "seconds": 0.550145,
+          "python_cases": 12,
+          "skipped": 0
+        },
+        {
+          "name": "gui_helpers",
+          "result": "passed",
+          "seconds": 0.0733031,
+          "python_cases": null,
+          "skipped": 0
+        },
+        {
+          "name": "frontends",
+          "result": "passed",
+          "seconds": 0.331181,
+          "python_cases": 4,
+          "skipped": 2
+        },
+        {
+          "name": "text_properties",
+          "result": "passed",
+          "seconds": 2.28321,
+          "python_cases": null,
+          "skipped": 0
+        },
+        {
+          "name": "integration",
+          "result": "passed",
+          "seconds": 4.68316,
+          "python_cases": 87,
+          "skipped": 1
+        }
+      ],
+      "passed_groups": 12,
+      "total_python_cases": 193,
+      "passed_python_cases": 189,
+      "skipped_python_cases": 4
+    }
+  },
+  "sanitizer_options": {
+    "ASAN_OPTIONS": "detect_leaks=0:halt_on_error=1",
+    "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1"
+  },
+  "native_properties": {
+    "random_text_edits": 60000,
+    "text_property_checks": 660000,
+    "large_buffer_edits": 6000,
+    "contiguous_inserts": 50000,
+    "random_search_comparisons": 24000,
+    "palettes": 257
+  },
+  "limits": [
+    "Four Python cases were explicitly skipped per build because AF_UNIX creation is denied: two X11 GUI cases, persistent backend attachment, connected terminal colors.",
+    "Production GUI handlers were exercised with the actual backend and simulated Xlib boundaries; no real X server or physical display was tested.",
+    "LeakSanitizer detect_leaks=1 was attempted and failed under ptrace; leak freedom is not established.",
+    "Windows PuTTY and physical Japanese IME integration were not executed."
+  ],
+  "install_smoke": {
+    "result": "passed",
+    "relocated_prefix": true,
+    "python_imported_from_installed_share": true,
+    "option_getter_and_search_faces": true,
+    "gui_binary_installed": true,
+    "log": "test-logs/0.2.3-install-smoke.txt"
+  },
+  "documentation": {
+    "result": "passed",
+    "html_pages": 13,
+    "local_links_and_fragments": 245,
+    "log": "test-logs/0.2.3-docs.txt"
+  }
+}

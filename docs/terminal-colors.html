@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Cyberpunk-theme RGB faces, indexed terminal colors, and PuTTY compatibility limits."><title>Terminal colours and PuTTY | cpymacs</title><link rel="stylesheet" href="style.css"></head>
-<body><a class="skip" href="#content">Skip to content</a><header><a class="brand" href="index.html">cpymacs</a><span class="version">0.2.1 / experimental</span><p>C editing engine. Python customization. Independent frontends.</p></header>
+<body><a class="skip" href="#content">Skip to content</a><header><a class="brand" href="index.html">cpymacs</a><span class="version">0.2.3 / experimental</span><p>C editing engine. Python customization. Independent frontends.</p></header>
 <div class="layout"><nav aria-label="Documentation"><a href="index.html">Overview</a><a href="getting-started.html">Getting started</a><a href="terminal-colors.html" aria-current="page">Terminal colours</a><a href="architecture.html">Architecture</a><a href="commands.html">Commands</a><a href="api.html">Python API</a><a href="plugins.html">Plugins and modes</a><a href="migration.html">Emacs configuration port</a><a href="protocol.html">Client protocol</a><a href="compatibility.html">Compatibility</a><a href="performance.html">Performance</a><a href="verification.html">Verification</a><a href="safety.html">Safety</a></nav><main id="content"><h1>Cyberpunk faces, terminal colors and PuTTY</h1>
-<p>Version 0.2.1 uses the basic face RGB values of <a href="https://github.com/n3mo/cyberpunk-theme.el/blob/master/cyberpunk-theme.el">n3mo/cyberpunk-theme.el 1.22</a>. The native default and bundled Python profile agree. The former contrast adapter has been removed: truecolor output keeps the chosen RGB values and 256-color output uses nearest indexed colors.</p>
+<p>Since 0.2.1, the default theme uses the basic face RGB values of <a href="https://github.com/n3mo/cyberpunk-theme.el/blob/master/cyberpunk-theme.el">n3mo/cyberpunk-theme.el 1.22</a>. The native default and bundled Python profile agree. The former contrast adapter has been removed: truecolor output keeps the chosen RGB values and 256-color output uses nearest indexed colors.</p>
 <h2>Reference face mapping</h2>
 <table><thead><tr><th>Face</th><th>RGB</th></tr></thead><tbody>
 <tr><td>Default foreground / background</td><td>#d3d3d3 / #000000</td></tr>
@@ -13,11 +13,14 @@
 <tr><td>Mouse region</td><td>#5f5f5f background (secondary-selection), preserving syntax foreground; actual document characters only</td></tr>
 <tr><td>Active mode line</td><td>#4c83ff on #333333</td></tr>
 <tr><td>Inactive mode line</td><td>#4d4d4d on #1a1a1a</td></tr>
-<tr><td>Cursor / minibuffer prompt</td><td>#dcdccc / #61ce3c</td></tr></tbody></table>
+<tr><td>Cursor / minibuffer prompt</td><td>#dcdccc / #61ce3c</td></tr>
+<tr><td>Current search match</td><td>#ffd75f background; foreground uses the editor background colour (#000000 by default)</td></tr>
+<tr><td>Other visible matches</td><td>#3a3a5f background, default foreground</td></tr>
+<tr><td>Failed search prompt and query</td><td>#ff5f5f foreground</td></tr></tbody></table>
 <p>Exact RGB values are verified. A 256-color display necessarily approximates values. Fonts, terminal cell sizes, GUI font availability, italic support and the editor's simplified lexical modes prevent a general pixel-for-pixel Emacs guarantee. The terminal intentionally avoids unsupported italic/underline/bold controls that older clients interpret differently.</p>
 <h2>Terminal options</h2>
 <pre><code>./build/cpymacs --version
-# cpymacs 0.2.1
+# cpymacs 0.2.3
 ./build/cpymacs --nox --tui-colors=auto example.py
 # On a known RGB-compatible path:
 ./build/cpymacs --nox --tui-colors=truecolor example.py</code></pre>
@@ -37,4 +40,4 @@
 <h2>Verification boundary</h2>
 <p>Real PTY tests cover byte-for-byte received paste content, delayed/fragmented sequences, invalid and oversized transfer rejection, PuTTY function-key forms, X10/SGR mouse, resizing, wide characters, selection and color output. Legacy PuTTY SGR behavior is modeled from source. A Windows PuTTY binary was not run. X11 event tests are included but could not run in the verification sandbox because Unix listening sockets were forbidden. See <a href="verification.html">the verification record</a>.</p>
 </main></div>
-<footer>cpymacs 0.2.1 · MIT-licensed editor implementation · Updated November 29, 2026.<br>GNU Emacs is a separate project. Basic face colors follow cyberpunk-theme 1.22; complete Emacs compatibility is not claimed.</footer></body></html>
+<footer>cpymacs 0.2.3 · MIT-licensed editor implementation · Updated November 29, 2026.<br>GNU Emacs is a separate project. Basic face colors follow cyberpunk-theme 1.22; complete Emacs compatibility is not claimed.</footer></body></html>

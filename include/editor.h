@@ -74,9 +74,13 @@ typedef struct Editor {
     char prompt[100], prompt_command[100], input[CP_PROMPT_MAX];
     size_t input_point, search_origin;
     bool search_backward, search_failed, search_wrapped;
+    size_t search_match_start, search_match_end, search_limit;
+    bool search_has_match;
+    int search_buffer;
+    uint64_t search_revision;
     char search_good[CP_PROMPT_MAX];
     char last_search[CP_PROMPT_MAX], replace_from[CP_PROMPT_MAX], replace_to[CP_PROMPT_MAX];
-    size_t replace_at;
+    size_t replace_at, replace_count;
     bool prefix_set, prefix_digits, prefix_negative;
     long prefix_value;
     uint64_t group, next_state;
@@ -104,9 +108,11 @@ void editor_switch(Editor *e,Buffer *b);
 bool editor_open(Editor *e,const char *path);
 bool editor_save(Editor *e,const char *path,bool force);
 bool editor_replace(Editor *e,size_t at,size_t count,const char *text,size_t length);
+void editor_relocate_panes(Editor *e,Buffer *b,size_t at,size_t removed,size_t added);
 bool editor_set_text(Editor *e,const char *text,size_t length);
 bool editor_command(Editor *e,const char *command,const char *arg,long count,bool explicit_count);
 bool editor_key(Editor *e,const char *key);
+void editor_finish_search(Editor *e,bool cancel);
 bool editor_insert(Editor *e,const char *s,size_t n);
 bool editor_external_yank(Editor *e,const char *s);
 void editor_bind(Editor *e,const char *key,const char *command,const char *mode);
@@ -130,6 +136,7 @@ bool plugins_load(Editor *e,const char *path);
 bool plugins_command(Editor *e,const char *name,const char *argument,long count);
 void plugins_event(Editor *e,const char *event);
 bool plugins_before_save(Editor *e);
+bool plugins_in_hook(void);
 json_object *plugins_commands(Editor *e);
 
 #endif

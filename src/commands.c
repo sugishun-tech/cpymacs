@@ -120,9 +120,26 @@ static bool kill_range(Editor *e,size_t a,size_t z,bool backward,bool only_copy,
 }
 static void prompt(Editor *e,const char *label,const char *cmd,const char *initial) {
     snprintf(e->prompt,sizeof e->prompt,"%s",label); snprintf(e->prompt_command,sizeof e->prompt_command,"%s",cmd);
-    snprintf(e->input,sizeof e->input,"%s",initial?initial:""); e->input_point=strlen(e->input);
+    if(!initial)initial="";size_t n=strlen(initial);if(n>=sizeof e->input)n=sizeof e->input-1;
+    while(n && ((unsigned char)initial[n]&0xc0)==0x80)n--;
+    memcpy(e->input,initial,n);e->input[n]=0;e->input_point=n;
 }
 static void prompt_clear(Editor *e) { e->prompt[0]=e->prompt_command[0]=e->input[0]=0; e->input_point=0; }
+static void search_update(Editor *e,bool repeat);
+void editor_finish_search(Editor *e,bool cancel) {
+    if(strncmp(e->prompt_command,"isearch-",8))return;
+    Buffer *b=editor_by_id(e,e->search_buffer);
+    if(b){
+        size_t origin=e->search_origin,size=text_size(&b->text);
+        if(origin>size)origin=size;
+        while(origin && !text_boundary(&b->text,origin))origin--;
+        if(cancel)b->point=origin;
+        else if(*e->input){b->mark=origin;b->has_mark=true;b->selection_origin=CP_SELECTION_KEYBOARD;}
+        b->mark_active=false;
+    }
+    if(!cancel && *e->input)snprintf(e->last_search,sizeof e->last_search,"%s",e->input);
+    prompt_clear(e);e->search_has_match=false;e->search_failed=e->search_wrapped=false;
+}
 static bool undo(Editor *e,bool redo,long n) {
     Buffer *b=editor_buffer(e); if(b->readonly) { editor_message(e,"Buffer is read-only"); return false; }
     if(n<0) { redo=!redo;n=-n; }
@@ -133,6 +150,7 @@ static bool undo(Editor *e,bool redo,long n) {
             Edit *d=&b->history[redo?b->history_pos:b->history_pos-1]; editor_lex_invalidate(b,d->at);
             text_delete(&b->text,d->at,redo?d->removed_len:d->added_len);
             text_insert(&b->text,d->at,redo?d->added:d->removed,redo?d->added_len:d->removed_len);
+            editor_relocate_panes(e,b,d->at,redo?d->removed_len:d->added_len,redo?d->added_len:d->removed_len);
             b->point=redo?d->after_point:d->before_point; b->mark=redo?d->after_mark:d->before_mark;
             b->state=redo?d->after_state:d->before_state;
             if(redo) b->history_pos++; else b->history_pos--;
@@ -150,17 +168,27 @@ static void show_text(Editor *e,const char *name,const char *s) {
 }
 static void query_next(Editor *e) {
     Buffer *b=editor_buffer(e); size_t at=editor_find(b,e->replace_from,b->point,false);
-    if(at==SIZE_MAX) { prompt_clear(e); editor_message(e,"Query replace finished"); return; }
-    e->replace_at=at; b->point=at+strlen(e->replace_from); b->mark=at; b->has_mark=b->mark_active=true;b->selection_origin=CP_SELECTION_KEYBOARD;
-    prompt(e,"Replace? y/n/!/q: ","query-step","");
+    b->mark_active=false;
+    if(at==SIZE_MAX) { prompt_clear(e); editor_message(e,"Query replace finished (%zu replaced)",e->replace_count); return; }
+    e->replace_at=at; b->point=at+strlen(e->replace_from);
+    size_t n=strlen(e->replace_to);if(n>24)n=24;n=utf8_complete_prefix(e->replace_to,n);
+    char label[100];snprintf(label,sizeof label,"Replace with \"%.*s%s\"? y/n/!/q: ",(int)n,e->replace_to,e->replace_to[n]?"...":"");
+    prompt(e,label,"query-step","");
 }
 static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool explicit_count) {
     Buffer *b=editor_buffer(e); size_t size=text_size(&b->text); int previous_kind=e->last_kind;
     e->last_kind=0; bool line_motion=!strcmp(cmd,"next-line") || !strcmp(cmd,"previous-line");
     if(!line_motion) b->goal_valid=false;
 #define CMD(name) (!strcmp(cmd,name))
+    if(plugins_in_hook() && (CMD("find-file") || CMD("switch-to-buffer") || CMD("next-buffer") ||
+       CMD("previous-buffer") || CMD("kill-buffer") || CMD("other-window") || CMD("delete-window") ||
+       CMD("delete-other-windows") || CMD("split-window-below") || CMD("split-window-right") ||
+       CMD("list-buffers") || CMD("describe-bindings") || CMD("kill-emacs") ||
+       CMD("save-buffers-kill-terminal") || CMD("detach-client"))) {
+        editor_message(e,"Cannot change buffers or windows from an editor hook");return false;
+    }
     if(CMD("keyboard-quit")) {
-        if(!strncmp(e->prompt_command,"isearch-",8)) b->point=e->search_origin;
+        editor_finish_search(e,true);
         prompt_clear(e); e->key_prefix[0]=0; e->prefix_set=false; b->mark_active=false; e->macro_recording=false;
         editor_message(e,"Quit"); return true;
     }
@@ -218,7 +246,11 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
         size_t length=step*(size_t)count;char *s=xmalloc(length);
         memset(s,' ',length);for(size_t i=0;i<length;i+=step)memcpy(s+i,b->crlf?"\r\n":b->cr_only?"\r":"\n",newline_width);
         bool ok=editor_insert(e,s,length);free(s);if(!ok)return false;
-        if(CMD("open-line")) b->point=old; return true;
+        if(CMD("open-line")) {
+            b->point=old;
+            if(length && b->history_pos)b->history[b->history_pos-1].after_point=old;
+        }
+        return true;
     }
     if(CMD("indent-for-tab-command")) {
         if(count<0 || count>100000) { editor_message(e,"Invalid indentation count"); return false; }
@@ -284,13 +316,17 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
     if(CMD("undo") || CMD("undo-only") || CMD("redo") || CMD("undo-redo")) { e->last_kind=3;return undo(e,CMD("redo")||CMD("undo-redo"),count); }
     if(CMD("transpose-chars")) {
         if(!count) { editor_message(e,"Zero-argument transposition at mark is not supported"); return false; }
-        if(b->point==size && size) b->point=text_prev(&b->text,size);
+        size_t original_point=b->point;
+        if(b->point && text_byte(&b->text,b->point)=='\n' && text_byte(&b->text,b->point-1)=='\r')b->point--;
+        if(b->point==size && size) b->point=move_char(b,size,-1);
         for(long i=0;i<labs(count);i++) {
-            size_t p=b->point;if(!p || p>=text_size(&b->text)) return false;
-            size_t a=text_prev(&b->text,p),z=text_next(&b->text,p),left=p-a,right=z-p;
+            size_t p=b->point;if(!p || p>=text_size(&b->text)){if(!i)b->point=original_point;return false;}
+            size_t a=move_char(b,p,-1),z=move_char(b,p,1),left=p-a,right=z-p;
             char *s=text_slice(&b->text,a,z-a),*out=xmalloc(z-a);memcpy(out,s+left,right);memcpy(out+right,s,left);
-            bool ok=editor_replace(e,a,z-a,out,z-a);free(s);free(out);if(!ok)return false;
+            size_t history=b->history_pos;
+            bool ok=editor_replace(e,a,z-a,out,z-a);free(s);free(out);if(!ok){if(!i)b->point=original_point;return false;}
             b->point=count>0?z:a;
+            if(b->history_pos>history){Edit *edit=&b->history[history];if(!i)edit->before_point=original_point;edit->after_point=b->point;}
         }return true;
     }
     if(CMD("delete-horizontal-space")) {
@@ -301,13 +337,16 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
     }
     if(CMD("upcase-word") || CMD("downcase-word") || CMD("capitalize-word")) {
         size_t old=b->point,z=move_word(b,old,count),a=old; if(z<a){size_t t=a;a=z;z=t;}
+        if(a==z)return true;
         char *s=text_slice(&b->text,a,z-a); size_t cap=(z-a)*4+1;char *out=xmalloc(cap);size_t used=0;bool first=true;
         for(size_t i=0;i<z-a;) { size_t k;uint32_t c=utf8_decode(s+i,z-a-i,&k);i+=k;
             if(iswalnum(c)) { c=(CMD("upcase-word")||(CMD("capitalize-word")&&first))?towupper(c):towlower(c);first=false; } else first=true;
             char tmp[MB_LEN_MAX];mbstate_t st={0};size_t n=wcrtomb(tmp,(wchar_t)c,&st);
             if(n==(size_t)-1) { n=k;memcpy(tmp,s+i-k,k); }memcpy(out+used,tmp,n);used+=n;
         }
-        bool ok=editor_replace(e,a,z-a,out,used);free(s);free(out);b->point=count<0?old:a+used;return ok;
+        bool ok=editor_replace(e,a,z-a,out,used);free(s);free(out);
+        if(ok){b->point=a+used;if(b->history_pos)b->history[b->history_pos-1].after_point=b->point;}
+        return ok;
     }
     if(CMD("find-file")) { if(!arg){prompt(e,"Find file: ",cmd,"");return true;}return editor_open(e,arg); }
     if(CMD("save-buffer") || CMD("force-save-buffer") || CMD("write-file")) {
@@ -328,11 +367,14 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
         b->point=CMD("goto-line")?text_line_start(&b->text,(size_t)(value>0?value-1:0)):text_char_to_byte(&b->text,(size_t)(value>0?value-1:0));return true;
     }
     if(CMD("isearch-forward") || CMD("isearch-backward")) {
-        e->search_origin=b->point;e->search_backward=CMD("isearch-backward");e->search_failed=e->search_wrapped=false;e->search_good[0]=0;
-        prompt(e,e->search_backward?"I-search backward: ":"I-search: ",cmd,arg?arg:"");return true;
+        e->search_origin=e->search_limit=b->point;e->search_backward=CMD("isearch-backward");e->search_failed=e->search_wrapped=false;e->search_good[0]=0;
+        e->search_buffer=b->id;e->search_has_match=false;e->search_revision=b->revision;b->mark_active=false;
+        prompt(e,e->search_backward?"I-search backward: ":"I-search: ",cmd,arg?arg:"");
+        if(*e->input)search_update(e,false);return true;
     }
     if(CMD("query-replace") || CMD("replace-string")) {
-        if(!arg){prompt(e,CMD("query-replace")?"Query replace: ":"Replace string: ",CMD("query-replace")?"query-from":"replace-from","");return true;}
+        if(b->readonly){editor_message(e,"Buffer is read-only");return false;}
+        if(!arg){e->replace_count=0;b->mark_active=false;prompt(e,CMD("query-replace")?"Query replace: ":"Replace string: ",CMD("query-replace")?"query-from":"replace-from","");return true;}
         editor_message(e,"Use interactive M-%% or the replace protocol operation");return false;
     }
     if(CMD("switch-to-buffer")) {
@@ -351,7 +393,12 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
     }
     if(CMD("list-buffers")) {
         size_t cap=2048+e->buffer_count*512;char *out=xmalloc(cap);size_t n=(size_t)snprintf(out,cap,"Buffers\n\n  ID  Modified  Bytes  Mode  Name  File\n");
-        for(size_t i=0;i<e->buffer_count;i++){Buffer *q=e->buffers[i];if(!*q->name)continue;n+=(size_t)snprintf(out+n,cap-n,"%4d  %c  %zu  %s  %.100s  %.200s\n",q->id,q->state!=q->saved_state?'*':' ',text_size(&q->text),q->mode,q->name,q->path?q->path:"");}
+        for(size_t i=0;i<e->buffer_count;i++){
+            Buffer *q=e->buffers[i];if(!*q->name)continue;const char *path=q->path?q->path:"";
+            size_t name_len=strlen(q->name),path_len=strlen(path);if(name_len>100)name_len=100;if(path_len>200)path_len=200;
+            name_len=utf8_complete_prefix(q->name,name_len);path_len=utf8_complete_prefix(path,path_len);
+            n+=(size_t)snprintf(out+n,cap-n,"%4d  %c  %zu  %s  %.*s  %.*s\n",q->id,q->state!=q->saved_state?'*':' ',text_size(&q->text),q->mode,(int)name_len,q->name,(int)path_len,path);
+        }
         show_text(e,"*Buffer List*",out);free(out);return true;
     }
     if(CMD("split-window-below") || CMD("split-window-right")) {
@@ -366,7 +413,7 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
     if(CMD("delete-window")) {
         if(e->pane_count==1){editor_message(e,"Cannot delete the sole window");return false;}
         memmove(e->panes+e->active_pane,e->panes+e->active_pane+1,(size_t)(e->pane_count-e->active_pane-1)*sizeof(Pane));e->pane_count--;if(e->active_pane>=e->pane_count)e->active_pane=0;
-        Buffer *q=editor_by_id(e,e->panes[e->active_pane].buffer);if(q)editor_switch(e,q);return true;
+        Buffer *q=editor_by_id(e,e->panes[e->active_pane].buffer);if(q){editor_switch(e,q);q->point=e->panes[e->active_pane].point;}return true;
     }
     if(CMD("display-line-numbers-mode")){e->show_line_numbers=!e->show_line_numbers;return true;}
     if(CMD("toggle-read-only")){b->readonly=!b->readonly;return true;}
@@ -374,13 +421,13 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
     if(CMD("start-kbd-macro")) {
         for(size_t i=0;i<e->macro_len;i++)free(e->macro_keys[i]);e->macro_len=0;e->macro_recording=true;editor_message(e,"Defining keyboard macro");return true;
     }
-    if(CMD("end-kbd-macro")){e->macro_recording=false;if(e->macro_len>=2){free(e->macro_keys[--e->macro_len]);free(e->macro_keys[--e->macro_len]);}editor_message(e,"Keyboard macro defined");return true;}
+    if(CMD("end-kbd-macro")){e->macro_recording=false;if(e->macro_len>=2 && !strcmp(e->macro_keys[e->macro_len-2],"C-x") && !strcmp(e->macro_keys[e->macro_len-1],")")){free(e->macro_keys[--e->macro_len]);free(e->macro_keys[--e->macro_len]);}editor_message(e,"Keyboard macro defined");return true;}
     if(CMD("call-last-kbd-macro")) {
         if(e->macro_playing || e->macro_recording){editor_message(e,"Recursive macro rejected");return false;}
         e->macro_playing=true;for(long k=0;k<count;k++)for(size_t i=0;i<e->macro_len;i++)editor_key(e,e->macro_keys[i]);e->macro_playing=false;return true;
     }
     if(CMD("describe-bindings")) {
-        size_t cap=128+e->binding_count*220;char *out=xmalloc(cap);size_t n=(size_t)snprintf(out,cap,"Key bindings\n\n");
+        size_t cap=128+e->binding_count*(sizeof(Binding)+4);char *out=xmalloc(cap);size_t n=(size_t)snprintf(out,cap,"Key bindings\n\n");
         for(size_t i=0;i<e->binding_count;i++){Binding *k=&e->bindings[i];n+=(size_t)snprintf(out+n,cap-n,"%-16s %-45s %s\n",k->key,k->command,k->mode);}show_text(e,"*Help*",out);free(out);return true;
     }
     if(CMD("describe-mode")){editor_message(e,"%s | TAB: %d spaces | auto-indent: %s | syntax: %s",b->mode,b->indent_width,b->auto_indent?"on":"off",b->syntax.name);return true;}
@@ -402,15 +449,52 @@ static bool input_insert(Editor *e,const char *s) {
     size_t n=strlen(s),len=strlen(e->input);if(n>=sizeof e->input-len){editor_message(e,"Minibuffer input too long");return false;}
     memmove(e->input+e->input_point+n,e->input+e->input_point,len-e->input_point+1);memcpy(e->input+e->input_point,s,n);e->input_point+=n;return true;
 }
-static void search_update(Editor *e,bool repeat) {
-    Buffer *b=editor_buffer(e);if(!*e->input)return;
-    size_t start=repeat?b->point:e->search_origin;
-    if(repeat && e->search_backward && start>=strlen(e->input))start-=strlen(e->input);
-    size_t at=editor_find(b,e->input,start,e->search_backward);
-    if(at==SIZE_MAX && repeat){at=editor_find(b,e->input,e->search_backward?text_size(&b->text):0,e->search_backward);e->search_wrapped=true;}
-    e->search_failed=at==SIZE_MAX;
-    if(!e->search_failed){b->point=e->search_backward?at:at+strlen(e->input);snprintf(e->search_good,sizeof e->search_good,"%s",e->input);}
+static void search_label(Editor *e) {
     snprintf(e->prompt,sizeof e->prompt,"%sI-search%s: ",e->search_failed?"Failing ":e->search_wrapped?"Wrapped ":"",e->search_backward?" backward":"");
+}
+static void search_update(Editor *e,bool repeat) {
+    Buffer *b=editor_buffer(e);size_t size=text_size(&b->text),length=strlen(e->input);
+    if(b->id!=e->search_buffer){editor_finish_search(e,false);editor_message(e,"Search ended after buffer change");return;}
+    if(e->search_revision!=b->revision){
+        e->search_has_match=false;e->search_good[0]=0;e->search_revision=b->revision;
+        if(e->search_origin>size)e->search_origin=size;
+        while(e->search_origin && !text_boundary(&b->text,e->search_origin))e->search_origin--;
+        e->search_limit=e->search_origin;
+    }
+    if(!length){
+        b->point=e->search_origin;e->search_limit=e->search_origin;e->search_has_match=false;
+        e->search_failed=e->search_wrapped=false;e->search_good[0]=0;search_label(e);return;
+    }
+    size_t start=e->search_limit;
+    if(repeat){
+        start=e->search_has_match?(e->search_backward?e->search_match_start:e->search_match_end):b->point;
+    } else if(e->search_has_match && length>=strlen(e->search_good) &&
+              !strncmp(e->input,e->search_good,strlen(e->search_good))){
+        /* Refine the current occurrence after C-s/C-r instead of jumping back
+           to the original occurrence on every typed character. Backward search
+           may extend this match, but never past the current search boundary.
+           Shortening or editing an earlier character must restart at the last
+           explicit repeat's anchor: an earlier, shorter match can reappear. */
+        start=e->search_match_start;
+        if(e->search_backward){
+            start=length>size-start?size:start+length;
+            if(start>e->search_limit)start=e->search_limit;
+        }
+    }
+    size_t limit=repeat?start:e->search_limit;
+    size_t at=editor_find(b,e->input,start,e->search_backward);
+    if(at==SIZE_MAX && repeat){
+        limit=e->search_backward?size:0;
+        at=editor_find(b,e->input,limit,e->search_backward);e->search_wrapped=true;
+    }
+    e->search_failed=at==SIZE_MAX;
+    if(!e->search_failed){
+        e->search_match_start=at;e->search_match_end=at+length;e->search_has_match=true;e->search_limit=limit;
+        b->point=e->search_backward?at:at+length;
+        snprintf(e->search_good,sizeof e->search_good,"%s",e->input);
+    }
+    /* A failing extension keeps the last successful occurrence in view. */
+    search_label(e);
 }
 static void complete_input(Editor *e) {
     json_object *names=NULL;
@@ -438,10 +522,11 @@ static void complete_input(Editor *e) {
     for(size_t i=0;i<json_object_array_length(names);i++) {const char *s=json_object_get_string(json_object_array_get_idx(names,i));if(strncmp(s,e->input,len))continue;
         if(!first){first=s;common=strlen(s);}else{size_t k=0;while(k<common && first[k]==s[k])k++;common=k;}matches++;
         if(strlen(choices)+strlen(s)+3<sizeof choices){strcat(choices,s);strcat(choices,"  ");}}
-    if(first){if(common>=sizeof e->input)common=sizeof e->input-1;memcpy(e->input,first,common);e->input[common]=0;e->input_point=common;}
+    if(first){if(common>=sizeof e->input)common=sizeof e->input-1;while(common && ((unsigned char)first[common]&0xc0)==0x80)common--;memcpy(e->input,first,common);e->input[common]=0;e->input_point=common;}
     editor_message(e,matches?"%s":"No completions",choices);json_object_put(names);
 }
 static bool prompt_key(Editor *e,const char *key) {
+    e->message[0]=0;
     bool search=!strncmp(e->prompt_command,"isearch-",8);
     if(!strcmp(e->prompt_command,"kill-confirm")) {
         if(!strcmp(key,"y")){Buffer *b=editor_by_id(e,e->pending_buffer);prompt_clear(e);if(b)editor_drop_buffer(e,b);return true;}
@@ -453,38 +538,50 @@ static bool prompt_key(Editor *e,const char *key) {
         if(!strcmp(key,"n")||!strcmp(key,"C-g")||!strcmp(key,"RET")){prompt_clear(e);editor_message(e,"Quit canceled");}return true;
     }
     if(!strcmp(e->prompt_command,"query-step")) {
-        if(!strcmp(key,"q")||!strcmp(key,"RET")||!strcmp(key,"C-g")){prompt_clear(e);editor_buffer(e)->mark_active=false;return true;}
+        if(!strcmp(key,"q")||!strcmp(key,"RET")||!strcmp(key,"C-g")){prompt_clear(e);editor_buffer(e)->mark_active=false;editor_message(e,"Query replace stopped (%zu replaced)",e->replace_count);return true;}
         if(!strcmp(key,"y")||!strcmp(key,"!")){
             bool all=!strcmp(key,"!");
-            do{e->group++;if(!editor_replace(e,e->replace_at,strlen(e->replace_from),e->replace_to,strlen(e->replace_to))){prompt_clear(e);return false;}editor_buffer(e)->point=e->replace_at+strlen(e->replace_to);query_next(e);}while(all && *e->prompt_command);return true;
+            do{e->group++;if(!editor_replace(e,e->replace_at,strlen(e->replace_from),e->replace_to,strlen(e->replace_to))){prompt_clear(e);return false;}e->replace_count++;editor_buffer(e)->point=e->replace_at+strlen(e->replace_to);query_next(e);}while(all && *e->prompt_command);return true;
         }
-        if(!strcmp(key,"n")){query_next(e);return true;}return true;
+        if(!strcmp(key,"n")){query_next(e);return true;}editor_message(e,"y: replace  n: skip  !: replace all  q: finish");return true;
     }
     if(!strcmp(key,"C-g")) {
-        if(search && e->search_failed){snprintf(e->input,sizeof e->input,"%s",e->search_good);e->input_point=strlen(e->input);e->search_failed=false;search_update(e,false);return true;}
+        if(search && e->search_failed){
+            snprintf(e->input,sizeof e->input,"%s",e->search_good);e->input_point=strlen(e->input);e->search_failed=false;
+            editor_buffer(e)->point=e->search_has_match?(e->search_backward?e->search_match_start:e->search_match_end):e->search_origin;
+            if(!*e->input)e->search_wrapped=false;search_label(e);return true;
+        }
         return editor_command(e,"keyboard-quit",NULL,1,false);
     }
-    if(search && (!strcmp(key,"C-s")||!strcmp(key,"C-r"))){e->search_backward=!strcmp(key,"C-r");if(!*e->input){snprintf(e->input,sizeof e->input,"%s",e->last_search);e->input_point=strlen(e->input);}search_update(e,true);return true;}
+    if(search && (!strcmp(key,"C-s")||!strcmp(key,"C-r"))){
+        bool backward=!strcmp(key,"C-r"),changed=backward!=e->search_backward;e->search_backward=backward;
+        if(!*e->input){snprintf(e->input,sizeof e->input,"%s",e->last_search);e->input_point=strlen(e->input);}
+        if(changed && e->search_has_match && !e->search_failed){
+            editor_buffer(e)->point=backward?e->search_match_start:e->search_match_end;
+            e->search_limit=backward?e->search_match_end:e->search_match_start;search_label(e);
+        }else search_update(e,true);return true;
+    }
     if(!strcmp(key,"RET")) {
+        if(search){editor_finish_search(e,false);editor_message(e,"Search finished; mark saved where search started");return true;}
         char cmd[100],arg[CP_PROMPT_MAX];strcpy(cmd,e->prompt_command);strcpy(arg,e->input);prompt_clear(e);
-        if(search){strcpy(e->last_search,arg);editor_message(e,"Mark saved where search started");Buffer *b=editor_buffer(e);b->mark=e->search_origin;b->has_mark=true;return true;}
         if(!strcmp(cmd,"query-from")||!strcmp(cmd,"replace-from")){if(!*arg){editor_message(e,"Empty search string");return false;}strcpy(e->replace_from,arg);prompt(e,"Replace with: ",!strcmp(cmd,"query-from")?"query-to":"replace-to","");return true;}
         if(!strcmp(cmd,"query-to")||!strcmp(cmd,"replace-to")){strcpy(e->replace_to,arg);query_next(e);if(!strcmp(cmd,"replace-to") && *e->prompt_command)return prompt_key(e,"!");return true;}
         return editor_command(e,cmd,arg,1,false);
     }
-    if(!strcmp(key,"TAB")){complete_input(e);return true;}
-    if(!strcmp(key,"C-a"))e->input_point=0;
-    else if(!strcmp(key,"C-e"))e->input_point=strlen(e->input);
-    else if(!strcmp(key,"C-b")||!strcmp(key,"<left>"))e->input_point=str_prev(e->input,e->input_point);
-    else if(!strcmp(key,"C-f")||!strcmp(key,"<right>"))e->input_point=str_next(e->input,e->input_point);
+    if(!strcmp(key,"TAB")){if(search){if(!input_insert(e,"\t"))return false;search_update(e,false);}else complete_input(e);return true;}
+    bool changed=true;
+    if(!strcmp(key,"C-a")){e->input_point=0;changed=false;}
+    else if(!strcmp(key,"C-e")){e->input_point=strlen(e->input);changed=false;}
+    else if(!strcmp(key,"C-b")||!strcmp(key,"<left>")){e->input_point=str_prev(e->input,e->input_point);changed=false;}
+    else if(!strcmp(key,"C-f")||!strcmp(key,"<right>")){e->input_point=str_next(e->input,e->input_point);changed=false;}
     else if(!strcmp(key,"DEL")){size_t at=str_prev(e->input,e->input_point);memmove(e->input+at,e->input+e->input_point,strlen(e->input)-e->input_point+1);e->input_point=at;}
     else if(!strcmp(key,"C-d")||!strcmp(key,"<delete>")){size_t z=str_next(e->input,e->input_point);memmove(e->input+e->input_point,e->input+z,strlen(e->input)-z+1);}
     else if(!strcmp(key,"C-k"))e->input[e->input_point]=0;
-    else if(!strcmp(key,"C-y")){if(e->kill_count)input_insert(e,e->kill_ring[0]);}
-    else if(key[0] && (strlen(key)==1 || (unsigned char)key[0]>=128))input_insert(e,key);
-    else if(search){strcpy(e->last_search,e->input);prompt_clear(e);return editor_key(e,key);}
+    else if(!strcmp(key,"C-y")){if(e->kill_count && !input_insert(e,e->kill_ring[0]))return false;}
+    else if(key[0] && (strlen(key)==1 || (unsigned char)key[0]>=128)){if(!input_insert(e,key))return false;}
+    else if(search){editor_finish_search(e,false);return editor_key(e,key);}
     else {editor_message(e,"Key not available in minibuffer: %s",key);return false;}
-    if(search){editor_buffer(e)->point=e->search_origin;search_update(e,false);}return true;
+    if(search && changed)search_update(e,false);return true;
 }
 bool editor_key(Editor *e,const char *key) {
     if(!key || !*key || strlen(key)>80){editor_message(e,"Invalid key token");return false;}
@@ -507,14 +604,24 @@ bool editor_key(Editor *e,const char *key) {
         else {if(!e->prefix_digits)e->prefix_value=0;if(e->prefix_value>10000){editor_message(e,"Argument limit reached");return false;}e->prefix_value=e->prefix_value*10+c-'0';e->prefix_digits=true;}
         e->prefix_set=true;editor_message(e,"Arg: %s%ld",e->prefix_negative?"-":"",e->prefix_value);return true;
     }
-    char full[100];if(*e->key_prefix)snprintf(full,sizeof full,"%.70s %.25s",e->key_prefix,key);else snprintf(full,sizeof full,"%s",key);
+    char full[100];size_t prefix_len=strlen(e->key_prefix),key_len=strlen(key);
+    if(prefix_len && prefix_len+1+key_len>=sizeof full){
+        e->key_prefix[0]=0;e->prefix_set=false;editor_message(e,"Key sequence is too long");return false;
+    }
+    if(prefix_len){memcpy(full,e->key_prefix,prefix_len);full[prefix_len]=' ';memcpy(full+prefix_len+1,key,key_len+1);}
+    else memcpy(full,key,key_len+1);
     const char *command=NULL;bool is_prefix=false;size_t len=strlen(full);Buffer *b=editor_buffer(e);
     for(int pass=0;pass<2;pass++)for(size_t i=0;i<e->binding_count;i++) {
         Binding *k=&e->bindings[i];if(pass==0?*k->mode!=0:strcmp(k->mode,b->mode)!=0)continue;
         if(!strcmp(k->key,full))command=k->command;
         if(!strncmp(k->key,full,len) && k->key[len]==' ')is_prefix=true;
     }
-    if(command){e->key_prefix[0]=0;long count=e->prefix_set?e->prefix_value:1;if(e->prefix_negative)count=-count;bool explicit_count=e->prefix_set;e->prefix_set=e->prefix_digits=e->prefix_negative=false;return editor_command(e,command,NULL,count,explicit_count);}
+    if(command){
+        /* A Python command may add/rebind keys and reallocate bindings while
+           editor_command still needs its name after dispatch returns. */
+        char name[100];strcpy(name,command);
+        e->key_prefix[0]=0;long count=e->prefix_set?e->prefix_value:1;if(e->prefix_negative)count=-count;bool explicit_count=e->prefix_set;e->prefix_set=e->prefix_digits=e->prefix_negative=false;return editor_command(e,name,NULL,count,explicit_count);
+    }
     if(is_prefix){strcpy(e->key_prefix,full);editor_message(e,"%s-",full);return true;}
     bool printable=!*e->key_prefix && (strlen(key)==1 || (unsigned char)key[0]>=128);
     e->key_prefix[0]=0;
@@ -539,6 +646,7 @@ bool editor_external_yank(Editor *e,const char *s) {
 bool editor_paste(Editor *e,const char *s) {
     if(!utf8_valid(s,strlen(s)))return false;
     if(*e->prompt_command) {
+        e->message[0]=0;
         if(strstr(e->prompt_command,"confirm") || !strcmp(e->prompt_command,"query-step")){
             editor_message(e,"Answer confirmation prompts with individual keys");return false;
         }

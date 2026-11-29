@@ -21,6 +21,13 @@ static bool safe_strings(json_object *value) {
     }
     return true;
 }
+/* Direct API requests and mouse input bypass prompt_key. Commit an active
+ * search, or stop query replacement, before their byte positions can become
+ * stale or start referring to another buffer. */
+static void finish_text_prompt(Editor *e) {
+    if(!strncmp(e->prompt_command,"isearch-",8))editor_finish_search(e,false);
+    else if(!strcmp(e->prompt_command,"query-step"))editor_key(e,"C-g");
+}
 static bool coordinates(Editor *e,json_object *req,const char *pane_key,int *pane,Buffer **buffer,size_t *at) {
     if(!field_type(req,pane_key,json_type_int,false) || !field_type(req,"line",json_type_int,true) || !field_type(req,"column",json_type_int,true))return false;
     int64_t p=json_int(req,pane_key,e->active_pane),row=json_int(req,"line",-1),col=json_int(req,"column",-1);
@@ -30,6 +37,8 @@ static bool coordinates(Editor *e,json_object *req,const char *pane_key,int *pan
     *at=editor_at_column(*buffer,(size_t)row,(size_t)col);return true;
 }
 static bool drag_selection(Editor *e,json_object *req) {
+    finish_text_prompt(e);
+    if(*e->prompt_command){editor_message(e,"Finish or cancel the minibuffer before dragging text");return false;}
     int target;Buffer *b;size_t at;
     if(!coordinates(e,req,"pane",&target,&b,&at) ||
        !field_type(req,"source_pane",json_type_int,true) ||
@@ -68,11 +77,16 @@ json_object *editor_request(Editor *e,json_object *req) {
     if(!req || !json_object_is_type(req,json_type_object) || !field_type(req,"op",json_type_string,true))return failure("Request must be an object with a string op");
     if(!safe_strings(req))return failure("NUL bytes are not permitted in protocol strings");
     const char *op=json_string(req,"op","");bool ok=true;json_object *result=NULL;e->detach=false;
+    if(!field_type(req,"rows",json_type_int,false) || !field_type(req,"cols",json_type_int,false) ||
+       !field_type(req,"no_snapshot",json_type_boolean,false) || !field_type(req,"force",json_type_boolean,false))
+        return failure("rows/cols must be integers; no_snapshot/force must be booleans");
     int64_t r64=json_int(req,"rows",e->rows),c64=json_int(req,"cols",e->cols);
     int rows=(int)(r64<4?4:r64>200?200:r64),cols=(int)(c64<12?12:c64>500?500:c64);
     if(!field_type(req,"expected_state_id",json_type_int,false))return failure("expected_state_id must be an integer");
     if(json_field(req,"expected_state_id") && (uint64_t)json_int(req,"expected_state_id",-1)!=editor_state_id(e,rows,cols))
         return failure("Paste cancelled: destination changed while reading clipboard");
+    if(!strcmp(op,"open") || !strcmp(op,"replace") || !strcmp(op,"set_text") ||
+       !strcmp(op,"point"))e->last_kind=0;
     if(!strcmp(op,"poll")) {
         if(!field_type(req,"since",json_type_int,true))return failure("poll requires an integer since token");
         if((uint64_t)json_int(req,"since",-1)==editor_state_id(e,rows,cols)){
@@ -84,7 +98,8 @@ json_object *editor_request(Editor *e,json_object *req) {
         if(!field_type(req,"key",json_type_string,true))return failure("key must be a string");ok=editor_key(e,json_string(req,"key",""));
     }else if(!strcmp(op,"keys")) {
         json_object *keys=json_field(req,"keys");if(!keys || !json_object_is_type(keys,json_type_array) || json_object_array_length(keys)>10000)return failure("keys must be an array of at most 10000 strings");
-        for(size_t i=0;i<json_object_array_length(keys);i++){json_object *k=json_object_array_get_idx(keys,i);if(!json_object_is_type(k,json_type_string))return failure("Every key must be a string");if(!editor_key(e,json_object_get_string(k)))ok=false;}
+        for(size_t i=0;i<json_object_array_length(keys);i++)if(!json_object_is_type(json_object_array_get_idx(keys,i),json_type_string))return failure("Every key must be a string");
+        for(size_t i=0;i<json_object_array_length(keys);i++)if(!editor_key(e,json_object_get_string(json_object_array_get_idx(keys,i))))ok=false;
     }else if(!strcmp(op,"insert")) {
         if(!field_type(req,"text",json_type_string,true))return failure("text must be a string");
         json_object *text=json_field(req,"text");const char *s=json_object_get_string(text);size_t n=(size_t)json_object_get_string_len(text);e->group++;e->last_kind=0;
@@ -92,23 +107,27 @@ json_object *editor_request(Editor *e,json_object *req) {
     }else if(!strcmp(op,"command")) {
         if(!field_type(req,"name",json_type_string,true) || !field_type(req,"argument",json_type_string,false) || !field_type(req,"count",json_type_int,false))return failure("command requires name; argument must be string and count integer");
         int64_t count=json_int(req,"count",1);if(count<LONG_MIN || count>LONG_MAX)return failure("count is out of range");
-        ok=editor_command(e,json_string(req,"name",""),json_string(req,"argument",NULL),(long)count,json_field(req,"count")!=NULL);
+        const char *name=json_string(req,"name","");
+        if(strcmp(name,"keyboard-quit") && strncmp(name,"isearch-",8))finish_text_prompt(e);
+        ok=editor_command(e,name,json_string(req,"argument",NULL),(long)count,json_field(req,"count")!=NULL);
     }else if(!strcmp(op,"open")) {
-        if(!field_type(req,"path",json_type_string,true))return failure("path must be a string");e->group++;ok=editor_open(e,json_string(req,"path",""));
+        if(!field_type(req,"path",json_type_string,true))return failure("path must be a string");finish_text_prompt(e);e->group++;ok=editor_open(e,json_string(req,"path",""));
     }else if(!strcmp(op,"save")) {
-        if(!field_type(req,"path",json_type_string,false))return failure("path must be a string");e->group++;ok=editor_save(e,json_string(req,"path",NULL),jbool(req,"force",false));
+        if(!field_type(req,"path",json_type_string,false))return failure("path must be a string");finish_text_prompt(e);e->group++;ok=editor_save(e,json_string(req,"path",NULL),jbool(req,"force",false));
     }else if(!strcmp(op,"get_text")) {
+        if(!field_type(req,"start",json_type_int,false) || !field_type(req,"end",json_type_int,false))return failure("start/end must be integers");
         Buffer *b=editor_buffer(e);int64_t at=json_int(req,"start",0),end=json_int(req,"end",(int64_t)text_size(&b->text));
         if(at<0 || end<at || (uint64_t)end>text_size(&b->text) || (uint64_t)(end-at)>2u*1024u*1024u || !text_boundary(&b->text,(size_t)at) || !text_boundary(&b->text,(size_t)end))return failure("Invalid byte range, or range exceeds 2 MiB; request chunks");
         char *s=text_slice(&b->text,(size_t)at,(size_t)(end-at));result=json_object_new_string_len(s,(int)(end-at));free(s);
     }else if(!strcmp(op,"replace")) {
         if(!field_type(req,"text",json_type_string,true)||!field_type(req,"start",json_type_int,true)||!field_type(req,"end",json_type_int,true))return failure("replace requires integer start/end and string text");
-        int64_t a=json_int(req,"start",-1),z=json_int(req,"end",-1);if(a<0 || z<a)return failure("Invalid byte range");json_object *text=json_field(req,"text");e->group++;ok=editor_replace(e,(size_t)a,(size_t)(z-a),json_object_get_string(text),(size_t)json_object_get_string_len(text));
+        int64_t a=json_int(req,"start",-1),z=json_int(req,"end",-1);if(a<0 || z<a)return failure("Invalid byte range");json_object *text=json_field(req,"text");finish_text_prompt(e);e->group++;ok=editor_replace(e,(size_t)a,(size_t)(z-a),json_object_get_string(text),(size_t)json_object_get_string_len(text));
     }else if(!strcmp(op,"set_text")) {
-        if(!field_type(req,"text",json_type_string,true))return failure("text must be a string");json_object *text=json_field(req,"text");e->group++;ok=editor_set_text(e,json_object_get_string(text),(size_t)json_object_get_string_len(text));
+        if(!field_type(req,"text",json_type_string,true))return failure("text must be a string");json_object *text=json_field(req,"text");finish_text_prompt(e);e->group++;ok=editor_set_text(e,json_object_get_string(text),(size_t)json_object_get_string_len(text));
     }else if(!strcmp(op,"point")) {
+        if(!field_type(req,"byte",json_type_int,true))return failure("byte must be an integer");
         Buffer *b=editor_buffer(e);int64_t at=json_int(req,"byte",-1);
-        if(at<0 || !text_boundary(&b->text,(size_t)at))return failure("Point must be a valid UTF-8 byte boundary");b->point=(size_t)at;b->goal_valid=false;
+        if(at<0 || !text_boundary(&b->text,(size_t)at))return failure("Point must be a valid UTF-8 byte boundary");finish_text_prompt(e);b->point=(size_t)at;b->goal_valid=false;
     }else if(!strcmp(op,"hit_test")) {
         int pane;Buffer *b;size_t at;if(!coordinates(e,req,"pane",&pane,&b,&at))return failure("Invalid hit-test coordinates");
         size_t point=pane==e->active_pane?b->point:e->panes[pane].point;
@@ -119,7 +138,11 @@ json_object *editor_request(Editor *e,json_object *req) {
         json_object_object_add(result,"selected",json_object_new_boolean(b->mark_active && at>=a && at<z && at<line_end));
     }else if(!strcmp(op,"drag"))ok=drag_selection(e,req);
     else if(!strcmp(op,"click")) {
+        if(!field_type(req,"extend",json_type_boolean,false))return failure("extend must be a boolean");
         int pane;Buffer *b;size_t at;if(!coordinates(e,req,"pane",&pane,&b,&at))return failure("Invalid click coordinates");
+        finish_text_prompt(e);
+        if(*e->prompt_command)return failure("Finish or cancel the minibuffer before selecting buffer text");
+        if(b!=editor_buffer(e))e->last_kind=0;
         e->panes[e->active_pane].point=editor_buffer(e)->point;
         if(pane!=e->active_pane)b->point=e->panes[pane].point;
         e->active_pane=pane;editor_switch(e,b);

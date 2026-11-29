@@ -21,6 +21,7 @@
 /* This executable links only Xlib and the protocol client. No editor core and no
  * Python interpreter are present in the GUI process. */
 #define CLIPBOARD_LIMIT (8u * 1024u * 1024u)
+#define CPYMACS_GUI_KEY_BATCH 1
 
 typedef struct {
     Display *display; int screen; Window window; GC gc; Pixmap back;
@@ -28,7 +29,8 @@ typedef struct {
     int width,height,cell_width,line_height,ascent,font_size;
     unsigned long pixels[CP_COLOR_COUNT],rgb[CP_COLOR_COUNT];
     bool color_ready[CP_COLOR_COUNT],color_allocated[CP_COLOR_COUNT];
-    Connection connection; json_object *state;
+    Connection connection; json_object *state,*key_batch;
+    bool batching_keys;
     Atom wm_delete,wm_protocols,utf8,clipboard,targets,selection_property,incr,plain,plain_utf8;
     Atom xdnd_aware,xdnd_enter,xdnd_position,xdnd_status,xdnd_leave,xdnd_drop;
     Atom xdnd_finished,xdnd_selection,xdnd_types,xdnd_copy,uri_list;
@@ -51,16 +53,47 @@ static void mouse_point(Gui *g,int x,int y,bool extend);
 static void draw(Gui *g);
 static void finish_drop(Gui *g,bool accepted);
 static void copy_selection(Gui *g,bool cut);
+static void flush_key_batch(Gui *g);
 static int64_t milliseconds(void) {
     struct timespec now;clock_gettime(CLOCK_MONOTONIC,&now);
     return (int64_t)now.tv_sec*1000+now.tv_nsec/1000000;
 }
 static int text_columns(const char *s,size_t n) {
     int columns=0;mbstate_t state={0};
-    for(size_t i=0;i<n;){wchar_t wc;size_t k=mbrtowc(&wc,s+i,n-i,&state);if(k==(size_t)-1||k==(size_t)-2||!k){memset(&state,0,sizeof state);k=1;wc=L'?';}int w=wcwidth(wc);columns+=w<0?1:w;i+=k;}return columns;
+    for(size_t i=0;i<n;){
+        if((unsigned char)s[i]>=32 && (unsigned char)s[i]<127){columns++;i++;continue;}
+        wchar_t wc;size_t k=mbrtowc(&wc,s+i,n-i,&state);if(k==(size_t)-1||k==(size_t)-2||!k){memset(&state,0,sizeof state);k=1;wc=L'?';}int w=wcwidth(wc);columns+=w<0?1:w;i+=k;
+    }return columns;
 }
 static char *safe_label(const char *s) {
     size_t n=strlen(s);char *out=malloc(n+1);if(!out)return NULL;for(size_t i=0;i<n;i++)out[i]=(unsigned char)s[i]<32 || s[i]==127?' ':s[i];out[n]=0;return out;
+}
+/* Minibuffer control characters are data (for example a newline in a search),
+ * so show caret notation and keep the byte cursor aligned with that display. */
+static char *input_label(const char *s,size_t point,size_t *visible_point) {
+    size_t n=strlen(s),used=0;if(point>n)point=n;
+    char *out=malloc(2*n+1);if(!out)return NULL;
+    for(size_t i=0;i<n;i++){
+        if(i==point)*visible_point=used;
+        unsigned char ch=(unsigned char)s[i];
+        if(ch<32 || ch==127){out[used++]='^';out[used++]=ch==127?'?':(char)(ch+64);}
+        else out[used++]=(char)ch;
+    }
+    if(point==n)*visible_point=used;out[used]=0;return out;
+}
+static bool face_colors(int style,int *foreground,int *background) {
+    int face=style&~CP_FACE_SELECTION_MASK;
+    if(style<0 || face>=CP_COLOR_COUNT)return false;
+    bool mouse=(style&CP_FACE_MOUSE_SELECTED)!=0 || face==CP_FACE_MOUSE_REGION;
+    bool selected=mouse || (style&CP_FACE_SELECTED)!=0 || face==CP_FACE_REGION;
+    *foreground=face;*background=-1;
+    if(selected){
+        *background=mouse?CP_FACE_MOUSE_REGION:CP_FACE_REGION;
+        if(face==CP_FACE_REGION || face==CP_FACE_MOUSE_REGION)*foreground=CP_FACE_DEFAULT;
+    }else if(face==CP_FACE_SEARCH || face==CP_FACE_SEARCH_OTHER){
+        *background=face;*foreground=face==CP_FACE_SEARCH?CP_FACE_BACKGROUND:CP_FACE_DEFAULT;
+    }
+    return true;
 }
 static void put_text(Gui *g,int x,int y,const char *s,size_t n,int color) {
     XSetForeground(g->display,g->gc,g->pixels[color]);
@@ -133,6 +166,8 @@ static char *text_viewport(const char *s,size_t left,size_t columns) {
 static void draw(Gui *g) {
     if(!g->state || !g->back || !g->dirty)return;g->dirty=false;allocate_colors(g,g->state);rectangle(g,0,0,g->width,g->height,1);
     json_object *panes=json_field(g->state,"panes");int cursor_x=0,cursor_y=0,cursor_width=1;const char *cursor_glyph=" ";size_t cursor_length=1;int rows=(int)json_int(g->state,"rows",24),cols=(int)json_int(g->state,"cols",80);
+    const char *prompt=json_string(g->state,"prompt","");
+    const char *hint=*prompt?(*g->notice?g->notice:json_string(g->state,"message","")):"";
     for(size_t i=0;i<json_object_array_length(panes);i++) {
         json_object *pane=json_object_array_get_idx(panes,i);int px=(int)json_int(pane,"x",0)*g->cell_width,py=(int)json_int(pane,"y",0)*g->line_height;
         int width=(int)json_int(pane,"width",cols)*g->cell_width,height=(int)json_int(pane,"height",rows-1),gutter=(int)json_int(pane,"gutter",0);
@@ -143,30 +178,34 @@ static void draw(Gui *g) {
             if(gutter && json_int(line,"line",-1)>=0){char number[32];snprintf(number,sizeof number,"%6lld",(long long)json_int(line,"line",0)+1);put_text(g,px,y,number,strlen(number),19);}
             const char *text=json_string(line,"text","");size_t n=strlen(text);json_object *spans=json_field(line,"spans");
             if(spans && json_object_array_length(spans))for(size_t j=0;j<json_object_array_length(spans);j++) {
-                json_object *s=json_object_array_get_idx(spans,j);size_t a=(size_t)json_object_get_int64(json_object_array_get_idx(s,0)),z=(size_t)json_object_get_int64(json_object_array_get_idx(s,1));int style=json_object_get_int(json_object_array_get_idx(s,2));bool mouse=(style&CP_FACE_MOUSE_SELECTED)!=0||style==CP_FACE_MOUSE_REGION;bool selected=mouse||(style&CP_FACE_SELECTED)!=0||style==8;int face=style&~(CP_FACE_SELECTED|CP_FACE_MOUSE_SELECTED);if(face==8||face==CP_FACE_MOUSE_REGION)face=0;
-                if(z>n||a>z||face<0||face>=CP_COLOR_COUNT)continue;
-                int pixels=text_columns(text+a,z-a)*g->cell_width;if(selected)rectangle(g,x,y,pixels,g->line_height,mouse?CP_FACE_MOUSE_REGION:8);put_text(g,x,y,text+a,z-a,face);x+=pixels;
+                json_object *s=json_object_array_get_idx(spans,j);size_t a=(size_t)json_object_get_int64(json_object_array_get_idx(s,0)),z=(size_t)json_object_get_int64(json_object_array_get_idx(s,1));int style=json_object_get_int(json_object_array_get_idx(s,2)),face,background;
+                if(z>n||a>z||!face_colors(style,&face,&background))continue;
+                int pixels=text_columns(text+a,z-a)*g->cell_width;if(background>=0)rectangle(g,x,y,pixels,g->line_height,background);put_text(g,x,y,text+a,z-a,face);x+=pixels;
             }else put_text(g,x,y,text,n,0);
             if(jbool(line,"eol_selected",false)){
                 int tail=px+(gutter+text_columns(text,n))*g->cell_width;
                 rectangle(g,tail,y,px+width-tail,g->line_height,8);
             }
+            int eol_face=(int)json_int(line,"eol_face",0);
+            if(eol_face==CP_FACE_SEARCH || eol_face==CP_FACE_SEARCH_OTHER){
+                int tail=px+(gutter+text_columns(text,n))*g->cell_width;
+                rectangle(g,tail,y,g->cell_width,g->line_height,eol_face);
+            }
         }
         bool active=jbool(pane,"active",false);int my=py+(height-1)*g->line_height;
         rectangle(g,px,my,width,g->line_height,active?9:15);
         if(active){XSetForeground(g->display,g->gc,g->pixels[17]);XDrawRectangle(g->display,g->back,g->gc,px,my,(unsigned)(width-1),(unsigned)(g->line_height-1));}
-        char *label=safe_label(json_string(pane,"modeline",""));if(label){put_text(g,px,my,label,strlen(label),active?17:16);free(label);}
+        char *label=safe_label(active && *hint?hint:json_string(pane,"modeline",""));if(label){put_text(g,px,my,label,strlen(label),active?17:16);free(label);}
         if(active){int cr=(int)json_int(pane,"cursor_row",0),cc=(int)json_int(pane,"cursor_col",0);
             cursor_x=px+cc*g->cell_width;cursor_y=py+cr*g->line_height;
             if(cr>=0&&(size_t)cr<json_object_array_length(lines))cursor_glyph=glyph_at(json_string(json_object_array_get_idx(lines,(size_t)cr),"text",""),cc-gutter,&cursor_length,&cursor_width);
         }
     }
-    XSetClipMask(g->display,g->gc,None);const char *prompt=json_string(g->state,"prompt","");int echo_y=(rows-1)*g->line_height;
+    XSetClipMask(g->display,g->gc,None);int echo_y=(rows-1)*g->line_height;
     char *prompt_cursor=NULL;
     if(*prompt){
-        char *label=safe_label(prompt),*input=safe_label(json_string(g->state,"input",""));
+        size_t at=0;char *label=safe_label(prompt),*input=input_label(json_string(g->state,"input",""),(size_t)json_int(g->state,"input_point",0),&at);
         if(label&&input){
-            size_t at=(size_t)json_int(g->state,"input_point",0);if(at>strlen(input))at=strlen(input);
             size_t label_columns=(size_t)text_columns(label,strlen(label)),input_columns=(size_t)text_columns(input,at);
             const char *glyph=glyph_at(input,(int)input_columns,&cursor_length,&cursor_width);
             prompt_cursor=malloc(cursor_length+1);if(prompt_cursor){memcpy(prompt_cursor,glyph,cursor_length);prompt_cursor[cursor_length]=0;cursor_glyph=prompt_cursor;}
@@ -178,15 +217,18 @@ static void draw(Gui *g) {
             size_t input_x=label_columns>left?label_columns-left:0;
             char *input_slice=input_x<available?text_viewport(input,left>label_columns?left-label_columns:0,available-input_x):NULL;
             XRectangle clip={0,(short)echo_y,(unsigned short)g->width,(unsigned short)g->line_height};XSetClipRectangles(g->display,g->gc,0,0,&clip,1,Unsorted);
-            if(label_slice)put_text(g,0,echo_y,label_slice,strlen(label_slice),18);
-            if(input_slice)put_text(g,(int)input_x*g->cell_width,echo_y,input_slice,strlen(input_slice),0);
+            int prompt_face=(int)json_int(g->state,"prompt_face",CP_FACE_PROMPT),input_face=(int)json_int(g->state,"input_face",CP_FACE_DEFAULT);
+            if(prompt_face<0 || prompt_face>=CP_COLOR_COUNT)prompt_face=CP_FACE_PROMPT;
+            if(input_face<0 || input_face>=CP_COLOR_COUNT)input_face=CP_FACE_DEFAULT;
+            if(label_slice)put_text(g,0,echo_y,label_slice,strlen(label_slice),prompt_face);
+            if(input_slice)put_text(g,(int)input_x*g->cell_width,echo_y,input_slice,strlen(input_slice),input_face);
             XSetClipMask(g->display,g->gc,None);
             cursor_x=(int)(caret-left)*g->cell_width;cursor_y=echo_y;cursor_width=(int)visible_cursor;
             free(label_slice);free(input_slice);
         }
         free(label);free(input);
     }
-    else{char *s=safe_label(*g->notice?g->notice:json_string(g->state,"message",""));if(s){put_text(g,0,echo_y,s,strlen(s),0);free(s);}}
+    else{char *s=safe_label(*g->notice?g->notice:json_string(g->state,"message",""));if(s){put_text(g,0,echo_y,s,strlen(s),*g->notice?CP_FACE_ERROR:CP_FACE_DEFAULT);free(s);}}
     if(cursor_x<0)cursor_x=0;if(cursor_y<0)cursor_y=0;
     if(cursor_x<g->width && cursor_y<g->height){
         XRectangle clip={(short)cursor_x,(short)cursor_y,(unsigned short)(cursor_width*g->cell_width),(unsigned short)g->line_height};
@@ -212,6 +254,7 @@ static void draw(Gui *g) {
     XCopyArea(g->display,g->back,g->window,g->gc,0,0,(unsigned)g->width,(unsigned)g->height,0,0);XFlush(g->display);
 }
 static json_object *send_request(Gui *g,json_object *request) {
+    if(g->key_batch){flush_key_batch(g);if(g->done){json_object_put(request);return NULL;}}
     json_set_int(request,"rows",g->height/g->line_height);json_set_int(request,"cols",g->width/g->cell_width);
     const char *op=json_string(request,"op","");bool quiet=!strcmp(op,"poll")||!strcmp(op,"hit_test")||!strcmp(op,"selection");
     const char *serialized=json_object_to_json_string_ext(request,JSON_C_TO_STRING_PLAIN);
@@ -232,7 +275,9 @@ static json_object *send_request(Gui *g,json_object *request) {
         if(size!=g->font_size||strcmp(font,g->font_name)){int old_width=g->cell_width,old_height=g->line_height;load_font(g,font,size);g->dirty=true;g->layout_changed=old_width!=g->cell_width||old_height!=g->line_height;}
         if(changed){json_object *panes=json_field(state,"panes");for(size_t i=0;i<json_object_array_length(panes);i++){
             json_object *p=json_object_array_get_idx(panes,i);if(jbool(p,"active",false)){
-                char title[512];snprintf(title,sizeof title,"%s%.400s - cpymacs",jbool(p,"modified",false)?"* ":"",json_string(p,"name",""));
+                const char *name=json_string(p,"name","");size_t length=strlen(name);if(length>400)length=400;
+                while(length && ((unsigned char)name[length]&0xc0)==0x80)length--;
+                char title[512];snprintf(title,sizeof title,"%s%.*s - cpymacs",jbool(p,"modified",false)?"* ":"",(int)length,name);
                 if(strcmp(title,g->window_title)){snprintf(g->window_title,sizeof g->window_title,"%s",title);XStoreName(g->display,g->window,title);}break;
             }
         }}
@@ -244,7 +289,19 @@ static void poll_backend(Gui *g) {
     json_object *req=request_new("poll");json_set_int(req,"since",json_int(g->state,"state_id",-1));
     json_object *r=send_request(g,req);if(r)json_object_put(r);
 }
+/* Keep complete key events in order, but render just once for an already queued
+ * burst. Any request needing fresh state flushes before doing its own work. */
+static void flush_key_batch(Gui *g) {
+    if(!g->key_batch)return;
+    json_object *keys=g->key_batch;g->key_batch=NULL;
+    json_object *req=request_new("keys");json_object_object_add(req,"keys",keys);
+    json_object *r=send_request(g,req);if(r)json_object_put(r);
+}
 static void key_request(Gui *g,const char *key) {
+    if(g->batching_keys){
+        if(!g->key_batch)g->key_batch=json_object_new_array();
+        json_object_array_add(g->key_batch,json_object_new_string(key));return;
+    }
     json_object *req=request_new("key");json_set_string(req,"key",key);
     json_object *r=send_request(g,req);if(r)json_object_put(r);
 }
@@ -261,13 +318,14 @@ static void clear_incoming(Gui *g) {
     free(g->incoming);g->incoming=NULL;g->incoming_len=g->incoming_cap=0;
 }
 static void paste(Gui *g,Atom selection) {
+    flush_key_batch(g);if(g->done)return;
     /* Serialize conversions so an earlier SelectionNotify cannot satisfy a
        newer paste request using the same selection property. */
-    if(g->pending_selection!=None)return;
+    if(g->pending_selection!=None){snprintf(g->notice,sizeof g->notice,"Waiting for clipboard data");g->dirty=true;return;}
     clear_incoming(g);
     Window owner=XGetSelectionOwner(g->display,selection);
     /* An empty or unsupported OS clipboard must never paste stale kill-ring text. */
-    if(owner==None)return;
+    if(owner==None){snprintf(g->notice,sizeof g->notice,"Clipboard is empty");g->dirty=true;return;}
     refresh(g);if(g->done||!g->state)return;g->pending_state_id=json_int(g->state,"state_id",-1);g->anchored=true;
     if(owner==g->window){const char *s=selection==XA_PRIMARY?g->primary_text:g->clipboard_text;if(s)insert_clipboard(g,s,strlen(s));clear_incoming(g);return;}
     g->pending_selection=selection;g->pending_target=g->utf8;g->transfer_deadline=milliseconds()+15000;
@@ -362,7 +420,7 @@ static bool open_uris(Gui *g,const char *data,size_t n) {
 static void deliver_selection(Gui *g,const char *s,size_t n,Atom type) {
     char *converted=NULL;
     if(type==XA_STRING){converted=latin1_to_utf8((const unsigned char*)s,n,&n);if(!converted){if(g->drop_pending)finish_drop(g,false);clear_incoming(g);return;}s=converted;}
-    if(!valid_utf8_text(s,n)){free(converted);if(g->drop_pending)finish_drop(g,false);clear_incoming(g);return;}
+    if(!valid_utf8_text(s,n)){snprintf(g->notice,sizeof g->notice,"Paste cancelled: clipboard text must be UTF-8 without NUL bytes");g->dirty=true;free(converted);if(g->drop_pending)finish_drop(g,false);clear_incoming(g);return;}
     bool ok=false;
     if(g->drop_pending){
         if(g->drop_type==g->uri_list)ok=open_uris(g,s,n);
@@ -399,25 +457,37 @@ static void selection_notify(Gui *g,XSelectionEvent *event) {
             g->pending_target=g->pending_target==g->utf8?g->plain_utf8:g->pending_target==g->plain_utf8?g->plain:XA_STRING;
             g->transfer_deadline=milliseconds()+15000;XConvertSelection(g->display,g->pending_selection,g->pending_target,g->selection_property,g->window,event->time);
         }
-        else{if(g->drop_pending)finish_drop(g,false);clear_incoming(g);}return;
+        else{snprintf(g->notice,sizeof g->notice,"Clipboard does not provide a supported text format");g->dirty=true;if(g->drop_pending)finish_drop(g,false);clear_incoming(g);}return;
     }
     if(event->property!=g->selection_property)return;
     Atom type;int format;unsigned long count,after;unsigned char *data=NULL;
     if(XGetWindowProperty(g->display,g->window,event->property,0,CP_MAX_FRAME/4,True,AnyPropertyType,&type,&format,&count,&after,&data)!=Success)return;
     if(type==g->incr && format==32 && count==1 && !after && data && *(unsigned long*)data<=CLIPBOARD_LIMIT){g->receiving=true;g->transfer_deadline=milliseconds()+15000;}
     else if(format==8 && !after && selection_type(g,type) && count<=CLIPBOARD_LIMIT && data)deliver_selection(g,(const char*)data,count,type);
-    else{if(g->drop_pending)finish_drop(g,false);clear_incoming(g);}
+    else{snprintf(g->notice,sizeof g->notice,"Paste cancelled: unsupported or oversized clipboard data");g->dirty=true;if(g->drop_pending)finish_drop(g,false);clear_incoming(g);}
     if(data)XFree(data);
 }
 static void key_event(Gui *g,XKeyEvent *event) {
     if(g->dragging && XLookupKeysym(event,0)==XK_Escape){g->dragging=g->drag_selection=false;g->dirty=true;return;}
-    if(g->menu_open){g->menu_open=false;g->dirty=true;if(XLookupKeysym(event,0)==XK_Escape)return;}
-    if(event->state&ShiftMask){KeySym shortcut=XLookupKeysym(event,0);
-        if(shortcut==XK_Insert||((event->state&ControlMask)&&shortcut==XK_v)){paste(g,g->clipboard);return;}
-        if((event->state&ControlMask)&&shortcut==XK_c){copy_selection(g,false);return;}
-        if(shortcut==XK_Delete){copy_selection(g,true);return;}
+    if(g->menu_open){
+        KeySym key=XLookupKeysym(event,0);g->dirty=true;
+        if(key==XK_Up || key==XK_KP_Up || key==XK_Down || key==XK_KP_Down){
+            bool up=key==XK_Up || key==XK_KP_Up;
+            g->menu_hover=g->menu_hover<0?(up?2:0):(g->menu_hover+(up?2:1))%3;return;
+        }
+        g->menu_open=false;
+        if(key==XK_Escape || ((event->state&ControlMask)&&key==XK_g))return;
+        int row=(key==XK_Return || key==XK_KP_Enter)?g->menu_hover:key==XK_c?0:key==XK_x?1:(key==XK_v || key==XK_p)?2:-1;
+        if(row==0){copy_selection(g,false);return;}
+        if(row==1){copy_selection(g,true);return;}
+        if(row==2){paste(g,g->clipboard);return;}
     }
-    if((event->state&ControlMask)&&XLookupKeysym(event,0)==XK_Insert){copy_selection(g,false);return;}
+    if(event->state&ShiftMask){KeySym shortcut=XLookupKeysym(event,0);
+        if(shortcut==XK_Insert||shortcut==XK_KP_Insert||((event->state&ControlMask)&&shortcut==XK_v)){paste(g,g->clipboard);return;}
+        if((event->state&ControlMask)&&shortcut==XK_c){copy_selection(g,false);return;}
+        if(shortcut==XK_Delete||shortcut==XK_KP_Delete){copy_selection(g,true);return;}
+    }
+    if(event->state&ControlMask){KeySym shortcut=XLookupKeysym(event,0);if(shortcut==XK_Insert||shortcut==XK_KP_Insert){copy_selection(g,false);return;}}
     bool control=(event->state&ControlMask)!=0,meta=(event->state&Mod1Mask)!=0;KeySym symbol=NoSymbol;char text[256]={0};int n=0;Status status=0;
     if(g->ic && !control && !meta){n=Xutf8LookupString(g->ic,event,text,sizeof text-1,&symbol,&status);if(status==XBufferOverflow){
         if(n<=0||(unsigned)n>CLIPBOARD_LIMIT)return;int capacity=n;char *large=malloc((size_t)capacity+1);if(!large)return;
@@ -427,23 +497,27 @@ static void key_event(Gui *g,XKeyEvent *event) {
     }}
     else n=XLookupString(event,text,sizeof text-1,&symbol,NULL);
     if(n<0)n=0;text[n]=0;const char *special=NULL;char key[100]={0},base[80]={0};
-    switch(symbol){case XK_Return:case XK_KP_Enter:special="RET";break;case XK_Tab:case XK_ISO_Left_Tab:special="TAB";break;case XK_BackSpace:special="DEL";break;case XK_Delete:special="<delete>";break;
-        case XK_Left:special="<left>";break;case XK_Right:special="<right>";break;case XK_Up:special="<up>";break;case XK_Down:special="<down>";break;case XK_Home:special="<home>";break;case XK_End:special="<end>";break;case XK_Page_Up:special="<prior>";break;case XK_Page_Down:special="<next>";break;case XK_Escape:special="ESC";break;default:break;}
+    switch(symbol){case XK_Return:case XK_KP_Enter:special="RET";break;case XK_Tab:case XK_KP_Tab:case XK_ISO_Left_Tab:special="TAB";break;case XK_BackSpace:special="DEL";break;case XK_Delete:case XK_KP_Delete:special="<delete>";break;
+        case XK_Left:case XK_KP_Left:special="<left>";break;case XK_Right:case XK_KP_Right:special="<right>";break;case XK_Up:case XK_KP_Up:special="<up>";break;case XK_Down:case XK_KP_Down:special="<down>";break;case XK_Home:case XK_KP_Home:special="<home>";break;case XK_End:case XK_KP_End:special="<end>";break;case XK_Page_Up:case XK_KP_Page_Up:special="<prior>";break;case XK_Page_Down:case XK_KP_Page_Down:special="<next>";break;case XK_Escape:special="ESC";break;default:break;}
     if(symbol>=XK_F1 && symbol<=XK_F12){snprintf(base,sizeof base,"<f%lu>",(unsigned long)(symbol-XK_F1+1));special=base;}
     if(control){
         if(symbol==XK_space || symbol==XK_at)strcpy(key,"C-SPC");
         else if(symbol==XK_slash)strcpy(key,"C-/");else if(symbol==XK_underscore)strcpy(key,"C-_");else if(symbol==XK_question)strcpy(key,"C-?");
-        else if(symbol==XK_Left)strcpy(key,"M-b");else if(symbol==XK_Right)strcpy(key,"M-f");
+        else if(symbol==XK_Left||symbol==XK_KP_Left)strcpy(key,"M-b");else if(symbol==XK_Right||symbol==XK_KP_Right)strcpy(key,"M-f");
+        else if(symbol==XK_Home||symbol==XK_KP_Home)strcpy(key,"M-<");else if(symbol==XK_End||symbol==XK_KP_End)strcpy(key,"M->");
+        else if(symbol==XK_BackSpace)strcpy(key,"M-DEL");else if(symbol==XK_Delete||symbol==XK_KP_Delete)strcpy(key,"M-d");
         else{KeySym unshift=XLookupKeysym(event,0);if(unshift>=XK_a && unshift<=XK_z)snprintf(key,sizeof key,"C-%c",(char)unshift);else if(unshift>=XK_A && unshift<=XK_Z)snprintf(key,sizeof key,"C-%c",(char)(unshift-XK_A+'a'));else if(special)snprintf(key,sizeof key,"C-%s",special);}
     }else if(meta){if(special)snprintf(key,sizeof key,"M-%s",special);else if(n)snprintf(key,sizeof key,"M-%.70s",text);}
     else if(special)snprintf(key,sizeof key,"%s",special);
-    else if(n){if((size_t)n<sizeof key)memcpy(key,text,(size_t)n+1);else return;}
+    /* An input method may commit multiple Unicode code points in one event. */
+    else if(n){
+        mbstate_t commit_state={0};wchar_t commit_char;size_t first_commit=mbrtowc(&commit_char,text,(size_t)n,&commit_state);
+        if(first_commit<(size_t)n){json_object *req=request_new("insert");json_set_string(req,"text",text);json_object *r=send_request(g,req);if(r)json_object_put(r);return;}
+        if((size_t)n<sizeof key)memcpy(key,text,(size_t)n+1);else return;
+    }
     if(!*key)return;
     if(!strcmp(key,"C-g")){g->dragging=g->drag_selection=false;g->dirty=true;}
-    /* An input method may commit multiple Unicode code points in one event. */
-    mbstate_t commit_state={0};wchar_t commit_char;size_t first_commit=mbrtowc(&commit_char,text,(size_t)n,&commit_state);
-    if(!control&&!meta&&!special && first_commit<(size_t)n){json_object *req=request_new("insert");json_set_string(req,"text",text);json_object *r=send_request(g,req);if(r)json_object_put(r);}
-    else key_request(g,key);
+    key_request(g,key);
 }
 static bool locate(Gui *g,int x,int y,Location *at) {
     if(!g->state||x<0||y<0)return false;
@@ -497,7 +571,7 @@ static void button_press(Gui *g,XButtonEvent *event) {
         g->menu_x=event->x;g->menu_y=event->y;
         if(g->menu_x+g->menu_width>g->width)g->menu_x=g->width-g->menu_width;
         int height=3*(g->line_height+6);if(g->menu_y+height>g->height)g->menu_y=g->height-height;
-        if(g->menu_y<0)g->menu_y=0;g->menu_hover=-1;g->menu_open=true;g->dirty=true;return;
+        if(g->menu_y<0)g->menu_y=0;g->menu_hover=0;g->menu_open=true;g->dirty=true;return;
     }
     if(event->button==Button1){
         Location at;if(!locate(g,event->x,event->y,&at))return;
@@ -608,13 +682,14 @@ int main(int argc,char **argv) {
     }
     free(forward);
     while(!g.done) {
-        int processed=0;
+        int processed=0;g.batching_keys=true;
         while(XPending(g.display) && !g.done && processed++<64) {
             XEvent event;XNextEvent(g.display,&event);if(XFilterEvent(&event,g.window))continue;
             /* Keep input order, but replace adjacent obsolete pointer/resize events. */
             if(event.type==MotionNotify||event.type==ConfigureNotify)while(XPending(g.display)){
                 XEvent next;XPeekEvent(g.display,&next);if(next.type!=event.type||next.xany.window!=event.xany.window)break;XNextEvent(g.display,&event);
             }
+            if(event.type!=KeyPress && event.type!=KeyRelease){flush_key_batch(&g);if(g.done)break;}
             switch(event.type) {
             case Expose:g.dirty=true;break;
             case ConfigureNotify:if(g.width!=event.xconfigure.width || g.height!=event.xconfigure.height){
@@ -634,9 +709,10 @@ int main(int argc,char **argv) {
             default:break;
             }
         }
+        g.batching_keys=false;flush_key_batch(&g);
         if(g.done)break;
         if(g.layout_changed){g.layout_changed=false;refresh(&g);}
-        if(g.transfer_deadline && milliseconds()>g.transfer_deadline){if(g.drop_pending)finish_drop(&g,false);clear_incoming(&g);}
+        if(g.transfer_deadline && milliseconds()>g.transfer_deadline){snprintf(g.notice,sizeof g.notice,"Paste cancelled: clipboard owner did not respond");g.dirty=true;if(g.drop_pending)finish_drop(&g,false);clear_incoming(&g);}
         if(g.sending && milliseconds()>g.send_deadline){free(g.sending);g.sending=NULL;}
         draw(&g);XFlush(g.display);
         if(XPending(g.display))continue;
@@ -646,7 +722,7 @@ int main(int argc,char **argv) {
         if(waiting[0].revents&(POLLERR|POLLHUP|POLLNVAL)||waiting[1].revents&(POLLERR|POLLHUP|POLLNVAL))break;
         if(ready==0 && g.shared)poll_backend(&g);else if(ready<0 && errno!=EINTR)break;
     }
-    if(g.state)json_object_put(g.state);if(g.ic)XDestroyIC(g.ic);if(g.im)XCloseIM(g.im);if(g.fonts)XFreeFontSet(g.display,g.fonts);if(g.comment_fonts)XFreeFontSet(g.display,g.comment_fonts);if(g.fallback)XFreeFont(g.display,g.fallback);
+    if(g.key_batch)json_object_put(g.key_batch);if(g.state)json_object_put(g.state);if(g.ic)XDestroyIC(g.ic);if(g.im)XCloseIM(g.im);if(g.fonts)XFreeFontSet(g.display,g.fonts);if(g.comment_fonts)XFreeFontSet(g.display,g.comment_fonts);if(g.fallback)XFreeFont(g.display,g.fallback);
     XFreePixmap(g.display,g.back);XFreeGC(g.display,g.gc);XDestroyWindow(g.display,g.window);XCloseDisplay(g.display);connection_close(&g.connection);
     free(g.clipboard_text);free(g.primary_text);free(g.incoming);free(g.sending);return 0;
 }

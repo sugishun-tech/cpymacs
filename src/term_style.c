@@ -89,6 +89,10 @@ void term_palette_update(TermPalette *palette, const uint32_t source[CP_COLOR_CO
             f->bg = source[CP_FACE_MODELINE_INACTIVE]; f->fg = source[CP_COLOR_MODELINE_INACTIVE_FG]; f->reverse = true;
         } else if (base == CP_FACE_CURSOR) {
             f->fg = source[CP_FACE_BACKGROUND]; f->bg = source[CP_FACE_CURSOR]; f->reverse = true;
+        } else if (base == CP_FACE_SEARCH || base == CP_FACE_SEARCH_OTHER) {
+            f->bg = source[base];
+            f->fg = source[base == CP_FACE_SEARCH ? CP_FACE_BACKGROUND : CP_FACE_DEFAULT];
+            f->reverse = true;
         }
         /* Theme fidelity: exact RGB, nearest indexed value, no contrast rewrite. */
         f->bg256 = quantize(f->bg);

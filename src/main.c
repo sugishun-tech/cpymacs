@@ -25,7 +25,7 @@
 static volatile sig_atomic_t interrupted;
 static void stop_handler(int signal_number){(void)signal_number;interrupted=1;}
 static void usage(void) {
-    puts("cpymacs 0.2.1\nUsage: cpymacs [OPTIONS] [FILE ...]\n"
+    puts("cpymacs 0.2.3\nUsage: cpymacs [OPTIONS] [FILE ...]\n"
          "  -nw, -nox, --nox, nox       Use the independent native terminal frontend\n"
          "  --tui-colors MODE           Terminal colours: auto (default), truecolor, 256, mono\n"
          "  --tui-cursor MODE           Terminal cursor: block (default), terminal\n"
@@ -91,7 +91,7 @@ static int backend_stdio(Editor *e) {
     Connection input={.fd=STDIN_FILENO};
     while(!e->quit && !interrupted) {
         char *line=protocol_read_line(&input);if(!line)break;
-        json_object *response=parse_request(e,line,strlen(line));free(line);
+        json_object *response=parse_request(e,line,input.frame_length);free(line);
         const char *text=json_object_to_json_string_ext(response,JSON_C_TO_STRING_PLAIN);
         bool ok=protocol_write(STDOUT_FILENO,text,strlen(text)) && protocol_write(STDOUT_FILENO,"\n",1);json_object_put(response);if(!ok)break;
     }
@@ -176,7 +176,7 @@ int main(int argc,char **argv) {
             else{if(config_count==32){fputs("Too many configuration files\n",stderr);return 2;}forward[forward_count++]=argv[i];configs[config_count++]=argv[++i];forward[forward_count++]=argv[i];}
         }else if(!positional && (!strcmp(s,"--no-user-config")||!strcmp(s,"-q"))){no_user=true;forward[forward_count++]=argv[i];}
         else if(!positional && !strcmp(s,"--no-python")){no_python=true;forward[forward_count++]=argv[i];}
-        else if(!positional && !strcmp(s,"--version")){puts("cpymacs 0.2.1");return 0;}
+        else if(!positional && !strcmp(s,"--version")){puts("cpymacs 0.2.3");return 0;}
         else if(!positional && !strcmp(s,"--help")){usage();return 0;}
         else if(!positional && s[0]=='-'){fprintf(stderr,"cpymacs: unknown option: %s\n",s);return 2;}
         else{files[file_count++]=argv[i];forward[forward_count++]=argv[i];}

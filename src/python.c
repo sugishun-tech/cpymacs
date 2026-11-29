@@ -7,6 +7,7 @@
 
 static Editor *active;
 static bool in_hook;
+bool plugins_in_hook(void) { return in_hook; }
 static PyObject *error_result(const char *msg) {PyErr_SetString(PyExc_RuntimeError,msg);return NULL;}
 static PyObject *py_info(PyObject *self,PyObject *args) {
     (void)self;(void)args;Buffer *b=editor_buffer(active);
@@ -39,7 +40,7 @@ static PyObject *py_set_text(PyObject *self,PyObject *args) {
 static PyObject *py_point(PyObject *self,PyObject *args) {
     (void)self;Py_ssize_t n;int chars=0;if(!PyArg_ParseTuple(args,"n|p",&n,&chars))return NULL;
     Buffer *b=editor_buffer(active);if(n<0)return error_result("Negative point");size_t at=chars?text_char_to_byte(&b->text,(size_t)n):(size_t)n;
-    if(!text_boundary(&b->text,at))return error_result("Point must be a UTF-8 byte boundary");b->point=at;Py_RETURN_NONE;
+    if(!text_boundary(&b->text,at))return error_result("Point must be a UTF-8 byte boundary");b->point=at;b->goal_valid=false;Py_RETURN_NONE;
 }
 static PyObject *py_command(PyObject *self,PyObject *args) {
     (void)self;const char *name,*arg=NULL;long count=1;if(!PyArg_ParseTuple(args,"s|zl",&name,&arg,&count))return NULL;
@@ -69,13 +70,33 @@ static PyObject *py_option(PyObject *self,PyObject *args) {
     if(!strcmp(name,"tab_width") || !strcmp(name,"indent_width") || !strcmp(name,"font_size")) {
         long n=PyLong_AsLong(value);if(PyErr_Occurred())return NULL;if(n<1 || n>64)return error_result("Option must be between 1 and 64");
         if(!strcmp(name,"tab_width")){b->tab_width=(int)n;b->column_cache.valid=b->seek_cache.valid=false;}else if(!strcmp(name,"indent_width"))b->indent_width=(int)n;else active->font_size=(int)n;
-    }else if(!strcmp(name,"auto_indent"))b->auto_indent=PyObject_IsTrue(value)>0;
-    else if(!strcmp(name,"line_numbers"))active->show_line_numbers=PyObject_IsTrue(value)>0;
-    else if(!strcmp(name,"highlight"))active->show_highlight=PyObject_IsTrue(value)>0;
-    else if(!strcmp(name,"read_only"))b->readonly=PyObject_IsTrue(value)>0;
-    else if(!strcmp(name,"font")){const char *s=PyUnicode_AsUTF8(value);if(!s)return NULL;snprintf(active->font,sizeof active->font,"%s",s);}
+    }else if(!strcmp(name,"auto_indent") || !strcmp(name,"line_numbers") || !strcmp(name,"highlight") || !strcmp(name,"read_only")) {
+        int enabled=PyObject_IsTrue(value);if(enabled<0)return NULL;
+        if(!strcmp(name,"auto_indent"))b->auto_indent=enabled!=0;
+        else if(!strcmp(name,"line_numbers"))active->show_line_numbers=enabled!=0;
+        else if(!strcmp(name,"highlight"))active->show_highlight=enabled!=0;
+        else b->readonly=enabled!=0;
+    }
+    else if(!strcmp(name,"font")){
+        const char *s=PyUnicode_AsUTF8(value);if(!s)return NULL;
+        size_t n=strlen(s);if(n>=sizeof active->font)n=sizeof active->font-1;n=utf8_complete_prefix(s,n);
+        memcpy(active->font,s,n);active->font[n]=0;
+    }
     else return error_result("Unknown option; inspect docs/api.html for supported names");
     Py_RETURN_NONE;
+}
+static PyObject *py_get_option(PyObject *self,PyObject *args) {
+    (void)self;const char *name;if(!PyArg_ParseTuple(args,"s",&name))return NULL;
+    Buffer *b=editor_buffer(active);
+    if(!strcmp(name,"tab_width"))return PyLong_FromLong(b->tab_width);
+    if(!strcmp(name,"indent_width"))return PyLong_FromLong(b->indent_width);
+    if(!strcmp(name,"auto_indent"))return PyBool_FromLong(b->auto_indent);
+    if(!strcmp(name,"read_only"))return PyBool_FromLong(b->readonly);
+    if(!strcmp(name,"line_numbers"))return PyBool_FromLong(active->show_line_numbers);
+    if(!strcmp(name,"highlight"))return PyBool_FromLong(active->show_highlight);
+    if(!strcmp(name,"font_size"))return PyLong_FromLong(active->font_size);
+    if(!strcmp(name,"font"))return PyUnicode_FromString(active->font);
+    return error_result("Unknown option; inspect docs/api.html for supported names");
 }
 static PyObject *py_mode(PyObject *self,PyObject *args) {
     (void)self;const char *name,*syntax,*keywords="",*builtins="";int kind;
@@ -97,25 +118,30 @@ static PyObject *py_theme(PyObject *self,PyObject *args) {
     (void)self;const char *name;PyObject *colors;if(!PyArg_ParseTuple(args,"sO",&name,&colors))return NULL;
     PyObject *seq=PySequence_Fast(colors,"Theme must contain RGB integers");if(!seq)return NULL;
     Py_ssize_t count=PySequence_Fast_GET_SIZE(seq);
-    if(count!=10 && count!=20 && count!=CP_COLOR_COUNT){Py_DECREF(seq);return error_result("Theme requires 10 legacy, 20 existing, or 21 face colors");}
-    unsigned long parsed[CP_COLOR_COUNT];for(Py_ssize_t i=0;i<count;i++){parsed[i]=PyLong_AsUnsignedLong(PySequence_Fast_GET_ITEM(seq,i));if(PyErr_Occurred() || parsed[i]>0xffffff){Py_DECREF(seq);if(!PyErr_Occurred())PyErr_SetString(PyExc_ValueError,"Invalid RGB color");return NULL;}}
+    if(count!=10 && count!=20 && count!=21 && count!=CP_COLOR_COUNT){Py_DECREF(seq);return error_result("Theme requires 10, 20, 21, or 24 face colors");}
+    unsigned long parsed[CP_COLOR_COUNT]=CP_CYBERPUNK_COLORS;
+    for(Py_ssize_t i=0;i<count;i++){parsed[i]=PyLong_AsUnsignedLong(PySequence_Fast_GET_ITEM(seq,i));if(PyErr_Occurred() || parsed[i]>0xffffff){Py_DECREF(seq);if(!PyErr_Occurred())PyErr_SetString(PyExc_ValueError,"Invalid RGB color");return NULL;}}
     if(count==10){
         parsed[10]=parsed[0];parsed[11]=parsed[6];parsed[12]=parsed[6];
         parsed[13]=parsed[0];parsed[14]=parsed[4];parsed[15]=parsed[9];
         parsed[16]=parsed[0];parsed[17]=parsed[0];parsed[18]=parsed[0];parsed[19]=parsed[2];
     }
-    if(count<CP_COLOR_COUNT)parsed[CP_FACE_MOUSE_REGION]=0x5f5f5f;
-    memcpy(active->colors,parsed,sizeof parsed);snprintf(active->theme,sizeof active->theme,"%s",name);Py_DECREF(seq);Py_RETURN_NONE;
+    size_t length=strlen(name);if(length>=sizeof active->theme)length=sizeof active->theme-1;length=utf8_complete_prefix(name,length);
+    memcpy(active->colors,parsed,sizeof parsed);memcpy(active->theme,name,length);active->theme[length]=0;Py_DECREF(seq);Py_RETURN_NONE;
 }
 static PyObject *py_log(PyObject *self,PyObject *args) {
     (void)self;const char *name,*s;Py_ssize_t n;if(!PyArg_ParseTuple(args,"ss#",&name,&s,&n))return NULL;
     if(!utf8_valid(s,(size_t)n))return error_result("Log must be UTF-8");Buffer *b=NULL;
     for(size_t i=0;i<active->buffer_count;i++)if(!strcmp(active->buffers[i]->name,name))b=active->buffers[i];
+    if(in_hook && b==editor_buffer(active))return error_result("A hook cannot replace its active buffer with a diagnostic log");
     if(!b)b=editor_new_buffer(active,name);if(!b)return error_result(active->message);
     /* Diagnostic buffers are not editing targets and do not invoke change hooks. */
     text_free(&b->text);text_init(&b->text,s,(size_t)n);b->point=0;b->mark=0;b->mark_active=b->has_mark=false;
     for(size_t i=0;i<b->history_len;i++){free(b->history[i].added);free(b->history[i].removed);}b->history_pos=b->history_len=0;
     b->column_cache.valid=b->seek_cache.valid=false;
+    b->goal_valid=false;
+    for(int i=0;i<active->pane_count;i++)if(active->panes[i].buffer==b->id)
+        active->panes[i].point=active->panes[i].top=active->panes[i].left=0;
     b->revision++;b->saved_state=b->state=++active->next_state;b->readonly=true;b->lex_valid=0;Py_RETURN_NONE;
 }
 static PyMethodDef methods[]={
@@ -127,6 +153,7 @@ static PyMethodDef methods[]={
     {"command",py_command,METH_VARARGS,"Invoke a native or Python command."},
     {"register",py_register,METH_VARARGS,"Register a Python callable."},{"bind",py_bind,METH_VARARGS,"Bind an Emacs key sequence."},
     {"on",py_on,METH_VARARGS,"Register an event hook."},{"set_option",py_option,METH_VARARGS,"Set a supported option."},
+    {"get_option",py_get_option,METH_VARARGS,"Read a supported buffer-local or global option."},
     {"set_mode",py_mode,METH_VARARGS,"Supply a major mode and native lexical rules."},
     {"message",py_message,METH_VARARGS,"Write to the echo area."},{"open_file",py_open,METH_VARARGS,"Visit a file."},
     {"save_file",py_save,METH_VARARGS,"Atomically save a file."},{"set_theme",py_theme,METH_VARARGS,"Set all native rendering colors."},
@@ -153,13 +180,17 @@ bool plugins_init(Editor *e,const char *python_dir,bool user_config) {
     config.site_import=1;config.user_site_directory=1;
     PyStatus status=Py_InitializeFromConfig(&config);PyConfig_Clear(&config);
     if(PyStatus_Exception(status)){editor_message(e,"Python initialization failed: %s",status.err_msg?status.err_msg:"");return false;}
-    PyObject *sys_path=PySys_GetObject("path"),*dir=PyUnicode_DecodeFSDefault(python_dir);if(!dir)return false;PyList_Insert(sys_path,0,dir);Py_DECREF(dir);
     e->python_enabled=true;e->python_commands=PyDict_New();e->python_hooks=PyDict_New();e->python_globals=PyDict_New();
-    PyObject *globals=(PyObject *)e->python_globals;PyDict_SetItemString(globals,"__builtins__",PyEval_GetBuiltins());
+    if(!e->python_commands || !e->python_hooks || !e->python_globals)goto failed;
+    PyObject *sys_path=PySys_GetObject("path"),*dir=PyUnicode_DecodeFSDefault(python_dir);
+    if(!dir)goto failed;
+    int inserted=sys_path?PyList_Insert(sys_path,0,dir):-1;Py_DECREF(dir);if(inserted<0)goto failed;
+    PyObject *globals=(PyObject *)e->python_globals;
+    if(PyDict_SetItemString(globals,"__builtins__",PyEval_GetBuiltins())<0)goto failed;
     /* Plugin stdout must never corrupt the backend's protocol stream. */
     PyRun_SimpleString("import sys\nsys.stdout = sys.stderr\n");
     PyObject *result=PyRun_String("from cpymacs import api\neditor = api\nfrom cpymacs_plugins import modes\nmodes.install(api)\n",Py_file_input,globals,globals);
-    if(!result){report_exception(e,"Plugin bootstrap failed");return false;}Py_DECREF(result);
+    if(!result)goto failed;Py_DECREF(result);
     if(user_config) {
         const char *xdg=getenv("XDG_CONFIG_HOME"),*home=getenv("HOME");char path[4096];
         if(xdg && *xdg)snprintf(path,sizeof path,"%s/cpymacs/init.py",xdg);else snprintf(path,sizeof path,"%s/.config/cpymacs/init.py",home?home:".");
@@ -167,14 +198,24 @@ bool plugins_init(Editor *e,const char *python_dir,bool user_config) {
     }
     for(int i=0;i<e->config_count;i++)plugins_load(e,e->config_paths[i]);
     return true;
+failed:
+    report_exception(e,"Plugin bootstrap failed");plugins_shutdown(e);return false;
 }
 bool plugins_command(Editor *e,const char *name,const char *argument,long count) {
     if(!e->python_enabled)return false;PyObject *func=PyDict_GetItemString((PyObject *)e->python_commands,name);if(!func)return false;
     PyObject *api=PyDict_GetItemString((PyObject *)e->python_globals,"api");
+    if(!api){editor_message(e,"Python API is unavailable");return false;}
+    PyObject *old_count=PyObject_GetAttrString(api,"argument_count"),*old_argument=PyObject_GetAttrString(api,"argument");
     PyObject *n=PyLong_FromLong(count),*arg=argument?PyUnicode_FromString(argument):Py_NewRef(Py_None);
-    if(n)PyObject_SetAttrString(api,"argument_count",n);if(arg)PyObject_SetAttrString(api,"argument",arg);Py_XDECREF(n);Py_XDECREF(arg);
-    PyObject *result=PyObject_CallFunctionObjArgs(func,api,NULL);
-    if(!result){report_exception(e,name);return false;}Py_DECREF(result);return true;
+    PyObject *result=NULL;
+    if(old_count && old_argument && n && arg && PyObject_SetAttrString(api,"argument_count",n)==0 && PyObject_SetAttrString(api,"argument",arg)==0){
+        Py_INCREF(func);result=PyObject_CallFunctionObjArgs(func,api,NULL);Py_DECREF(func);
+    }
+    Py_XDECREF(n);Py_XDECREF(arg);
+    bool ok=result!=NULL;if(!ok)report_exception(e,name);Py_XDECREF(result);
+    if(old_count && PyObject_SetAttrString(api,"argument_count",old_count)<0){report_exception(e,name);ok=false;}
+    if(old_argument && PyObject_SetAttrString(api,"argument",old_argument)<0){report_exception(e,name);ok=false;}
+    Py_XDECREF(old_count);Py_XDECREF(old_argument);return ok;
 }
 static bool event(Editor *e,const char *name,bool strict) {
     if(!e->python_enabled || in_hook)return true;

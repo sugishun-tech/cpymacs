@@ -29,6 +29,96 @@ static void check_write(const Text *t,bool crlf,const char *expected,size_t leng
     FILE *f=tmpfile();CHECK(f);CHECK(text_write(t,f,crlf));CHECK(fflush(f)==0);CHECK(fseek(f,0,SEEK_SET)==0);
     char *actual=malloc(length+1);CHECK(fread(actual,1,length+1,f)==length);CHECK(!memcmp(actual,expected,length));free(actual);CHECK(fclose(f)==0);
 }
+/* Keep a substantial original buffer alive throughout local edits. The short
+   random test below repeatedly shrinks to almost empty and cannot exercise this. */
+static void large_mixed_edits(void) {
+    static const char pattern[]="abc\r\n日\t\xce\xbb\nXYZ\r\xf0\x9f\x98\x80";
+    const size_t repeats=4096,unit=sizeof pattern-1;
+    size_t n=repeats*unit,capacity=n+65536;
+    char *reference=malloc(capacity);CHECK(reference);
+    for(size_t i=0;i<repeats;i++)memcpy(reference+i*unit,pattern,unit);
+    reference[n]=0;Text t;text_init(&t,reference,n);
+    for(size_t step=0;step<6000;step++) {
+        size_t at=rnd()%(n+1);while(at && at<n && ((unsigned char)reference[at]&0xc0)==0x80)at--;
+        if(step%3) {
+            size_t amount=1+rnd()%unit;
+            while(amount<unit && ((unsigned char)pattern[amount]&0xc0)==0x80)amount++;
+            if(n+amount+1>capacity){capacity*=2;reference=realloc(reference,capacity);CHECK(reference);}
+            CHECK(text_insert(&t,at,pattern,amount));
+            memmove(reference+at+amount,reference+at,n-at+1);memcpy(reference+at,pattern,amount);n+=amount;
+        } else {
+            size_t amount=rnd()%32;if(amount>n-at)amount=n-at;
+            while(amount && at+amount<n && ((unsigned char)reference[at+amount]&0xc0)==0x80)amount--;
+            CHECK(text_delete(&t,at,amount));memmove(reference+at,reference+at+amount,n-at-amount+1);n-=amount;
+        }
+        size_t probe=rnd()%(n+1),start,end,row=reference_lines(reference,n,probe,&start,&end);
+        CHECK(text_line_of(&t,probe)==row);CHECK(text_line_start(&t,row)==start);CHECK(text_line_end(&t,row)==end);
+        if(step%64==0) {
+            CHECK(text_check(&t));CHECK(text_size(&t)==n);
+            char *actual=text_slice(&t,0,n);CHECK(!memcmp(actual,reference,n+1));free(actual);
+        }
+    }
+    CHECK(text_check(&t));char *actual=text_slice(&t,0,n);CHECK(!memcmp(actual,reference,n+1));free(actual);
+    check_write(&t,false,reference,n);text_free(&t);free(reference);
+}
+static void dense_fragmentation(void) {
+    const size_t n=1024*1024,at=107*4096;char *input=malloc(n);CHECK(input);memset(input,'a',n);
+    Text t;text_init(&t,input,n);
+    for(size_t i=4095;i>0;i--)CHECK(text_insert(&t,at+i,"x",1));
+    CHECK(text_check(&t));CHECK(text_size(&t)==n+4095);
+    for(size_t i=0;i<8191;i++)CHECK(text_byte(&t,at+i)==(i%2?'x':'a'));
+    for(size_t i=4095;i>0;i--)CHECK(text_delete(&t,at+2*i-1,1));
+    CHECK(text_size(&t)==n);CHECK(text_check(&t));
+    char *actual=text_slice(&t,0,n);CHECK(!memcmp(input,actual,n));free(actual);text_free(&t);free(input);
+}
+static void validator_boundaries(void) {
+    char text[80];const char *invalid[]={"\xff","\xc0\x80","\xed\xa0\x80","\xf4\x90\x80\x80","\xe3\x81","\x80"};
+    for(size_t start=0;start<24;start++) {
+        memset(text,'a',sizeof text);text[start]=0;CHECK(!utf8_valid(text,sizeof text));
+        for(size_t i=0;i<sizeof invalid/sizeof invalid[0];i++) {
+            memset(text,'a',sizeof text);size_t n=strlen(invalid[i]);memcpy(text+start,invalid[i],n);
+            CHECK(!utf8_valid(text,start+n));CHECK(!utf8_valid(text,sizeof text));
+        }
+        memset(text,'a',sizeof text);memcpy(text+start,"日\xf0\x9f\x98\x80",7);CHECK(utf8_valid(text,sizeof text));
+    }
+}
+static size_t reference_find(const char *s,size_t n,const char *needle,size_t start,bool backward) {
+    size_t m=strlen(needle);if(start>n)start=n;if(!m)return start;
+    if(m>(backward?start:n-start))return SIZE_MAX;
+    if(backward){for(size_t i=start-m+1;i;)if(!memcmp(s+--i,needle,m))return i;}
+    else {const char *at=strstr(s+start,needle);if(at)return (size_t)(at-s);}
+    return SIZE_MAX;
+}
+static void search_piece_boundaries(void) {
+    const size_t capacity=20000;char *reference=malloc(capacity);CHECK(reference);
+    static const char unit[]="abacaba aaaaab 日\r\n\t日本語 xyz ";
+    size_t n=0;while(n+sizeof unit<capacity/2){memcpy(reference+n,unit,sizeof unit-1);n+=sizeof unit-1;}reference[n]=0;
+    Text t;text_init(&t,reference,n);
+    /* Retained inserts keep realistic non-contiguous original/add pieces. */
+    for(size_t step=0;step<1200;step++) {
+        size_t at=rnd()%(n+1);while(at && at<n && ((unsigned char)reference[at]&0xc0)==0x80)at--;
+        const char *s=step%3?"ab":"日";size_t count=strlen(s);
+        if(n+count+1>capacity)break;
+        CHECK(text_insert(&t,at,s,count));memmove(reference+at+count,reference+at,n-at+1);memcpy(reference+at,s,count);n+=count;
+    }
+    const char *needles[]={"","a","b","z","\r","\n","abacaba","aaaaab","not present","日本","日\r\n","\tab","ababababababac"};
+    for(size_t step=0;step<12000;step++) {
+        size_t start=rnd()%(n+40);const char *needle=needles[rnd()%(sizeof needles/sizeof needles[0])];
+        for(int backward=0;backward<2;backward++)
+            CHECK(text_find(&t,needle,start,backward!=0)==reference_find(reference,n,needle,start,backward!=0));
+    }
+    /* A long needle forces heap prefix storage and spans multiple pieces. */
+    char long_needle[5000];memcpy(long_needle,reference+3993,sizeof long_needle-1);long_needle[sizeof long_needle-1]=0;
+    for(size_t start=0;start<=n;start+=127)for(int backward=0;backward<2;backward++)
+        CHECK(text_find(&t,long_needle,start,backward!=0)==reference_find(reference,n,long_needle,start,backward!=0));
+    CHECK(text_check(&t));text_free(&t);free(reference);
+    /* Worst-case repeated prefix and overlapping matches. */
+    text_init(&t,"aaaaaaaabaaaaaaaab",18);
+    CHECK(text_find(&t,"aaaaab",0,false)==3);CHECK(text_find(&t,"aaaaab",18,true)==12);
+    CHECK(text_find(&t,"aaa",4,true)==1);CHECK(text_find(&t,"aaa",1,false)==1);
+    CHECK(text_find(&t,"aaaac",0,false)==SIZE_MAX);CHECK(text_find(&t,"caaaa",18,true)==SIZE_MAX);
+    text_free(&t);
+}
 int main(void) {
     Text t;text_init(&t,"",0);char *reference=malloc(1);reference[0]=0;size_t n=0;
     const char *samples[]={"a","\n"," ","123","\xce\xbb","\xe6\x97\xa5","\xf0\x9f\x98\x80","\t","\xe3\x81\x82\nxyz","\r","\r\n"};
@@ -83,5 +173,6 @@ int main(void) {
         text_free(&t);
     }
     text_init(&t,"A\rX\nB",5);CHECK(text_delete(&t,2,1));check_line_map(&t,"A\r\nB",4);text_free(&t);
-    printf("PASS: 60000 randomized UTF-8/CR/LF edits, %zu property checks, 50000 contiguous inserts, raw EOL/seam checks\n",checks);return 0;
+    large_mixed_edits();dense_fragmentation();validator_boundaries();search_piece_boundaries();
+    printf("PASS: 60000 randomized UTF-8/CR/LF edits, %zu property checks, 6000 large-buffer edits, 50000 contiguous inserts, dense fragmentation, raw EOL/seam/UTF-8 checks\n",checks);return 0;
 }

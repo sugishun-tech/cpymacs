@@ -51,6 +51,40 @@ class RenderProtocolTests(unittest.TestCase):
         self.assertIn('state',self.req('poll',since=token))
         token=self.state['state_id']
         self.assertIn('state',self.req('poll',since=token,cols=25))
+    def test_mouse_click_finishes_search_before_moving_point(self):
+        self.set('before target after')
+        self.req('point',byte=2)
+        self.req('keys',keys=['C-s',*'target'])
+        self.assertTrue(self.state['prompt'])
+        self.req('click',pane=0,line=0,column=0)
+        self.assertEqual(self.state['prompt'],'')
+        self.req('key',key='C-g')
+        self.assertEqual(self.pane['point'],0)
+    def test_direct_buffer_switch_finishes_search(self):
+        self.set('target')
+        self.req('keys',keys=['C-s',*'target'])
+        self.req('command',name='switch-to-buffer',argument='other')
+        self.assertEqual(self.state['prompt'],'')
+        self.req('key',key='x')
+        self.assertEqual(self.text(),'x')
+    def test_external_edit_stops_query_replace_confirmation(self):
+        self.set('target target')
+        self.req('keys',keys=['M-%',*'target','RET','x','RET'])
+        self.assertTrue(self.state['prompt'])
+        self.req('set_text',text='other')
+        self.assertEqual(self.state['prompt'],'')
+        self.req('key',key='y')
+        self.assertEqual(self.text(),'othery')
+    def test_click_during_file_prompt_does_not_redirect_input(self):
+        self.set('original')
+        self.req('point',byte=3)
+        self.req('keys',keys=['C-x','C-f'])
+        self.req('click',pane=0,line=0,column=0,ok=False)
+        self.req('snapshot')
+        self.assertEqual(self.pane['point'],3)
+        self.assertTrue(self.state['prompt'])
+        self.req('key',key='C-g')
+        self.assertEqual(self.text(),'original')
     def test_async_paste_guard_rejects_changed_destination(self):
         self.set('left right')
         token=self.state['state_id']
@@ -160,26 +194,28 @@ class RenderProtocolTests(unittest.TestCase):
         self.assertEqual(self.text(),before)
     def test_basic_cyberpunk_palette_is_exact_without_profile(self):
         c=self.state['colors']
-        self.assertEqual(len(c),21)
+        self.assertEqual(len(c),24)
         self.assertEqual(c[:10],[0xd3d3d3,0,0x8b8989,0x919191,0x61ce3c,0x4c83ff,0xff1493,0x96cbfe,0x7f073f,0x333333])
         self.assertEqual(c[10],0xdcdccc)
         self.assertEqual(c[20],0x5f5f5f)
 
     def test_legacy_theme_lengths_keep_distinct_mouse_background(self):
         with tempfile.TemporaryDirectory() as directory:
-            for count in (10,20,21):
+            for count in (10,20,21,24):
                 with self.subTest(count=count):
                     colors=[0x112233]*count
-                    if count==21:colors[20]=0x345678
+                    if count>=21:colors[20]=0x345678
                     config=Path(directory)/f'theme-{count}.py'
                     config.write_text(f'from cpymacs import api\napi.set_theme("custom", {colors!r})\n')
                     p=subprocess.run([BINARY,'--batch','--no-user-config','--config',str(config)],input=b'{"op":"hello"}\n',stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
                     self.assertEqual(p.returncode,0,p.stderr.decode())
                     state=json.loads(p.stdout)['state']
                     self.assertEqual(state['theme'],'custom')
-                    self.assertEqual(len(state['colors']),21)
+                    self.assertEqual(len(state['colors']),24)
                     self.assertEqual(state['colors'][:count],colors)
-                    self.assertEqual(state['colors'][20],0x345678 if count==21 else 0x5f5f5f)
+                    self.assertEqual(state['colors'][20],0x345678 if count>=21 else 0x5f5f5f)
+                    if count<24:
+                        self.assertEqual(state['colors'][21:],[0xffd75f,0x3a3a5f,0xff5f5f])
     def test_syntax_cache_invalidates_cross_line_strings(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/'colors.py';p.write_text('class Cat:\n    def speak(self):\n        return len("hi")\n')

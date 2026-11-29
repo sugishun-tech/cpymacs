@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.2.3 - 2026-11-29
+
+- Highlight the current incremental-search match in yellow, other visible matches in purple, and failed queries in red in both frontends. Include Unicode, tabs, overlapping and multiline matches with bounded viewport work.
+- Correct search refinement after repeats, shortening to earlier candidates, direction changes, failed-query recovery, empty-query reset and literal TAB input. Save the origin mark consistently when accepting search.
+- Highlight query-replace targets, show the replacement string and completed count, reject read-only replacement early, and stop stale search/replace state before external edits, mouse actions and saving hooks.
+- Show minibuffer completion candidates and errors on the active mode line. Add keyboard navigation to context menus, GUI Ctrl+Home/End/Backspace/Delete and explicit clipboard failure messages.
+- Search directly over piece-table storage, skipping impossible matches without intermediate text copies. Preserve linear worst-case KMP behavior and cross-piece matches.
+- Batch cold lexical-state scanning in 32 KiB blocks and skip offscreen token-color lookups. Fix even-backslash string continuation coloring.
+- Skip unchanged terminal rows before constructing SGR output and batch already queued X11 keys while preserving IME, clipboard and pointer ordering.
+- Resolve aliases of new-file parent directories to the same unsaved buffer; refuse unresolved symlink targets instead of overwriting the link.
+- Support all documented Python option getters, reset all pane positions when diagnostic logs are replaced, and accept 10/20/21/24-color themes with compatible defaults.
+- Add search, file-identity, prompt, clipboard and frontend regressions plus 24,000 randomized search comparisons. Record final Release/ASan/UBSan logs and alternating same-harness measurements in docs/.
+
+## 0.2.2 - 2026-11-29
+
+- Reduce README to installation and basic usage.
+- Restore randomized treap priorities after splits; coalesce neighboring pieces after deletion; append consecutive input without splitting the tree.
+- Speed up UTF-8 validation, piece metrics, ASCII viewport/terminal painting, column scans and single-byte search. Reuse syntax spans without copying unchanged lines; compare formatter output with bounded memory.
+- Repair inactive-window positions through edits and history, Unicode case conversion, CRLF transposition, open-line redo, adjacent backward matches, macro completion and stale yank-pop state.
+- Accept long IME commits and keypad navigation. Preserve complete UTF-8 in messages, modelines, buffer lists, font/theme names, completion and long key sequences.
+- Reject malformed/NUL-containing protocol frames and key arrays before partial execution; avoid FIFO-open hangs and long-filename save failures.
+- Protect callbacks from buffer/window destruction and nested saves. Fix binding-table pointer lifetime and long binding-list output. Preserve nested Python arguments and original boolean-conversion errors.
+- Correct formatter cursor mapping for CR/CRLF and Unicode separators. Add randomized viewport models, regression tests, sanitizer results and reproducible benchmarks; see REVIEW-ja.md.
+
 ## 0.2.1 - 2026-11-29
 
 - Separate mouse clipboard Copy/Cut/Paste from keyboard mark/kill-ring/yank; Copy retains its region and clipboard edits do not change kill-ring contents.

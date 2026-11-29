@@ -13,7 +13,11 @@
 
 Buffer *editor_buffer(Editor *e) { return e->buffers[e->current]; }
 Buffer *editor_by_id(Editor *e,int id) { for(size_t i=0;i<e->buffer_count;i++) if(e->buffers[i]->id==id) return e->buffers[i]; return NULL; }
-void editor_message(Editor *e,const char *fmt,...) { va_list ap; va_start(ap,fmt); vsnprintf(e->message,sizeof e->message,fmt,ap); va_end(ap); }
+void editor_message(Editor *e,const char *fmt,...) {
+    va_list ap;va_start(ap,fmt);int n=vsnprintf(e->message,sizeof e->message,fmt,ap);va_end(ap);
+    size_t length=n<0?0:(size_t)n;if(length>=sizeof e->message)length=sizeof e->message-1;
+    e->message[utf8_complete_prefix(e->message,length)]=0;
+}
 void editor_switch(Editor *e,Buffer *b) {
     for(size_t i=0;i<e->buffer_count;i++) if(e->buffers[i]==b) { e->current=(int)i; e->panes[e->active_pane].buffer=b->id; return; }
 }
@@ -43,6 +47,7 @@ static void free_buffer(Buffer *b) {
     free(b->history);free(b);
 }
 void editor_drop_buffer(Editor *e,Buffer *b) {
+    if(plugins_in_hook()){editor_message(e,"Cannot close buffers from an editor hook");return;}
     if(e->buffer_count==1)editor_new_buffer(e,"*scratch*");
     Buffer *fallback=NULL,*selected=editor_buffer(e);
     for(size_t i=0;i<e->buffer_count;i++)if(e->buffers[i]!=b){fallback=e->buffers[i];break;}
@@ -64,6 +69,13 @@ static size_t relocate(size_t point,size_t at,size_t removed,size_t added,bool r
     if(point<=at+removed) return at+added;
     return point-removed+added;
 }
+void editor_relocate_panes(Editor *e,Buffer *b,size_t at,size_t removed,size_t added) {
+    /* Inactive windows keep independent insertion points, but these are still
+       markers in the same text. Leaving raw byte offsets behind can place a
+       later window switch inside a newly inserted UTF-8 code point. */
+    for(int i=0;i<e->pane_count;i++)if(e->panes[i].buffer==b->id)
+        e->panes[i].point=relocate(e->panes[i].point,at,removed,added,true);
+}
 /* Reverse a nearby width checkpoint without rescanning a very long line.
    Tab widths depend on their starting column, so they deliberately use the
    existing forward scanner instead of guessing. */
@@ -71,6 +83,7 @@ static bool column_before_checkpoint(Buffer *b,const ColumnCache *cache,size_t p
     if(!cache->valid || point<cache->line_start || point>cache->point || cache->point-point>4096)return false;
     char chunk[4096];size_t length=cache->point-point,width=0;text_copy(&b->text,point,length,chunk);
     for(size_t i=0;i<length;) {
+        if((unsigned char)chunk[i]>=32 && (unsigned char)chunk[i]<127){width++;i++;continue;}
         size_t used;uint32_t c=utf8_decode(chunk+i,length-i,&used);if(c=='\t' || c=='\n' || c=='\r')return false;
         int w=wcwidth((wchar_t)c);if(w<0)w=c<32 || c==127?2:1;width+=(size_t)w;i+=used;
     }
@@ -99,6 +112,7 @@ bool editor_replace(Editor *e,size_t at,size_t count,const char *s,size_t n) {
     checkpoint_before_edit(b,&b->seek_cache,at,count);
     editor_lex_invalidate(b,at);
     text_delete(&b->text,at,count); text_insert(&b->text,at,s,n);
+    editor_relocate_panes(e,b,at,count,n);
     b->point=relocate(b->point,at,count,n,true); b->mark=relocate(b->mark,at,count,n,false);
     d->after_point=b->point; d->after_mark=b->mark;
     b->state=d->after_state; b->revision++; b->history_pos=b->history_len;
@@ -118,12 +132,24 @@ bool editor_insert(Editor *e,const char *s,size_t n) {
 bool editor_set_text(Editor *e,const char *s,size_t n) {
     Buffer *b=editor_buffer(e); size_t size=text_size(&b->text),head=0,tail=0;
     if(!utf8_valid(s,n)) { editor_message(e,"Text must be UTF-8 without NUL bytes"); return false; }
-    char *old=text_slice(&b->text,0,size);
-    while(head<size && head<n && old[head]==s[head]) head++;
+    /* Formatters commonly return almost unchanged large files. Compare in
+       bounded blocks without allocating a second full copy of the old text. */
+    char old[32768];size_t common=size<n?size:n;
+    while(head<common) {
+        size_t count=common-head;if(count>sizeof old)count=sizeof old;
+        text_copy(&b->text,head,count,old);
+        if(!memcmp(old,s+head,count)){head+=count;continue;}
+        size_t i=0;while(i<count && old[i]==s[head+i])i++;head+=i;break;
+    }
     while(head && head<n && ((unsigned char)s[head]&0xc0)==0x80) head--;
-    while(tail<size-head && tail<n-head && old[size-tail-1]==s[n-tail-1]) tail++;
+    while(tail<common-head) {
+        size_t count=common-head-tail;if(count>sizeof old)count=sizeof old;
+        text_copy(&b->text,size-tail-count,count,old);
+        if(!memcmp(old,s+n-tail-count,count)){tail+=count;continue;}
+        size_t i=0;while(i<count && old[count-i-1]==s[n-tail-i-1])i++;tail+=i;break;
+    }
     while(tail && ((unsigned char)s[n-tail]&0xc0)==0x80) tail--;
-    free(old); if(head==size && head==n) return true;
+    if(head==size && head==n) return true;
     return editor_replace(e,head,size-head-tail,s+head,n-head-tail);
 }
 static char *expand_path(const char *path) {
@@ -136,19 +162,45 @@ static char *expand_path(const char *path) {
 static char *absolute_path(const char *path) {
     char *s=expand_path(path); char *resolved=realpath(s,NULL);
     if(resolved) { free(s); return resolved; }
+    /* realpath cannot resolve a not-yet-created final component. Resolve its
+       directory so ./name, dir/../name and symlinked parents still identify
+       the same unsaved buffer, including after the first successful save. */
+    char *slash=strrchr(s,'/'),*parent;
+    const char *base=slash?slash+1:s;
+    if(slash) {
+        size_t n=(size_t)(slash-s);parent=xmalloc(n+2);
+        if(n){memcpy(parent,s,n);parent[n]=0;}else strcpy(parent,"/");
+    } else parent=xstrdup(".");
+    resolved=realpath(parent,NULL);free(parent);
+    if(resolved && *base) {
+        size_t n=strlen(resolved)+strlen(base)+2;char *out=xmalloc(n);
+        snprintf(out,n,"%s%s%s",resolved,!strcmp(resolved,"/")?"":"/",base);
+        free(resolved);free(s);return out;
+    }
+    free(resolved);
     if(s[0]=='/') return s;
     char cwd[PATH_MAX]; if(!getcwd(cwd,sizeof cwd)) return s;
     size_t n=strlen(s)+strlen(cwd)+2; char *out=xmalloc(n); snprintf(out,n,"%s/%s",cwd,s); free(s); return out;
 }
+static bool unresolved_symlink(const char *path) {
+    /* Existing targets were already resolved by absolute_path. A symlink
+       remaining at that pathname must never be replaced by an atomic save. */
+    struct stat st;return lstat(path,&st)==0 && S_ISLNK(st.st_mode);
+}
 bool editor_open(Editor *e,const char *path) {
+    if(plugins_in_hook()){editor_message(e,"Cannot switch files from an editor hook");return false;}
     if(!path || !*path) { editor_message(e,"No file name supplied"); return false; }
     char *p=absolute_path(path);
+    if(unresolved_symlink(p)){editor_message(e,"Cannot open unresolved symbolic link; create its target first");free(p);return false;}
     for(size_t i=0;i<e->buffer_count;i++) if(e->buffers[i]->path && !strcmp(p,e->buffers[i]->path)) { editor_switch(e,e->buffers[i]); free(p); return true; }
-    FILE *f=fopen(p,"rb"); char *s=NULL; size_t n=0; struct stat st; bool known=false;
-    if(!f && errno!=ENOENT) { editor_message(e,"Open failed: %s",strerror(errno)); free(p); return false; }
-    if(f) {
-        if(fstat(fileno(f),&st)!=0 || !S_ISREG(st.st_mode)) { editor_message(e,"Not a regular file"); fclose(f); free(p); return false; }
-        if(st.st_size<0 || (uintmax_t)st.st_size>SIZE_MAX-1) { editor_message(e,"File is too large"); fclose(f); free(p); return false; }
+    /* Check the opened descriptor before a blocking stdio read. In particular,
+       opening a FIFO with fopen("rb") can otherwise freeze the whole editor. */
+    int fd=open(p,O_RDONLY|O_NONBLOCK|O_CLOEXEC);char *s=NULL;size_t n=0;struct stat st;bool known=false;
+    if(fd<0 && errno!=ENOENT) { editor_message(e,"Open failed: %s",strerror(errno)); free(p); return false; }
+    if(fd>=0) {
+        if(fstat(fd,&st)!=0 || !S_ISREG(st.st_mode)) { editor_message(e,"Not a regular file"); close(fd); free(p); return false; }
+        if(st.st_size<0 || (uintmax_t)st.st_size>SIZE_MAX-1) { editor_message(e,"File is too large"); close(fd); free(p); return false; }
+        FILE *f=fdopen(fd,"rb");if(!f){editor_message(e,"Open failed: %s",strerror(errno));close(fd);free(p);return false;}
         n=(size_t)st.st_size; s=xmalloc(n+1);
         if(fread(s,1,n,f)!=n) { editor_message(e,"Read failed: %s",strerror(errno)); fclose(f); free(s); free(p); return false; }
         fclose(f); s[n]=0; known=true;
@@ -176,18 +228,24 @@ static bool same_file_state(const struct stat *a,const struct stat *b) {
     return a->st_dev==b->st_dev && a->st_ino==b->st_ino && a->st_size==b->st_size && a->st_mtim.tv_sec==b->st_mtim.tv_sec && a->st_mtim.tv_nsec==b->st_mtim.tv_nsec;
 }
 bool editor_save(Editor *e,const char *path,bool force) {
+    if(plugins_in_hook()){editor_message(e,"Cannot recursively save from an editor hook");return false;}
     Buffer *b=editor_buffer(e);
     if(b->readonly && !force) { editor_message(e,"Buffer is read-only"); return false; }
     if(!path || !*path) path=b->path;
     if(!path || !*path) { editor_message(e,"Buffer has no file name; use C-x C-w"); return false; }
-    char *p=absolute_path(path); struct stat now; bool exists=stat(p,&now)==0;
+    char *p=absolute_path(path);
+    if(unresolved_symlink(p)){editor_message(e,"Refusing to replace an unresolved symbolic link; create its target first");free(p);return false;}
+    struct stat now; bool exists=stat(p,&now)==0;
     bool same=b->path && !strcmp(b->path,p);
     if(!force && ((same && b->disk_known && (!exists || !same_file_state(&b->disk_stat,&now))) || (exists && (!same || !b->disk_known)))) {
         editor_message(e,"Refusing to overwrite an existing or externally changed file; use M-x force-save-buffer explicitly"); free(p); return false;
     }
     if(exists && !S_ISREG(now.st_mode)) { editor_message(e,"Not a regular file"); free(p); return false; }
     if(!plugins_before_save(e)) { free(p); return false; }
-    size_t len=strlen(p)+24; char *temp=xmalloc(len); snprintf(temp,len,"%s.cpymacs-XXXXXX",p);
+    /* A valid NAME_MAX-length filename must not become unsavable merely
+       because the atomic-save suffix would exceed the directory limit. */
+    const char *last_slash=strrchr(p,'/');size_t prefix=last_slash?(size_t)(last_slash-p)+1:0;
+    char *temp=xmalloc(prefix+sizeof ".cpymacs-XXXXXX");memcpy(temp,p,prefix);strcpy(temp+prefix,".cpymacs-XXXXXX");
     int fd=mkstemp(temp);
     if(fd<0) { editor_message(e,"Save failed: %s",strerror(errno)); free(temp); free(p); return false; }
     if(exists) fchmod(fd,now.st_mode & 0777);
@@ -203,8 +261,10 @@ bool editor_save(Editor *e,const char *path,bool force) {
         struct stat check; bool present=stat(p,&check)==0;
         if(present!=exists || (exists && !same_file_state(&now,&check))) { errno=EBUSY; ok=false; }
     }
+    bool changed_to_symlink=ok && unresolved_symlink(p);
+    if(changed_to_symlink){errno=ELOOP;ok=false;}
     if(ok && rename(temp,p)!=0) ok=false;
-    if(!ok) { int err=errno; unlink(temp); editor_message(e,"Save failed: %s",strerror(err)); free(temp); free(p); return false; }
+    if(!ok) { int err=errno; unlink(temp); editor_message(e,"Save failed: %s",changed_to_symlink?"destination became a symbolic link":strerror(err)); free(temp); free(p); return false; }
     free(temp);
     char *directory=xstrdup(p), *slash=strrchr(directory,'/');
     if(slash) { if(slash==directory) slash[1]=0; else *slash=0; int dirfd=open(directory,O_RDONLY|O_DIRECTORY); if(dirfd>=0) { fsync(dirfd); close(dirfd); } }
@@ -224,8 +284,16 @@ static size_t scan_columns(Buffer *b,size_t at,size_t end,size_t *column,
     while(at<end) {
         size_t n=end-at;if(n>sizeof chunk)n=sizeof chunk;
         while(n && !text_boundary(&b->text,at+n))n--;
+        if(!n)return at; /* Never spin on an invalid/stale endpoint. */
         text_copy(&b->text,at,n,chunk);size_t i=0;
         while(i<n) {
+            if((unsigned char)chunk[i]>=32 && (unsigned char)chunk[i]<127) {
+                size_t first=i;
+                do{i++;}while(i<n && (unsigned char)chunk[i]>=32 && (unsigned char)chunk[i]<127);
+                size_t run=i-first;
+                if(limit && run>target-*column){size_t advance=target-*column;*column=target;return at+first+advance;}
+                *column+=run;continue;
+            }
             size_t k;uint32_t c=utf8_decode(chunk+i,n-i,&k);
             int width=wcwidth((wchar_t)c);
             if(width<0)width=c<32||c==127?2:1;
@@ -255,6 +323,7 @@ static bool seek_before_checkpoint(Buffer *b,const ColumnCache *cache,size_t tar
     char chunk[4096];size_t length=cache->point-start,i=length,col=cache->column;
     text_copy(&b->text,start,length,chunk);
     while(col>target && i) {
+        if((unsigned char)chunk[i-1]>=32 && (unsigned char)chunk[i-1]<127){col--;i--;continue;}
         size_t previous=i-1;while(previous && ((unsigned char)chunk[previous]&0xc0)==0x80)previous--;
         size_t used;uint32_t c=utf8_decode(chunk+previous,i-previous,&used);if(c=='\t' || c=='\n' || c=='\r')return false;
         int width=wcwidth((wchar_t)c);if(width<0)width=c<32 || c==127?2:1;
@@ -276,38 +345,6 @@ size_t editor_at_column_ex(Buffer *b,size_t line,size_t column,size_t *actual) {
 size_t editor_at_column(Buffer *b,size_t line,size_t column) {
     return editor_at_column_ex(b,line,column,NULL);
 }
-/* Bounded-memory KMP over piece-table chunks: search never flattens the buffer. */
 size_t editor_find(Buffer *b,const char *needle,size_t start,bool backward) {
-    size_t m=strlen(needle),size=text_size(&b->text); if(!m) return start<=size ? start : size;
-    if(start>size) start=size;
-    size_t *pi=xmalloc(m*sizeof(size_t)); pi[0]=0;
-    for(size_t i=1,j=0;i<m;i++) {
-        char c=needle[backward?m-1-i:i];
-        while(j && c!=needle[backward?m-1-j:j])j=pi[j-1];
-        if(c==needle[backward?m-1-j:j])j++;pi[i]=j;
-    }
-    size_t off=start,j=0;
-    char chunk[32768];
-    if(backward) {
-        /* Search from point towards the beginning. The previous implementation
-           scanned the entire prefix for every C-r, even for a nearby match. */
-        while(off) {
-            size_t n=off<sizeof chunk?off:sizeof chunk;off-=n;text_copy(&b->text,off,n,chunk);
-            for(size_t k=n;k>0;) {
-                char c=chunk[--k];while(j && c!=needle[m-1-j])j=pi[j-1];
-                if(c==needle[m-1-j])j++;
-                if(j==m){free(pi);return off+k;}
-            }
-        }
-        free(pi);return SIZE_MAX;
-    }
-    while(off<size) {
-        size_t n=size-off<sizeof chunk?size-off:sizeof chunk; text_copy(&b->text,off,n,chunk);
-        for(size_t k=0;k<n;k++) {
-            while(j && chunk[k]!=needle[j]) j=pi[j-1]; if(chunk[k]==needle[j]) j++;
-            if(j==m) { size_t result=off+k+1-m;free(pi);return result; }
-        }
-        off+=n;
-    }
-    free(pi); return SIZE_MAX;
+    return text_find(&b->text,needle,start,backward);
 }

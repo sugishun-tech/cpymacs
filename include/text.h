@@ -32,9 +32,14 @@ size_t text_line_end(const Text *t, size_t line);
 size_t text_line_of(const Text *t, size_t at);
 size_t text_char_to_byte(const Text *t, size_t ch);
 size_t text_byte_to_char(const Text *t, size_t at);
+/* Return the first/previous complete byte-string match, or SIZE_MAX. Backward
+ * matches end at or before start. The piece table is never flattened. */
+size_t text_find(const Text *t, const char *needle, size_t start, bool backward);
 bool text_write(const Text *t, FILE *f, bool crlf);
 bool utf8_valid(const char *s, size_t n);
 uint32_t utf8_decode(const char *s, size_t n, size_t *used);
+/* Trim a possibly cut-off final code point from an otherwise valid UTF-8 prefix. */
+size_t utf8_complete_prefix(const char *s, size_t n);
 bool text_boundary(const Text *t, size_t at);
 int text_check(const Text *t);
 #endif

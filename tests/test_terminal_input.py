@@ -328,6 +328,17 @@ class TerminalInputTests(unittest.TestCase):
         self.assertNotIn(b"Yank", self.output)
         self.assertNotIn(b"kill ring", self.output)
 
+    def test_context_menu_arrow_keys_activate_without_editing_buffer(self):
+        self.seed("abcdef")
+        self.select(1, 4)
+        until(lambda: self.request("selection")["result"] == "bcd")
+        self.sgr(2, 2, 0)
+        self.write(b"\x1b[B\r")  # Down selects Cut, Enter activates it.
+        until(lambda: self.text() == "aef")
+        self.sgr(2, 3, 0)
+        self.write(b"\x1b[B\x1b[B\r")
+        until(lambda: self.text() == "aefbcd")
+
     def test_right_click_outside_selection_pastes_at_clicked_position(self):
         self.seed("abcdef")
         self.select(1, 3)

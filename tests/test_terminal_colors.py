@@ -281,6 +281,40 @@ class TerminalColourTests(unittest.TestCase):
         self.assertEqual(model.cells[(1,5)][2],0x000000)
         self.assertEqual(model.cells[(2,5)][2],0x000000)
 
+    def test_search_current_other_failure_and_cancel_colors(self):
+        self.target.write_text('foo foo\nfoo\n')
+        s=self.session(('--tui-colors=truecolor',),profile=False)
+        s.keys(b'\x13foo')
+        model=TerminalModel().feed(bytes(s.output))
+        self.assertEqual(model.cells[(0,0)][1:3],(0x000000,0xffd75f))
+        self.assertEqual(model.cells[(0,4)][1:3],(0xd3d3d3,0x3a3a5f))
+        self.assertEqual(model.cells[(1,0)][2],0x3a3a5f)
+        s.keys(b'\x13')
+        model=TerminalModel().feed(bytes(s.output))
+        self.assertEqual(model.cells[(0,0)][2],0x3a3a5f)
+        self.assertEqual(model.cells[(0,4)][2],0xffd75f)
+        s.keys(b'!')
+        model=TerminalModel().feed(bytes(s.output))
+        self.assertIn('Failing',model.row_text(23))
+        self.assertEqual(model.cells[(23,0)][1],0xff5f5f)
+        s.keys(b'\x07\x07')
+        model=TerminalModel().feed(bytes(s.output))
+        self.assertFalse(any(cell[2] in (0xffd75f,0x3a3a5f) for cell in model.cells.values()))
+
+    def test_multiline_search_colors_only_one_newline_cell(self):
+        self.target.write_text('ab\ncd\nab\ncd\n')
+        s=self.session(('--tui-colors=truecolor',),profile=False)
+        s.keys(b'\x13\x1b[200~ab\ncd\x1b[201~')
+        model=TerminalModel().feed(bytes(s.output))
+        self.assertEqual(model.cells[(0,0)][2],0xffd75f)
+        self.assertEqual(model.cells[(0,2)][2],0xffd75f)
+        self.assertEqual(model.cells[(0,3)][2],0x000000)
+        self.assertEqual(model.cells[(1,0)][2],0xffd75f)
+        self.assertEqual(model.cells[(2,0)][2],0x3a3a5f)
+        self.assertEqual(model.cells[(2,2)][2],0x3a3a5f)
+        self.assertEqual(model.cells[(2,3)][2],0x000000)
+        self.assertIn('ab^Jcd',model.row_text(23))
+
     def test_auto_remains_indexed_despite_truecolor_environment(self):
         for term in ('xterm','putty','putty-256color','screen-256color','tmux-256color',
                      'xterm-direct'):
@@ -385,6 +419,26 @@ class TerminalColourTests(unittest.TestCase):
         self.assertIn('M-x',prompt.row_text(23))
         self.assertTrue(any(cell[2]==CURSOR_256 for (r,c),cell in prompt.cells.items() if r==23))
         self.assertFalse(any(cell[2]==CURSOR_256 for (r,c),cell in prompt.cells.items() if r<23))
+
+    def test_completion_hints_stay_visible_above_live_minibuffer(self):
+        s=self.session(('--tui-colors=truecolor',),profile=False)
+        s.keys(b'\x1bxforward-\t')
+        model=TerminalModel().feed(bytes(s.output))
+        self.assertIn('forward-char',model.row_text(22))
+        self.assertIn('forward-word',model.row_text(22))
+        self.assertTrue(model.row_text(23).startswith('M-x forward-'))
+        s.keys(b'c')
+        model=TerminalModel().feed(bytes(s.output))
+        self.assertTrue(model.row_text(23).startswith('M-x forward-c'))
+        self.assertNotIn('forward-word',model.row_text(22))
+        s.keys(b'\x07\x1bxzzzz\t')
+        model=TerminalModel().feed(bytes(s.output))
+        self.assertIn('No completions',model.row_text(22))
+        self.assertTrue(model.row_text(23).startswith('M-x zzzz'))
+        s.keys(b'\x07')
+        model=TerminalModel().feed(bytes(s.output))
+        self.assertIn('colors.py',model.row_text(22))
+        self.assertNotIn('No completions',model.row_text(22))
 
     def test_terminal_cursor_and_option_precedence(self):
         s=self.session(('--tui-colors','256','--tui-cursor=terminal'),

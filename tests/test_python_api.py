@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+"""Regression checks for native Python callbacks and formatter coordinates."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+
+BINARY = str(Path(sys.argv.pop(1)).resolve())
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "python"))
+from cpymacs_plugins.python_format import _map_position
+
+
+class PythonAPITests(unittest.TestCase):
+    def check_config(self, source):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "check.py"
+            config.write_text("from cpymacs import api\n" + textwrap.dedent(source)
+                              + '\napi.status("checks passed")\n', encoding="utf-8")
+            result = subprocess.run(
+                [BINARY, "--batch", "--no-user-config", "--config", str(config)],
+                input=b'{"op":"hello"}\n', capture_output=True, timeout=15,
+                env=dict(os.environ, LC_ALL="C.UTF-8"))
+            self.assertEqual(result.returncode, 0, result.stderr.decode())
+            self.assertNotIn(b"runtime error:", result.stderr)
+            self.assertNotIn(b"AddressSanitizer", result.stderr)
+            state = json.loads(result.stdout)["state"]
+            self.assertEqual(state["message"], "checks passed", result.stderr.decode())
+            return state
+
+    def test_boolean_option_errors_preserve_the_original_exception(self):
+        state = self.check_config('''
+            class InvalidBoolean:
+                def __bool__(self):
+                    raise ValueError("cannot convert boolean")
+            for option in ("auto_indent", "read_only", "line_numbers", "highlight"):
+                api.set_option(option, True)
+                try:
+                    api.set_option(option, InvalidBoolean())
+                except ValueError as exc:
+                    assert str(exc) == "cannot convert boolean"
+                else:
+                    raise AssertionError("option conversion must fail")
+        ''')
+        pane = state["panes"][0]
+        self.assertTrue(pane["auto_indent"])
+        self.assertTrue(pane["readonly"])
+        self.assertEqual(pane["gutter"], 8)
+
+    def test_option_getter_reads_every_supported_scope(self):
+        self.check_config('''
+            values = {"tab_width": 7, "indent_width": 3, "auto_indent": True,
+                      "read_only": True, "line_numbers": True, "highlight": False,
+                      "font": "fixed", "font_size": 20}
+            for name, value in values.items():
+                api.set_option(name, value)
+                assert api.get_option(name) == value, name
+            api.run_command("switch-to-buffer", "other")
+            assert not api.get_option("read_only")
+            assert api.get_option("line_numbers")
+            assert not api.get_option("highlight")
+            try:
+                api.get_option("unknown")
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("unknown option must fail")
+        ''')
+
+    def test_replacing_diagnostic_log_resets_all_visible_positions(self):
+        self.check_config('''
+            api.log("*diagnostic*", "abcdef")
+            api.run_command("switch-to-buffer", "*diagnostic*")
+            api.point = 1
+            api.run_command("split-window-below")
+            api.run_command("switch-to-buffer", "*scratch*")
+            api.log("*diagnostic*", "日本")
+            api.run_command("other-window")
+            assert api.point == 0
+            api.set_option("read_only", False)
+            api.insert("x")
+            assert api.get_text() == "x日本"
+        ''')
+
+    def test_nested_commands_restore_outer_arguments_even_on_failure(self):
+        self.check_config('''
+            def inner(api):
+                assert (api.argument_count, api.argument) == (2, "inner")
+            def broken(api):
+                assert (api.argument_count, api.argument) == (3, "failure")
+                raise ValueError("nested failure")
+            def outer(api):
+                assert (api.argument_count, api.argument) == (7, "outer")
+                api.run_command("inner-test", "inner", 2)
+                assert (api.argument_count, api.argument) == (7, "outer")
+                try:
+                    api.run_command("broken-test", "failure", 3)
+                except RuntimeError:
+                    pass
+                else:
+                    raise AssertionError("nested command must fail")
+                assert (api.argument_count, api.argument) == (7, "outer")
+            api.add_command("inner-test", inner)
+            api.add_command("broken-test", broken)
+            api.add_command("outer-test", outer)
+            api.run_command("outer-test", "outer", 7)
+            assert (api.argument_count, api.argument) == (1, None)
+        ''')
+
+    def test_python_point_resets_vertical_motion_goal(self):
+        self.check_config('''
+            api.set_text("abcdef\\nabcdef\\nabcdef")
+            api.point = 5
+            api.run_command("next-line")
+            assert api.point == 12
+            api.point = 1
+            api.run_command("next-line")
+            assert api.point == 8
+            api.goto_character(2)
+            api.run_command("next-line")
+            assert api.point == 9
+        ''')
+
+    def test_hook_cannot_destroy_active_buffer_through_log(self):
+        self.check_config('''
+            def changed(api):
+                try:
+                    api.log(api.buffer["name"], "replacement")
+                except RuntimeError:
+                    return
+                raise AssertionError("active log replacement must fail")
+            api.on("text_changed", changed)
+            api.insert("original")
+            assert api.get_text() == "original"
+            api.run_command("undo")
+            assert api.get_text() == ""
+        ''')
+
+    def test_unicode_font_and_theme_names_are_truncated_at_boundaries(self):
+        state = self.check_config('''
+            api.set_option("font", "x" + "日" * 100)
+            api.set_theme("xy" + "🙂" * 20, [0x123456] * 21)
+        ''')
+        self.assertEqual(state["font"], "x" + "日" * 42)
+        self.assertEqual(state["theme"], "xy" + "🙂" * 7)
+
+    def test_unicode_status_modeline_buffer_list_and_long_key_sequence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "unicode.py"
+            token = "日" * 11
+            config.write_text(
+                'from cpymacs import api\n'
+                'api.add_command("long-status", lambda api: api.status("日" * 1000))\n'
+                'api.add_command("test-bound", lambda api: api.insert("bound"))\n'
+                f'api.bind_key("C-c {token}", "test-bound")\n', encoding="utf-8")
+            name = "x" + "日" * 50
+            requests = [
+                {"op": "command", "name": "long-status"},
+                {"op": "command", "name": "switch-to-buffer", "argument": name},
+                {"op": "command", "name": "list-buffers"},
+                {"op": "get_text", "no_snapshot": True},
+                {"op": "command", "name": "switch-to-buffer", "argument": name},
+                {"op": "keys", "keys": ["C-c", token]},
+                {"op": "get_text", "no_snapshot": True},
+            ]
+            result = subprocess.run(
+                [BINARY, "--batch", "--no-user-config", "--config", str(config)],
+                input="".join(json.dumps(item)+"\n" for item in requests).encode(),
+                capture_output=True, timeout=15, env=dict(os.environ, LC_ALL="C.UTF-8"))
+            self.assertEqual(result.returncode, 0, result.stderr.decode())
+            responses = [json.loads(line) for line in result.stdout.splitlines()]
+            self.assertTrue(all(item["ok"] for item in responses), responses)
+            self.assertEqual(responses[0]["state"]["message"], "日" * 682)
+            self.assertIn("x" + "日" * 39, responses[1]["state"]["panes"][0]["modeline"])
+            self.assertIn("x" + "日" * 33, responses[3]["result"])
+            self.assertEqual(responses[-1]["result"], "bound")
+
+    def test_missing_plugin_bootstrap_leaves_native_editor_usable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env = dict(os.environ, CPYMACS_PYTHON_DIR=directory, LC_ALL="C.UTF-8")
+            requests = [{"op": "command", "name": "missing-command"},
+                        {"op": "insert", "text": "still usable"},
+                        {"op": "get_text", "no_snapshot": True}]
+            result = subprocess.run(
+                [BINARY, "--batch", "--no-user-config"], env=env, timeout=15,
+                input="".join(json.dumps(item)+"\n" for item in requests).encode(),
+                capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr.decode())
+            self.assertIn(b"Plugin bootstrap failed", result.stderr)
+            responses = [json.loads(line) for line in result.stdout.splitlines()]
+            self.assertFalse(responses[0]["ok"])
+            self.assertTrue(responses[1]["ok"])
+            self.assertEqual(responses[2]["result"], "still usable")
+
+
+class FormatterPositionTests(unittest.TestCase):
+    def test_mixed_physical_line_endings(self):
+        for sep in ("\n", "\r", "\r\n"):
+            with self.subTest(separator=repr(sep)):
+                before = "first" + sep + "second" + sep + "third"
+                after = "longer first" + sep + "second" + sep + "third"
+                self.assertEqual(_map_position(before, after, len("first"+sep)+3),
+                                 len("longer first"+sep)+3)
+        before = "a\r\nb\rc\nd"
+        after = "long\r\nb\rc\nd"
+        self.assertEqual(_map_position(before, after, before.index("d")), after.index("d"))
+
+    def test_unicode_separator_and_form_feed_are_not_editor_newlines(self):
+        for separator in ("\u2028", "\u2029", "\v", "\f", "\x85"):
+            with self.subTest(separator=repr(separator)):
+                before = "a\nleft" + separator + "right"
+                after = "long\nleft" + separator + "right"
+                point = before.index("right") + 2
+                self.assertEqual(_map_position(before, after, point), point+3)
+
+    def test_no_change_keeps_exact_point_and_final_empty_line(self):
+        for text in ("", "a\r\n", "a\rb\r", "a\n\u2028b", "e\u0301"):
+            for position in range(len(text)+1):
+                self.assertEqual(_map_position(text, text, position), position)
+        self.assertEqual(_map_position("a\r", "long\r", 2), 5)
+        self.assertEqual(_map_position("abc", "abcd\n", 3), 3)
+        self.assertEqual(_map_position("abc", "abcd", 3), 3)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

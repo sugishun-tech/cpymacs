@@ -5,8 +5,10 @@ formatter exits successfully and its output passes strict UTF-8 validation.
 """
 from __future__ import annotations
 import difflib
+from bisect import bisect_right
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -17,11 +19,22 @@ MAX_FORMAT_BYTES = 16 * 1024 * 1024
 
 def _map_position(before: str, after: str, position: int) -> int:
     """Preserve point across equal lines, then preserve its in-line column."""
-    old_lines = before.splitlines(keepends=True)
-    new_lines = after.splitlines(keepends=True)
-    before_point = before[:position]
-    row = before_point.count("\n")
-    column = len(before_point.rsplit("\n", 1)[-1])
+    # The native buffer recognizes only LF, CRLF and CR. str.splitlines also
+    # splits Unicode separators and form feeds, which are document characters.
+    if before == after:
+        return min(max(position, 0), len(after))
+    old_lines = re.findall(r"[^\r\n]*(?:\r\n|\r|\n|$)", before)
+    new_lines = re.findall(r"[^\r\n]*(?:\r\n|\r|\n|$)", after)
+    if before and before[-1] not in "\r\n":
+        old_lines.pop()  # Discard the regex's zero-width EOF match.
+    if after and after[-1] not in "\r\n":
+        new_lines.pop()
+    starts = [0]
+    for line in old_lines[:-1]:
+        starts.append(starts[-1] + len(line))
+    position = min(max(position, 0), len(before))
+    row = bisect_right(starts, position) - 1
+    column = position - starts[row]
     mapping = difflib.SequenceMatcher(None, old_lines, new_lines, autojunk=True)
     target = len(new_lines)
     for tag, a, z, x, y in mapping.get_opcodes():

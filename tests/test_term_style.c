@@ -30,6 +30,9 @@ static double check_palette(const uint32_t source[CP_COLOR_COUNT]) {
         if (i == CP_FACE_MODELINE_INACTIVE) { CHECK(f->fg == source[16]); CHECK(f->bg == source[15]); }
         if (i == CP_FACE_SELECTED + CP_FACE_KEYWORD) { CHECK(f->fg == source[5]); CHECK(f->bg == source[8]); }
         if (i == CP_FACE_MOUSE_SELECTED + CP_FACE_KEYWORD) { CHECK(f->fg == source[5]); CHECK(f->bg == source[20]); }
+        if (i == CP_FACE_SEARCH) { CHECK(f->fg == source[1]); CHECK(f->bg == source[CP_FACE_SEARCH]); CHECK(f->reverse); }
+        if (i == CP_FACE_SEARCH_OTHER) { CHECK(f->fg == source[0]); CHECK(f->bg == source[CP_FACE_SEARCH_OTHER]); CHECK(f->reverse); }
+        if (i == CP_FACE_ERROR) { CHECK(f->fg == source[CP_FACE_ERROR]); CHECK(f->bg == source[1]); CHECK(!f->reverse); }
         CHECK(f->fg256 >= 16 && f->fg256 <= 255);
         CHECK(f->bg256 >= 16 && f->bg256 <= 255);
         if (rgb < minimum) minimum = rgb;

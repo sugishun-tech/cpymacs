@@ -1,0 +1,218 @@
+{
+  "version": "0.2.3",
+  "baseline": "0.2.2",
+  "compiler": "cc (Debian 14.2.0-19) 14.2.0",
+  "flags": [
+    "-O3",
+    "-DNDEBUG",
+    "-flto",
+    "-std=c11"
+  ],
+  "runs_per_version": 7,
+  "medians": {
+    "forward_miss_ms": {
+      "before": 33.992638,
+      "after": 1.370231,
+      "speedup": 24.807961577281496
+    },
+    "backward_miss_ms": {
+      "before": 33.449185,
+      "after": 7.836048,
+      "speedup": 4.268629416256767
+    },
+    "reverse_byte_miss_ms": {
+      "before": 32.185908,
+      "after": 7.821323,
+      "speedup": 4.115148805387529
+    },
+    "repeated_forward_ms": {
+      "before": 191.777608,
+      "after": 171.126013,
+      "speedup": 1.120680629659735
+    },
+    "repeated_backward_ms": {
+      "before": 202.537578,
+      "after": 186.042327,
+      "speedup": 1.088663968388226
+    },
+    "syntax_cold_ms": {
+      "before": 537.746325,
+      "after": 51.967346,
+      "speedup": 10.347773484526225
+    }
+  },
+  "samples": {
+    "before": [
+      {
+        "input_bytes": 8388608,
+        "searches": 12,
+        "forward_miss_ms": 44.645094,
+        "backward_miss_ms": 32.714034,
+        "reverse_byte_miss_ms": 31.479337,
+        "repeated_forward_ms": 189.491342,
+        "repeated_backward_ms": 202.537578,
+        "syntax_rows": 100000,
+        "syntax_cold_jumps": 3,
+        "syntax_cold_ms": 544.597233
+      },
+      {
+        "input_bytes": 8388608,
+        "searches": 12,
+        "forward_miss_ms": 31.586389,
+        "backward_miss_ms": 34.75839,
+        "reverse_byte_miss_ms": 56.363451,
+        "repeated_forward_ms": 197.839564,
+        "repeated_backward_ms": 204.955854,
+        "syntax_rows": 100000,
+        "syntax_cold_jumps": 3,
+        "syntax_cold_ms": 537.746325
+      },
+      {
+        "input_bytes": 8388608,
+        "searches": 12,
+        "forward_miss_ms": 34.081021,
+        "backward_miss_ms": 33.449185,
+        "reverse_byte_miss_ms": 33.107459,
+        "repeated_forward_ms": 198.629679,
+        "repeated_backward_ms": 239.25615,
+        "syntax_rows": 100000,
+        "syntax_cold_jumps": 3,
+        "syntax_cold_ms": 572.883152
+      },
+      {
+        "input_bytes": 8388608,
+        "searches": 12,
+        "forward_miss_ms": 31.816314,
+        "backward_miss_ms": 32.689554,
+        "reverse_byte_miss_ms": 31.140103,
+        "repeated_forward_ms": 191.777608,
+        "repeated_backward_ms": 199.642117,
+        "syntax_rows": 100000,
+        "syntax_cold_jumps": 3,
+        "syntax_cold_ms": 539.916458
+      },
+      {
+        "input_bytes": 8388608,
+        "searches": 12,
+        "forward_miss_ms": 47.771603,
+        "backward_miss_ms": 32.147446,
+        "reverse_byte_miss_ms": 31.06586,
+        "repeated_forward_ms": 186.544398,
+        "repeated_backward_ms": 200.236896,
+        "syntax_rows": 100000,
+        "syntax_cold_jumps": 3,
+        "syntax_cold_ms": 526.247557
+      },
+      {
+        "input_bytes": 8388608,
+        "searches": 12,
+        "forward_miss_ms": 33.924697,
+        "backward_miss_ms": 34.1392,
+        "reverse_byte_miss_ms": 33.590431,
+        "repeated_forward_ms": 212.5934,
+        "repeated_backward_ms": 209.907439,
+        "syntax_rows": 100000,
+        "syntax_cold_jumps": 3,
+        "syntax_cold_ms": 527.751933
+      },
+      {
+        "input_bytes": 8388608,
+        "searches": 12,
+        "forward_miss_ms": 33.992638,
+        "backward_miss_ms": 34.786419,
+        "reverse_byte_miss_ms": 32.185908,
+        "repeated_forward_ms": 188.72759,
+        "repeated_backward_ms": 199.190258,
+        "syntax_rows": 100000,
+        "syntax_cold_jumps": 3,
+        "syntax_cold_ms": 531.732301
+      }
+    ],
+    "after": [
+      {
+        "input_bytes": 8388608,
+        "searches": 12,
+        "forward_miss_ms": 2.123841,
+        "backward_miss_ms": 7.836048,
+        "reverse_byte_miss_ms": 7.884151,
+        "repeated_forward_ms": 171.126013,
+        "repeated_backward_ms": 181.756676,
+        "syntax_rows": 100000,
+        "syntax_cold_jumps": 3,
+        "syntax_cold_ms": 52.161489
+      },
+      {
+        "input_bytes": 8388608,
+        "searches": 12,
+        "forward_miss_ms": 1.566169,
+        "backward_miss_ms": 8.270264,
+        "reverse_byte_miss_ms": 7.983561,
+        "repeated_forward_ms": 171.026553,
+        "repeated_backward_ms": 186.042327,
+        "syntax_rows": 100000,
+        "syntax_cold_jumps": 3,
+        "syntax_cold_ms": 53.646463
+      },
+      {
+        "input_bytes": 8388608,
+        "searches": 12,
+        "forward_miss_ms": 1.64067,
+        "backward_miss_ms": 7.783476,
+        "reverse_byte_miss_ms": 7.712278,
+        "repeated_forward_ms": 170.804855,
+        "repeated_backward_ms": 191.780743,
+        "syntax_rows": 100000,
+        "syntax_cold_jumps": 3,
+        "syntax_cold_ms": 51.967346
+      },
+      {
+        "input_bytes": 8388608,
+        "searches": 12,
+        "forward_miss_ms": 1.314237,
+        "backward_miss_ms": 7.738878,
+        "reverse_byte_miss_ms": 7.783356,
+        "repeated_forward_ms": 168.411236,
+        "repeated_backward_ms": 183.916736,
+        "syntax_rows": 100000,
+        "syntax_cold_jumps": 3,
+        "syntax_cold_ms": 50.657086
+      },
+      {
+        "input_bytes": 8388608,
+        "searches": 12,
+        "forward_miss_ms": 1.307396,
+        "backward_miss_ms": 7.874003,
+        "reverse_byte_miss_ms": 9.188639,
+        "repeated_forward_ms": 173.160505,
+        "repeated_backward_ms": 201.772076,
+        "syntax_rows": 100000,
+        "syntax_cold_jumps": 3,
+        "syntax_cold_ms": 52.991553
+      },
+      {
+        "input_bytes": 8388608,
+        "searches": 12,
+        "forward_miss_ms": 1.31667,
+        "backward_miss_ms": 8.549263,
+        "reverse_byte_miss_ms": 7.821323,
+        "repeated_forward_ms": 173.658968,
+        "repeated_backward_ms": 190.984502,
+        "syntax_rows": 100000,
+        "syntax_cold_jumps": 3,
+        "syntax_cold_ms": 49.539682
+      },
+      {
+        "input_bytes": 8388608,
+        "searches": 12,
+        "forward_miss_ms": 1.370231,
+        "backward_miss_ms": 7.776126,
+        "reverse_byte_miss_ms": 7.722274,
+        "repeated_forward_ms": 189.992123,
+        "repeated_backward_ms": 182.999561,
+        "syntax_rows": 100000,
+        "syntax_cold_jumps": 3,
+        "syntax_cold_ms": 51.772587
+      }
+    ]
+  }
+}
