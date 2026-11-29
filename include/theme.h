@@ -3,13 +3,15 @@
 
 /* Basic face RGB values from n3mo/cyberpunk-theme.el 1.22.
  * The first ten slots retain the public Python theme API's original order. */
-#define CP_COLOR_COUNT 20
+#define CP_COLOR_COUNT 21
 #define CP_FACE_SELECTED 32
+#define CP_FACE_MOUSE_SELECTED 64
+#define CP_FACE_SELECTION_MASK (CP_FACE_SELECTED | CP_FACE_MOUSE_SELECTED)
 #define CP_CYBERPUNK_COLORS { \
     0xd3d3d3, 0x000000, 0x8b8989, 0x919191, 0x61ce3c, \
     0x4c83ff, 0xff1493, 0x96cbfe, 0x7f073f, 0x333333, \
     0xdcdccc, 0x4c83ff, 0xafd8af, 0xff69b4, 0xfbde2d, \
-    0x1a1a1a, 0x4d4d4d, 0x4c83ff, 0x61ce3c, 0x9fc59f \
+    0x1a1a1a, 0x4d4d4d, 0x4c83ff, 0x61ce3c, 0x9fc59f, 0x5f5f5f \
 }
 enum {
     CP_FACE_DEFAULT=0, CP_FACE_BACKGROUND=1, CP_FACE_COMMENT=2,
@@ -18,6 +20,7 @@ enum {
     CP_FACE_MODELINE=9, CP_FACE_CURSOR=10, CP_FACE_BUILTIN=11,
     CP_FACE_TYPE=12, CP_FACE_VARIABLE=13, CP_FACE_DOC=14,
     CP_FACE_MODELINE_INACTIVE=15, CP_COLOR_MODELINE_INACTIVE_FG=16,
-    CP_COLOR_MODELINE_FG=17, CP_FACE_PROMPT=18, CP_FACE_LINE_NUMBER=19
+    CP_COLOR_MODELINE_FG=17, CP_FACE_PROMPT=18, CP_FACE_LINE_NUMBER=19,
+    CP_FACE_MOUSE_REGION=20
 };
 #endif

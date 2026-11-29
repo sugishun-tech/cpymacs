@@ -24,6 +24,7 @@ COLORS = [
     0x4C83FF,  # mode-line foreground and border
     0x61CE3C,  # minibuffer-prompt
     0x9FC59F,  # linum
+    0x5F5F5F,  # secondary-selection background for mouse regions
 ]
 
 

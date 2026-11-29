@@ -1,22 +1,23 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Cyberpunk-theme RGB faces, indexed terminal colors, and PuTTY compatibility limits."><title>Terminal colours and PuTTY | cpymacs</title><link rel="stylesheet" href="style.css"></head>
-<body><a class="skip" href="#content">Skip to content</a><header><a class="brand" href="index.html">cpymacs</a><span class="version">0.2.0 / experimental</span><p>C editing engine. Python customization. Independent frontends.</p></header>
+<body><a class="skip" href="#content">Skip to content</a><header><a class="brand" href="index.html">cpymacs</a><span class="version">0.2.1 / experimental</span><p>C editing engine. Python customization. Independent frontends.</p></header>
 <div class="layout"><nav aria-label="Documentation"><a href="index.html">Overview</a><a href="getting-started.html">Getting started</a><a href="terminal-colors.html" aria-current="page">Terminal colours</a><a href="architecture.html">Architecture</a><a href="commands.html">Commands</a><a href="api.html">Python API</a><a href="plugins.html">Plugins and modes</a><a href="migration.html">Emacs configuration port</a><a href="protocol.html">Client protocol</a><a href="compatibility.html">Compatibility</a><a href="performance.html">Performance</a><a href="verification.html">Verification</a><a href="safety.html">Safety</a></nav><main id="content"><h1>Cyberpunk faces, terminal colors and PuTTY</h1>
-<p>Version 0.2.0 uses the basic face RGB values of <a href="https://github.com/n3mo/cyberpunk-theme.el/blob/master/cyberpunk-theme.el">n3mo/cyberpunk-theme.el 1.22</a>. The native default and bundled Python profile agree. The former contrast adapter has been removed: truecolor output keeps the chosen RGB values and 256-color output uses nearest indexed colors.</p>
+<p>Version 0.2.1 uses the basic face RGB values of <a href="https://github.com/n3mo/cyberpunk-theme.el/blob/master/cyberpunk-theme.el">n3mo/cyberpunk-theme.el 1.22</a>. The native default and bundled Python profile agree. The former contrast adapter has been removed: truecolor output keeps the chosen RGB values and 256-color output uses nearest indexed colors.</p>
 <h2>Reference face mapping</h2>
 <table><thead><tr><th>Face</th><th>RGB</th></tr></thead><tbody>
 <tr><td>Default foreground / background</td><td>#d3d3d3 / #000000</td></tr>
 <tr><td>Comment</td><td>#8b8989; italic in GUI when a matching font is available</td></tr>
 <tr><td>Keyword / builtin</td><td>#4c83ff</td></tr>
 <tr><td>Function / string / constant</td><td>#ff1493 / #61ce3c / #96cbfe</td></tr>
-<tr><td>Region</td><td>#7f073f background, preserving syntax foreground</td></tr>
+<tr><td>Keyboard region</td><td>#7f073f background, preserving syntax foreground</td></tr>
+<tr><td>Mouse region</td><td>#5f5f5f background (secondary-selection), preserving syntax foreground; actual document characters only</td></tr>
 <tr><td>Active mode line</td><td>#4c83ff on #333333</td></tr>
 <tr><td>Inactive mode line</td><td>#4d4d4d on #1a1a1a</td></tr>
 <tr><td>Cursor / minibuffer prompt</td><td>#dcdccc / #61ce3c</td></tr></tbody></table>
 <p>Exact RGB values are verified. A 256-color display necessarily approximates values. Fonts, terminal cell sizes, GUI font availability, italic support and the editor's simplified lexical modes prevent a general pixel-for-pixel Emacs guarantee. The terminal intentionally avoids unsupported italic/underline/bold controls that older clients interpret differently.</p>
 <h2>Terminal options</h2>
 <pre><code>./build/cpymacs --version
-# cpymacs 0.2.0
+# cpymacs 0.2.1
 ./build/cpymacs --nox --tui-colors=auto example.py
 # On a known RGB-compatible path:
 ./build/cpymacs --nox --tui-colors=truecolor example.py</code></pre>
@@ -25,13 +26,15 @@
 <tr><td>--tui-colors=256</td><td>Only indices 16-255. Configurable basic ANSI colors are not used.</td></tr>
 <tr><td>--tui-colors=truecolor</td><td>Exact RGB only. Requires a compatible client and any intervening multiplexer.</td></tr>
 <tr><td>--tui-colors=mono</td><td>Default terminal colors with reverse-video selection and cursor.</td></tr>
+<tr><td>--tui-mouse=terminal / editor</td><td>Default terminal: native mouse selection/system clipboard; optional editor: document selection, text drag and a separate internal clipboard.</td></tr>
 <tr><td>--tui-cursor=block / terminal</td><td>Software theme-colored block, or the client's cursor.</td></tr></tbody></table>
-<p>CLI values override CPYMACS_TUI_COLORS and CPYMACS_TUI_CURSOR. Indexed and RGB color grammars are never emitted together. Each face resets earlier attributes, so old underline/red attribute state cannot bleed into blank rows.</p>
+<p>CLI values override CPYMACS_TUI_COLORS, CPYMACS_TUI_CURSOR and CPYMACS_TUI_MOUSE. Indexed and RGB color grammars are never emitted together. Each face resets earlier attributes, so old underline/red attribute state cannot bleed into blank rows.</p>
 <h2>PuTTY setup and clipboard</h2>
-<p>In <a href="https://www.puttyssh.org/0.83/htmldoc/Chapter4.html">PuTTY configuration</a>, use UTF-8 in Window / Translation; permit ANSI and 256 colors in Window / Colours. For exact RGB also permit 24-bit color and explicitly select truecolor in cpymacs. Keep Terminal / Features / Disable bracketed paste mode unchecked.</p>
-<p>Keep Window / Selection / Shift overrides application's use of mouse enabled. Ordinary dragging selects inside cpymacs; dragging an existing selection moves it, with Ctrl for copying. Its right-click menu works with the editor's internal kill ring and labels internal paste as Yank. For the Windows clipboard use PuTTY's native Shift+right-click or Shift+Insert paste. Choosing Windows mouse-button behavior provides PuTTY's native context menu; Ctrl+right-click also opens that menu in PuTTY.</p>
+<p>In <a href="https://www.puttyssh.org/0.85/htmldoc/Chapter4.html">PuTTY configuration</a>, use UTF-8 in Window / Translation; permit ANSI and 256 colors in Window / Colours. For exact RGB also permit 24-bit color and explicitly select truecolor in cpymacs. Keep Terminal / Features / Disable bracketed paste mode unchecked.</p>
+<p>By default cpymacs does not capture mouse input: ordinary drag selection and right-click paste are handled by PuTTY and its Windows clipboard without Shift. Choose Windows under Window / Selection / Action of mouse buttons for a conventional context menu, and optionally turn off Auto-copy selected text for explicit Copy. PuTTY owns native highlight colors, row-padding selection and the screen text that is copied; cpymacs cannot apply its document-only mouse painting to that native overlay.</p>
+<p>Only with --tui-mouse=editor does cpymacs capture mouse input. That mode uses its own Copy / Cut / Paste clipboard, independent of the Emacs kill ring and the OS clipboard. Mouse highlights use #5f5f5f and omit UI padding; keyboard regions use #7f073f. Native PuTTY Shift overrides and Shift+Insert remain the route to the Windows clipboard in this optional mode. Standard PuTTY does not implement OSC 52 clipboard access.</p>
 <p>A remote application cannot directly read the Windows clipboard through an ordinary SSH stream. PuTTY may convert clipboard line endings to CR or filter control characters before transmission. cpymacs preserves received paste bytes, interprets CR/LF/CRLF as line endings, and never auto-indents pasted text. Original bytes already altered by the terminal cannot be reconstructed. Keep bracketed paste enabled: without delimiters, pasted characters and typed key commands are indistinguishable.</p>
 <h2>Verification boundary</h2>
 <p>Real PTY tests cover byte-for-byte received paste content, delayed/fragmented sequences, invalid and oversized transfer rejection, PuTTY function-key forms, X10/SGR mouse, resizing, wide characters, selection and color output. Legacy PuTTY SGR behavior is modeled from source. A Windows PuTTY binary was not run. X11 event tests are included but could not run in the verification sandbox because Unix listening sockets were forbidden. See <a href="verification.html">the verification record</a>.</p>
 </main></div>
-<footer>cpymacs 0.2.0 · MIT-licensed editor implementation · Updated November 29, 2026.<br>GNU Emacs is a separate project. Basic face colors follow cyberpunk-theme 1.22; complete Emacs compatibility is not claimed.</footer></body></html>
+<footer>cpymacs 0.2.1 · MIT-licensed editor implementation · Updated November 29, 2026.<br>GNU Emacs is a separate project. Basic face colors follow cyberpunk-theme 1.22; complete Emacs compatibility is not claimed.</footer></body></html>

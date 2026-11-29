@@ -30,8 +30,9 @@ static Window wait_editor(Display *d) {
 }
 static int send_key(Display *d,Window w,const char *token) {
     unsigned state=0;const char *name=token;
-    if(!strncmp(name,"C-",2)){state|=ControlMask;name+=2;}
-    if(!strncmp(name,"M-",2)){state|=Mod1Mask;name+=2;}
+    while(name[0]&&name[1]=='-'){
+        if(name[0]=='C')state|=ControlMask;else if(name[0]=='M')state|=Mod1Mask;else if(name[0]=='S')state|=ShiftMask;else break;name+=2;
+    }
     KeySym symbol=NoSymbol;
     if(strlen(name)==1)symbol=(unsigned char)*name;
     else if(!strcmp(name,"RET"))symbol=XK_Return;
@@ -63,7 +64,7 @@ static int read_clipboard(Display *d) {
             if(ev.type==SelectionNotify&&ev.xselection.property==None)return 3;
             Atom type;int format;unsigned long n,after;unsigned char *bytes=NULL;
             XGetWindowProperty(d,w,property,0,4*1024*1024,True,AnyPropertyType,&type,&format,&n,&after,&bytes);
-            if(type==incr){receiving=1;XDeleteProperty(d,w,property);XFlush(d);}
+            if(type==incr){receiving=1;XFlush(d);}
             else if(format==8){if(n)fwrite(bytes,1,n,stdout);if(!receiving||!n){if(bytes)XFree(bytes);XDestroyWindow(d,w);return 0;}}
             if(bytes)XFree(bytes);XFlush(d);
         }

@@ -30,20 +30,19 @@ static void resize_terminal(int signo){(void)signo;resized=1;}
 
 typedef struct {
     Connection *connection;
-    json_object *state;
+    json_object *state, *clipboard;
     int rows, cols;
-    bool done, failed, changed, menu, selecting, drag_pending, dragging, notice_presented;
+    bool done, failed, changed, menu, selecting, drag_pending, dragging, notice_presented, editor_mouse;
     int menu_x, menu_y, start_x, start_y, mouse_x, mouse_y, source_pane;
     int64_t drag_start, drag_end, drag_revision;
     char notice[256];
 } Terminal;
 
-static const char *const menu_items[] = {
-    "Copy to kill ring", "Cut to kill ring", "Yank from kill ring",
-    "System paste: Shift-Ins"
-};
-#define MENU_ROWS 4
-#define MENU_WIDTH 25
+/* This explicit editor mode has an independent clipboard. The default terminal
+ * mode leaves mouse selection and the system clipboard to the terminal client. */
+static const char *const menu_items[] = {"Copy", "Cut", "Paste"};
+#define MENU_ROWS 3
+#define MENU_WIDTH 12
 static TermPalette terminal_palette;
 static TermColors terminal_colors;
 static bool software_cursor;
@@ -465,11 +464,24 @@ static json_object *position_request(const char *op,int pane,int64_t line,int64_
 }
 static void menu_action(Terminal *terminal,int index) {
     terminal->menu=false;terminal->changed=true;
-    if(index==3) {
-        snprintf(terminal->notice,sizeof terminal->notice,"System clipboard: Shift-Insert, or Shift+right-click for PuTTY's paste/menu");return;
-    }
     if(index<0 || index>=MENU_ROWS)return;
-    json_object *r=request_new("command");json_set_string(r,"name",index==0?"copy-region-as-kill":index==1?"kill-region":"yank");issue(terminal,r);
+    terminal->notice[0]=0;terminal->notice_presented=false;
+    if(index==2) {
+        if(!terminal->clipboard || !json_object_get_string_len(terminal->clipboard)) {
+            snprintf(terminal->notice,sizeof terminal->notice,"Editor clipboard is empty; system clipboard uses --tui-mouse=terminal");return;
+        }
+        json_object *request=request_new("clipboard_paste");
+        json_object_object_add(request,"text",json_object_get(terminal->clipboard));issue(terminal,request);return;
+    }
+    json_object *response=send_request(terminal,request_new(index==0?"clipboard_copy":"clipboard_cut"));
+    json_object *text=json_field(response,"result");
+    if(response && jbool(response,"ok",false) && text && json_object_is_type(text,json_type_string) && json_object_get_string_len(text)>0) {
+        /* Retain the already-decoded result: a successful Cut cannot lose its
+           clipboard text to an unnecessary second allocation. */
+        if(terminal->clipboard)json_object_put(terminal->clipboard);
+        terminal->clipboard=json_object_get(text);
+    }
+    if(response)json_object_put(response);
 }
 static void mouse_event(Terminal *terminal,const InputEvent *event) {
     unsigned button=event->button&3;bool motion=(event->button&32)!=0;
@@ -514,6 +526,20 @@ static void mouse_event(Terminal *terminal,const InputEvent *event) {
         return;
     }
     if(button==2) {
+        terminal->selecting=terminal->drag_pending=terminal->dragging=false;
+        if(inside) {
+            json_object *request=position_request("hit_test",pane,line,column);
+            json_object_object_add(request,"no_snapshot",json_object_new_boolean(true));
+            json_object *answer=send_request(terminal,request);
+            bool ok=answer && jbool(answer,"ok",false);
+            bool selected=ok && jbool(json_field(answer,"result"),"selected",false);
+            if(answer)json_object_put(answer);
+            if(!ok || terminal->done)return;
+            /* A context menu inside the selection keeps it for Copy/Cut.
+               Elsewhere it opens at the clicked insertion position for Paste. */
+            if(!selected)issue(terminal,position_request("click",pane,line,column));
+            if(terminal->done)return;
+        }
         terminal->menu=true;terminal->menu_x=event->x;terminal->menu_y=event->y;
         if(terminal->menu_x>terminal->cols-MENU_WIDTH)terminal->menu_x=terminal->cols-MENU_WIDTH;
         if(terminal->menu_x<0)terminal->menu_x=0;
@@ -541,6 +567,7 @@ static void flush_keys(Terminal *terminal,json_object **keys) {
     json_object *request=request_new("keys");json_object_object_add(request,"keys",*keys);*keys=NULL;issue(terminal,request);
 }
 static void dispatch(Terminal *terminal,InputEvent *event,json_object **keys) {
+    if(event->type==EVENT_MOUSE && !terminal->editor_mouse)return;
     if(event->type==EVENT_KEY && terminal->drag_pending &&
        (!strcmp(event->key,"ESC") || !strcmp(event->key,"C-g"))) {
         flush_keys(terminal,keys);terminal->drag_pending=terminal->dragging=terminal->selecting=false;
@@ -558,14 +585,13 @@ static void dispatch(Terminal *terminal,InputEvent *event,json_object **keys) {
         terminal->menu=false;terminal->changed=true;
         if(!strcmp(event->key,"c"))menu_action(terminal,0);
         else if(!strcmp(event->key,"x"))menu_action(terminal,1);
-        else if(!strcmp(event->key,"y"))menu_action(terminal,2);
-        else if(!strcmp(event->key,"p"))menu_action(terminal,3);
+        else if(!strcmp(event->key,"v") || !strcmp(event->key,"p"))menu_action(terminal,2);
         else if(strcmp(event->key,"ESC") && strcmp(event->key,"C-g")) {
             json_object *r=request_new("key");json_set_string(r,"key",event->key);issue(terminal,r);
         }
     }
 }
-int tui_run(Connection *connection,const char *color_policy,const char *cursor_policy) {
+int tui_run(Connection *connection,const char *color_policy,const char *cursor_policy,const char *mouse_policy) {
     TermColors requested;
     if(!term_colors_parse(color_policy,&requested)) {
         fputs("cpymacs: --tui-colors must be auto, truecolor, 256, or mono\n",stderr);return 2;
@@ -573,6 +599,10 @@ int tui_run(Connection *connection,const char *color_policy,const char *cursor_p
     if(cursor_policy && strcmp(cursor_policy,"block") && strcmp(cursor_policy,"terminal")) {
         fputs("cpymacs: --tui-cursor must be block or terminal\n",stderr);return 2;
     }
+    if(mouse_policy && strcmp(mouse_policy,"terminal") && strcmp(mouse_policy,"editor")) {
+        fputs("cpymacs: --tui-mouse must be terminal or editor\n",stderr);return 2;
+    }
+    bool editor_mouse=mouse_policy && !strcmp(mouse_policy,"editor");
     terminal_colors=term_colors_resolve(requested,getenv("TERM"),getenv("COLORTERM"));
     software_cursor=!cursor_policy || !strcmp(cursor_policy,"block");
     if(!isatty(STDIN_FILENO)||!isatty(STDOUT_FILENO)){fputs("cpymacs: terminal frontend needs a TTY; use --batch for JSON Lines\n",stderr);return 2;}
@@ -581,10 +611,12 @@ int tui_run(Connection *connection,const char *color_policy,const char *cursor_p
     if(tcsetattr(STDIN_FILENO,TCSAFLUSH,&raw)!=0)return 1;
     terminal_active=true;stopping=0;resized=1;atexit(restore);
     signal(SIGTERM,stop);signal(SIGINT,stop);signal(SIGHUP,stop);signal(SIGWINCH,resize_terminal);
-    fputs("\033[?1049h\033[?2004h\033[?1002h\033[?1006h\033[?25l",stdout);fflush(stdout);
+    fputs("\033[?1049h\033[?2004h\033[?1000l\033[?1002l\033[?1003l\033[?1006l",stdout);
+    if(editor_mouse)fputs("\033[?1002h\033[?1006h",stdout);
+    fputs("\033[?25l",stdout);fflush(stdout);
     Input input={.escape_timeout=250};const char *delay=getenv("CPYMACS_ESC_TIMEOUT_MS");
     if(delay){char *end=NULL;long value=strtol(delay,&end,10);if(end!=delay && !*end && value>=25 && value<=2000)input.escape_timeout=(int)value;}
-    Terminal terminal={.connection=connection};char *cache[200]={0};int oldrows=0,oldcols=0;
+    Terminal terminal={.connection=connection,.editor_mouse=editor_mouse};char *cache[200]={0};int oldrows=0,oldcols=0;
     int64_t next_poll=milliseconds()+250;
     InputEvent held={0};bool have_held=false;
     while(!stopping && !terminal.done) {
@@ -639,6 +671,7 @@ int tui_run(Connection *connection,const char *color_policy,const char *cursor_p
     }
     restore();for(int i=0;i<200;i++)free(cache[i]);
     if(terminal.state)json_object_put(terminal.state);
+    if(terminal.clipboard)json_object_put(terminal.clipboard);
     if(have_held && held.request)json_object_put(held.request);
     free(input.bytes);free(input.paste_text);
     if(terminal.failed)fputs("cpymacs: backend disconnected\n",stderr);

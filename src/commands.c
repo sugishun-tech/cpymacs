@@ -151,7 +151,7 @@ static void show_text(Editor *e,const char *name,const char *s) {
 static void query_next(Editor *e) {
     Buffer *b=editor_buffer(e); size_t at=editor_find(b,e->replace_from,b->point,false);
     if(at==SIZE_MAX) { prompt_clear(e); editor_message(e,"Query replace finished"); return; }
-    e->replace_at=at; b->point=at+strlen(e->replace_from); b->mark=at; b->has_mark=b->mark_active=true;
+    e->replace_at=at; b->point=at+strlen(e->replace_from); b->mark=at; b->has_mark=b->mark_active=true;b->selection_origin=CP_SELECTION_KEYBOARD;
     prompt(e,"Replace? y/n/!/q: ","query-step","");
 }
 static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool explicit_count) {
@@ -164,6 +164,19 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
         prompt_clear(e); e->key_prefix[0]=0; e->prefix_set=false; b->mark_active=false; e->macro_recording=false;
         editor_message(e,"Quit"); return true;
     }
+    bool mouse_selection=b->selection_origin==CP_SELECTION_MOUSE && b->has_mark && b->mark_active && b->point!=b->mark;
+    if(mouse_selection && (CMD("forward-char") || CMD("backward-char") || CMD("forward-word") || CMD("backward-word") ||
+       CMD("beginning-of-line") || CMD("end-of-line") || CMD("beginning-of-buffer") || CMD("end-of-buffer") ||
+       CMD("next-line") || CMD("previous-line") || CMD("goto-line") || CMD("goto-char") ||
+       CMD("scroll-up-command") || CMD("scroll-down-command"))) {
+        /* An ordinary arrow closes a mouse selection at its corresponding
+           edge. Explicit numeric motion keeps the normal command count. */
+        if(!explicit_count && count==1 && (CMD("forward-char") || CMD("backward-char"))) {
+            size_t a=b->point<b->mark?b->point:b->mark,z=b->point>b->mark?b->point:b->mark;
+            b->point=CMD("forward-char")?z:a;b->mark_active=false;return true;
+        }
+        b->mark_active=false;
+    }
     if(CMD("forward-char") || CMD("backward-char")) { b->point=move_char(b,b->point,CMD("forward-char")?count:-count); return true; }
     if(CMD("forward-word") || CMD("backward-word")) { b->point=move_word(b,b->point,CMD("forward-word")?count:-count); return true; }
     if(CMD("beginning-of-line") || CMD("end-of-line")) {
@@ -171,7 +184,7 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
         b->point=text_line_start(&b->text,(size_t)line); if(CMD("end-of-line")) b->point=eol(b,b->point); return true;
     }
     if(CMD("beginning-of-buffer") || CMD("end-of-buffer")) {
-        b->mark=b->point; b->has_mark=true;
+        b->mark=b->point; b->has_mark=true;b->selection_origin=CP_SELECTION_KEYBOARD;
         if(explicit_count) { long part=count<0?0:count>10?10:count; size_t ch=text_chars(&b->text)*(size_t)part/10; b->point=text_char_to_byte(&b->text,CMD("beginning-of-buffer")?ch:text_chars(&b->text)-ch); }
         else b->point=CMD("beginning-of-buffer")?0:size; return true;
     }
@@ -193,11 +206,11 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
     }
     if(CMD("newline") || CMD("newline-and-indent") || CMD("open-line")) {
         if(count<0 || count>100000) { editor_message(e,"Invalid newline count"); return false; }
-        size_t old=b->point,indent=0;
+        size_t old=mouse_selection?(b->point<b->mark?b->point:b->mark):b->point,indent=0;
         if(CMD("newline-and-indent") || (CMD("newline") && b->auto_indent)) {
-            size_t start=text_line_start(&b->text,text_line_of(&b->text,b->point));
-            while(start+indent<b->point && text_byte(&b->text,start+indent)==' ') indent++;
-            size_t p=b->point; while(p>start && (text_byte(&b->text,p-1)==' ' || text_byte(&b->text,p-1)=='\t')) p--;
+            size_t start=text_line_start(&b->text,text_line_of(&b->text,old));
+            while(start+indent<old && text_byte(&b->text,start+indent)==' ') indent++;
+            size_t p=old; while(p>start && (text_byte(&b->text,p-1)==' ' || text_byte(&b->text,p-1)=='\t')) p--;
             if(b->syntax.kind==1 && p>start && text_byte(&b->text,p-1)==':') indent+=(size_t)b->indent_width;
         }
         size_t newline_width=b->crlf?2:1,step=indent+newline_width;
@@ -212,15 +225,24 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
         size_t n=(size_t)b->indent_width*(size_t)count; char *s=xmalloc(n); memset(s,' ',n); bool ok=editor_insert(e,s,n); free(s); return ok;
     }
     if(CMD("delete-char") || CMD("backward-delete-char-untabify")) {
+        if(mouse_selection && count) {
+            size_t a=b->point<b->mark?b->point:b->mark,z=b->point>b->mark?b->point:b->mark;
+            return editor_replace(e,a,z-a,"",0);
+        }
         long n=CMD("delete-char")?count:-count; size_t at=move_char(b,b->point,n),a=at<b->point?at:b->point,z=at>b->point?at:b->point;
         if(explicit_count && CMD("delete-char")) { e->last_kind=1; return kill_range(e,a,z,n<0,false,previous_kind==1); }
         return editor_replace(e,a,z-a,"",0);
     }
-    if(CMD("set-mark-command")) { if(!explicit_count && b->mark_active) { b->mark_active=false; editor_message(e,"Mark deactivated"); } else { b->mark=b->point; b->has_mark=b->mark_active=true; editor_message(e,"Mark set"); } return true; }
-    if(CMD("mark-whole-buffer")) { b->mark=size; b->has_mark=b->mark_active=true; b->point=0; return true; }
-    if(CMD("exchange-point-and-mark")) { if(!b->has_mark) { editor_message(e,"No mark set in this buffer"); return false; } size_t t=b->point;b->point=b->mark;b->mark=t;b->mark_active=true;return true; }
+    if(CMD("set-mark-command")) {
+        bool was_keyboard=b->selection_origin==CP_SELECTION_KEYBOARD;b->selection_origin=CP_SELECTION_KEYBOARD;
+        if(!explicit_count && b->mark_active && was_keyboard){b->mark_active=false;editor_message(e,"Mark deactivated");}
+        else{b->mark=b->point;b->has_mark=b->mark_active=true;editor_message(e,"Mark set");}return true;
+    }
+    if(CMD("mark-whole-buffer")) { b->mark=size; b->has_mark=b->mark_active=true; b->point=0;b->selection_origin=CP_SELECTION_KEYBOARD;return true; }
+    if(CMD("exchange-point-and-mark")) { if(!b->has_mark) { editor_message(e,"No mark set in this buffer"); return false; } size_t t=b->point;b->point=b->mark;b->mark=t;b->mark_active=true;b->selection_origin=CP_SELECTION_KEYBOARD;return true; }
     if(CMD("kill-region") || CMD("copy-region-as-kill")) {
         if(!b->has_mark) { editor_message(e,"The mark is not set"); return false; }
+        b->selection_origin=CP_SELECTION_KEYBOARD;
         bool copy=CMD("copy-region-as-kill"); e->last_kind=copy?0:1;
         return kill_range(e,b->point,b->mark,b->point>b->mark,copy,!copy && previous_kind==1);
     }
@@ -256,7 +278,7 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
         }
         const char *s=e->kill_ring[e->yank_index];
         if(!editor_replace(e,e->yank_start,removed,s,strlen(s))) return false;
-        b->point=e->yank_start+strlen(s);b->mark=e->yank_start;b->has_mark=true;
+        b->point=e->yank_start+strlen(s);b->mark=e->yank_start;b->has_mark=true;b->selection_origin=CP_SELECTION_KEYBOARD;
         e->yank_end=b->point;e->last_kind=2;return true;
     }
     if(CMD("undo") || CMD("undo-only") || CMD("redo") || CMD("undo-redo")) { e->last_kind=3;return undo(e,CMD("redo")||CMD("undo-redo"),count); }

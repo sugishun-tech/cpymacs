@@ -101,6 +101,12 @@ class EditorTests(unittest.TestCase):
         path.write_text(content)
         return path
 
+    def mouse_select(self, session, start, end, *, start_line=0, end_line=0):
+        session.request('click', line=start_line, column=start)
+        session.request('click', line=end_line, column=end, extend=True)
+        self.assertTrue(session.pane['mark_active'])
+        self.assertEqual(session.pane['selection_origin'], 'mouse')
+
     def test_default_four_spaces(self):
         s = self.session()
         s.keys('TAB', 'x', 'RET', 'TAB')
@@ -262,11 +268,170 @@ class EditorTests(unittest.TestCase):
         s.keys('M-y')
         self.assertEqual(s.text(), 'old')
 
+    def test_clipboard_copy_keeps_selection_and_existing_yank(self):
+        s = self.session()
+        s.set('OLD')
+        s.keys('C-k', 'C-g')
+        s.set('NEW')
+        s.keys('C-k', 'C-y')
+        generation = s.state['kill_generation']
+        self.mouse_select(s, 0, 3)
+        state_id = s.state['state_id']
+        before = (s.pane['point'], s.pane['mark'])
+        copied = s.request('clipboard_copy')['result']
+        self.assertEqual(copied, 'NEW')
+        self.assertEqual(s.state['state_id'], state_id)
+        self.assertEqual((s.pane['point'], s.pane['mark']), before)
+        self.assertTrue(s.pane['mark_active'])
+        self.assertEqual(s.pane['selection_origin'], 'mouse')
+        self.assertEqual(s.state['kill_generation'], generation)
+        # Copy is read-only, so an earlier valid keyboard yank remains valid.
+        s.keys('M-y')
+        self.assertEqual(s.text(), 'OLD')
+
+    def test_clipboard_cut_and_paste_do_not_enter_kill_ring(self):
+        s = self.session()
+        s.set('KEYBOARD')
+        s.keys('C-k')
+        generation = s.state['kill_generation']
+        s.set('left SELECT right')
+        self.mouse_select(s, 5, 11)
+        self.assertEqual(s.request('clipboard_cut')['result'], 'SELECT')
+        self.assertEqual(s.text(), 'left  right')
+        self.assertFalse(s.pane['mark_active'])
+        self.assertEqual(s.state['kill_generation'], generation)
+        self.assertEqual(s.request('kill_ring', no_snapshot=True)['result'], 'KEYBOARD')
+        s.keys('C-/')
+        self.assertEqual(s.text(), 'left SELECT right')
+        s.keys('C-?')
+        self.assertEqual(s.text(), 'left  right')
+        s.request('clipboard_paste', text='\tCLIP\r\n  ')
+        self.assertEqual(s.text(), 'left \tCLIP\r\n   right')
+        self.assertEqual(s.state['kill_generation'], generation)
+        self.assertEqual(s.request('kill_ring', no_snapshot=True)['result'], 'KEYBOARD')
+        s.keys('C-/')
+        self.assertEqual(s.text(), 'left  right')
+        s.keys('C-y')
+        self.assertEqual(s.text(), 'left KEYBOARD right')
+
+    def test_clipboard_edits_invalidate_stale_yank_pop(self):
+        for operation in ('clipboard_cut', 'clipboard_paste'):
+            with self.subTest(operation=operation):
+                s = self.session()
+                s.set('RING')
+                s.keys('C-k', 'C-y')
+                generation = s.state['kill_generation']
+                self.mouse_select(s, 0, 4)
+                if operation == 'clipboard_cut':
+                    s.request(operation)
+                    expected = ''
+                else:
+                    s.request(operation, text='CLIP')
+                    expected = 'CLIP'
+                s.keys('M-y', expected=False)
+                self.assertEqual(s.text(), expected)
+                self.assertEqual(s.state['kill_generation'], generation)
+                self.assertEqual(s.request('kill_ring', no_snapshot=True)['result'], 'RING')
+
+    def test_clipboard_raw_selection_excludes_display_padding(self):
+        s = self.session()
+        original = 'left 日\tB \r\nright'
+        s.set(original)
+        self.mouse_select(s, 5, 0, end_line=1)
+        self.assertEqual(s.request('clipboard_copy')['result'], '日\tB \r\n')
+        self.assertEqual(s.request('hit_test', line=0, column=999)['result']['selected'], False)
+        self.assertEqual(s.request('clipboard_cut')['result'], '日\tB \r\n')
+        self.assertEqual(s.text(), 'left right')
+        s.keys('C-/')
+        self.assertEqual(s.text(), original)
+        s.set('ab  \nZ')
+        self.mouse_select(s, 0, 1, end_line=1)
+        self.assertTrue(s.request('hit_test', line=0, column=2)['result']['selected'])
+        self.assertFalse(s.request('hit_test', line=0, column=4)['result']['selected'])
+        self.assertFalse(s.request('hit_test', line=0, column=999)['result']['selected'])
+        self.assertEqual(s.request('clipboard_copy')['result'], 'ab  \nZ')
+
+    def test_clipboard_readonly_and_no_selection(self):
+        s = self.session()
+        s.set('safe')
+        self.assertEqual(s.request('clipboard_copy')['result'], '')
+        self.assertEqual(s.request('clipboard_cut')['result'], '')
+        self.mouse_select(s, 0, 4)
+        s.keys('C-x', 'C-q')
+        self.assertEqual(s.request('clipboard_copy')['result'], 'safe')
+        s.request('clipboard_cut', expected=False)
+        s.request('clipboard_paste', text='changed', expected=False)
+        self.assertEqual(s.text(), 'safe')
+        self.assertTrue(s.pane['mark_active'])
+        self.assertEqual(s.pane['selection_origin'], 'mouse')
+
+    def test_mouse_typing_deletion_and_keyboard_mark_are_distinct(self):
+        s = self.session()
+        for key, replacement in (('x', 'x'), ('DEL', ''), ('<delete>', ''), ('TAB', '    '), ('RET', '\n')):
+            with self.subTest(key=key):
+                s.set('aaSELECTzz')
+                self.mouse_select(s, 2, 8)
+                generation = s.state['kill_generation']
+                s.keys(key)
+                self.assertEqual(s.text(), 'aa' + replacement + 'zz')
+                self.assertFalse(s.pane['mark_active'])
+                self.assertEqual(s.state['kill_generation'], generation)
+                s.keys('C-/')
+                self.assertEqual(s.text(), 'aaSELECTzz')
+        s.set('aaSELECTzz', 2)
+        s.keys('C-SPC')
+        s.command('forward-char', count=6)
+        self.assertEqual(s.pane['selection_origin'], 'keyboard')
+        s.keys('x')
+        self.assertEqual(s.text(), 'aaSELECTxzz')
+
+    def test_mouse_tab_via_python_command_replaces_selection(self):
+        s = self.session('--config', PROFILE, self.directory / 'example.html')
+        s.set('aaSELECTzz')
+        self.mouse_select(s, 2, 8)
+        s.keys('TAB')
+        self.assertEqual(s.text(), 'aa  zz')
+        s.keys('C-/')
+        self.assertEqual(s.text(), 'aaSELECTzz')
+
+    def test_mouse_arrows_collapse_and_keyboard_mark_starts_fresh(self):
+        s = self.session()
+        s.set('aaSELECTzz')
+        self.mouse_select(s, 2, 8)
+        s.keys('<left>')
+        self.assertEqual(s.pane['point'], 2)
+        self.assertFalse(s.pane['mark_active'])
+        self.mouse_select(s, 8, 2)
+        s.keys('<right>')
+        self.assertEqual(s.pane['point'], 8)
+        self.assertFalse(s.pane['mark_active'])
+        self.mouse_select(s, 2, 8)
+        s.keys('C-SPC')
+        self.assertEqual(s.pane['selection_origin'], 'keyboard')
+        self.assertEqual(s.pane['point'], 8)
+        self.assertEqual(s.pane['mark'], 8)
+        self.assertTrue(s.pane['mark_active'])
+        s.keys('C-b')
+        self.assertEqual(s.pane['point'], 7)
+        self.assertTrue(s.pane['mark_active'])
+        self.assertEqual(s.request('selection')['result'], 'T')
+        self.assertEqual(s.request('clipboard_copy')['result'], 'T')
+        self.assertEqual(s.pane['selection_origin'], 'keyboard')
+
+    def test_clipboard_paste_destination_guard(self):
+        s = self.session()
+        s.set('abc')
+        self.mouse_select(s, 0, 3)
+        state = s.state['state_id']
+        s.keys('x')
+        s.request('clipboard_paste', text='late', expected_state_id=state, expected=False)
+        self.assertEqual(s.text(), 'x')
+
     def test_paste_is_literal_in_python_and_one_undo(self):
         s = self.session(self.directory / 'literal.py')
         prefix = 'def f():\n    '
         clipboard = '\tif x:\r\n \treturn "日本語"  \n\n  tail\t\r'
-        for operation in ('insert', 'yank_external'):
+        for operation in ('insert', 'yank_external', 'clipboard_paste'):
             with self.subTest(operation=operation):
                 s.set(prefix, len(prefix))
                 self.assertTrue(s.pane['auto_indent'])
@@ -280,7 +445,7 @@ class EditorTests(unittest.TestCase):
     def test_paste_replaces_selection_without_indentation(self):
         s = self.session(self.directory / 'selection.py')
         clipboard = '\tA\n  B  \n'
-        for operation in ('insert', 'yank_external'):
+        for operation in ('insert', 'yank_external', 'clipboard_paste'):
             with self.subTest(operation=operation):
                 s.set('left REPLACE right', 5)
                 s.keys('C-SPC')

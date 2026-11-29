@@ -2,7 +2,7 @@
 
 A native C editor with Python customization and independent terminal and X11 frontends.
 
-[0.2.0 の修正内容・PuTTY 設定・検証結果（日本語）](FIXES-ja.md)
+[0.2.1 の修正内容・PuTTY 設定・検証結果（日本語）](FIXES-ja.md)
 
 The editing engine, text storage, built-in commands, protocol server, terminal UI,
 GUI and incremental lexical scanner are written in C11. Python is embedded in the
@@ -92,60 +92,74 @@ environment on `PATH`. Startup never installs packages or contacts ELPA/MELPA.
 These plugins recreate the configuration's editing policies. They implement basic cyberpunk face RGB values, while full web-mode, js2-mode,
 CC Mode, tree-sitter, font shaping and every Emacs theme face remain outside this editor. See the [setting-by-setting migration map](docs/migration.html).
 
-## Mouse, literal paste and PuTTY (0.2.0)
+## Mouse, literal paste and PuTTY (0.2.1)
 
-The X11 GUI supports left-drag selection, dragging selected text to move it,
-Ctrl-drag to copy, and a right-click Copy / Cut / Paste menu. Middle-click pastes
-PRIMARY. Incoming Xdnd UTF-8 text and local file:// drops are accepted. Text moves
-are one Undo operation. Cross-buffer drag moves are rejected; use copy/paste.
-Clipboard conversions preserve Unicode or reject unsupported data, never replace
-unrepresentable text with question marks. Delayed transfers are cancelled if their
-destination changes. Empty/unsupported clipboard data never falls back to stale
-kill-ring content.
+The X11 GUI has ordinary **Copy / Cut / Paste** on right-click. Copy keeps the
+selection; a right-click inside it preserves it, while a right-click outside moves
+the insertion point to that location. Cut and Paste are single Undo operations.
+Mouse clipboard actions do not read or modify the Emacs kill ring. `C-y` / `M-y`
+stay keyboard kill-ring commands; keyboard kills do not overwrite the OS clipboard.
+Explicit OS clipboard shortcuts include Ctrl+Insert / Shift+Delete / Shift+Insert.
 
-Paste preserves received text, tabs, whitespace and line endings, replaces an
-active region in one undo group, and never runs automatic indentation. Oversized,
-invalid UTF-8 and NUL-containing transfers are rejected without partial insertion.
-Selection/copy/drag transfer size is bounded to 2 MiB; GUI incoming paste is bounded
-to 8 MiB and every serialized protocol frame must fit the 16 MiB limit.
+Mouse selection has the cyberpunk secondary-selection background **#5f5f5f**;
+keyboard mark selection retains region background **#7f073f**. Mouse selection
+highlights actual document characters, including real trailing spaces and tabs,
+but not the UI padding beyond a line ending or on an empty line. Newline bytes
+still copy correctly. Typing, Delete and Backspace replace/delete a mouse-selected
+range; ordinary arrows collapse or clear it. Keyboard mark behavior is retained.
 
-The TUI supports SGR and X10 mouse selection, selected-text drag move/Ctrl-copy,
-and an internal Copy / Cut / Yank context menu. For the **Windows clipboard** in
-PuTTY use its native **Shift+right-click or Shift+Insert** paste. Keep **Shift
-overrides application's use of mouse** enabled; Shift-drag performs native terminal
-selection. PuTTY's Windows mouse-button mode provides its own context menu.
-A remote SSH editor cannot read the Windows clipboard directly. PuTTY may convert
-OS clipboard line endings to CR or filter controls before transmission; cpymacs
-preserves the bytes it receives and displays CR/LF/CRLF as logical line breaks.
-Bytes already changed by the client cannot be recovered remotely.
+The GUI supports selected-text drag move / Ctrl-drag copy and incoming Xdnd
+UTF-8 text / local-file drops. Cross-buffer drag moves are rejected; use copy/paste.
+Middle-click pastes PRIMARY. Unicode clipboard conversion is lossless or rejected.
+Large INCR transfers no longer acknowledge the initial property twice, avoiding a
+race that could delete the first incoming chunk. Empty/unsupported clipboard data
+never falls back to stale kill-ring content.
 
-Keep PuTTY **Disable bracketed paste mode** unchecked. Bracketed paste is buffered
-until the end marker, including interruptions longer than two seconds, and entered
-as one edit. Without bracket delimiters, keyboard input and paste cannot be reliably
-distinguished. Use UTF-8 under Window / Translation and permit ANSI/256 colors under
-Window / Colours.
+**The TUI defaults to `--tui-mouse=terminal`.** It does not capture the mouse, so
+PuTTY's normal drag selection and right-click paste work with the Windows clipboard
+without Shift. For a conventional right-click menu, select Windows under PuTTY's
+Window / Selection / Action of mouse buttons. If desired, disable Auto-copy
+selected text so Copy is explicit. PuTTY itself controls this native selection's
+highlight, screen-padding behavior, copied screen text and mouse bindings; the
+editor cannot apply its document-only selection painting to PuTTY's native overlay.
+
+For application-controlled selection and text dragging, explicitly use
+`--tui-mouse=editor`. Its Copy / Cut / Paste menu uses a separate **in-process editor
+clipboard**, not the Windows clipboard and not the kill ring. The mouse/keyboard
+background distinction and no-padding painting apply in this mode. To reach
+PuTTY's OS clipboard while this mode captures the mouse, use its native Shift
+mouse overrides or Shift+Insert. Standard PuTTY does not offer OSC 52 clipboard
+access to the remote application. CPYMACS_TUI_MOUSE sets the default; CLI wins.
+
+Paste preserves received text, tabs, whitespace and raw line endings, replaces an
+active region in one undo group, and never automatically indents. Keep PuTTY
+**Disable bracketed paste mode** unchecked. Transfers remain buffered until the
+end marker even across long pauses. Without delimiters, paste and ordinary typed
+commands cannot be reliably distinguished. PuTTY may itself convert OS newlines
+to CR or filter controls before transmission; bytes already changed by the client
+cannot be reconstructed by the editor.
+
+Invalid UTF-8, NUL-containing and oversized transfers are rejected without partial
+insertion. Selection/copy/drag transfer size is bounded to 2 MiB; GUI incoming paste
+to 8 MiB; every serialized protocol frame must fit 16 MiB. Use UTF-8 under PuTTY
+Window / Translation and permit ANSI/256 colors under Window / Colours.
 
 ```sh
 ./build/cpymacs --version
-# cpymacs 0.2.0
-./build/cpymacs --nox --tui-colors=auto example.py
+# cpymacs 0.2.1
+./build/cpymacs --nox example.py
 
 # Exact RGB on a known 24-bit-compatible client / multiplexer:
 ./build/cpymacs --nox --tui-colors=truecolor example.py
 ```
 
-The default palette now matches basic **n3mo/cyberpunk-theme.el 1.22** RGB values.
-The old contrast boost is removed. GUI and truecolor use those values directly;
-256-color terminals use the nearest indexed colors. Fonts, terminal cells, missing
-italic fonts and simplified syntax modes mean full pixel identity with Emacs is
-not guaranteed. Selection preserves token foreground colors. Comments use italic
-fonts in X11 when available; the terminal avoids legacy-unsafe attributes.
-
-`--tui-colors` accepts `auto` (default), `256`, `truecolor`, and `mono`.
-`auto` conservatively uses indexed colors for recognized TERM values and never
-promotes COLORTERM hints to RGB. `--tui-cursor` accepts `block` or `terminal`.
+The default palette matches basic **n3mo/cyberpunk-theme.el 1.22** RGB values. GUI
+and truecolor use those values directly; 256-color terminals approximate them.
+Fonts, terminal cells and simplified syntax modes prevent a full pixel-identity
+claim. `--tui-colors` accepts auto (default), 256, truecolor and mono. AUTO never
+promotes COLORTERM hints to RGB. `--tui-cursor` accepts block or terminal.
 Environment defaults are CPYMACS_TUI_COLORS / CPYMACS_TUI_CURSOR; CLI wins.
-[Terminal colors](docs/terminal-colors.html) records reference values and limits.
+[Terminal colors](docs/terminal-colors.html) records the reference values and limits.
 
 ## Customize with Python
 
@@ -244,15 +258,16 @@ ASAN_OPTIONS=detect_leaks=1 ./build-asan/test_term_style
 ```
 
 The property suite checks randomized UTF-8/CR/LF/CRLF editing against an independent
-reference string, including CRLF pairs split across pieces. Backend, rendering,
-clipboard helper and real PTY regressions cover the 0.2.0 fixes. Unix-socket and
+reference string, including CRLF pairs split across pieces. Backend, rendering, real PTY and production GUI-event/clipboard tests cover the
+0.2.1 fixes. Headless GUI tests simulate Xlib boundaries while using the real backend. Unix-socket and
 X11 event tests explicitly skip when the environment prohibits those sockets.
 The supplied verification environment ran PTY and headless tests but could not
 run real X11 windows or a Windows PuTTY executable. LeakSanitizer is also blocked
 by ptrace there; ASan/UBSan checks use detect_leaks=0.
 [Verification](docs/verification.html) lists executed checks and skips.
 
-Before/after benchmarks against the supplied 0.1.2 source are reproducible:
+Historical 0.2.0 before/after benchmarks against the supplied 0.1.2 source are
+reproducible. Their stored numbers were not remeasured for 0.2.1:
 
 ```sh
 python bench/compare_core.py /path/to/0.1.2-build build

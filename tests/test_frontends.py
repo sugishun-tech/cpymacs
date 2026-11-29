@@ -149,18 +149,18 @@ class FrontendTests(unittest.TestCase):
             drive('type','abc')
             drive('keys','C-a','C-f','X','C-x','C-s')
             until(lambda:target.exists() and target.read_text()=='aXbc')
-            drive('keys','C-x','h','M-w')
+            drive('keys','C-x','h','C-Insert')
             until(lambda:drive('read-clipboard')==b'aXbc')
             # Test the GUI-to-clipboard INCR path, larger than one X property.
             long_text='copy '*16000
             request('set_text',text=long_text)
-            drive('keys','C-x','h','M-w')
+            drive('keys','C-x','h','C-Insert')
             until(lambda:drive('read-clipboard')==long_text.encode())
             request('set_text',text='')
             request('point',byte=0)
             owner=self.launch([DRIVER,'serve-clipboard','external paste'],env=env,stdout=subprocess.PIPE)
             self.assertEqual(owner.stdout.readline(),b'ready\n')
-            drive('keys','C-y')
+            drive('keys','S-Insert')
             until(lambda:text()=='external paste')
             self.assertEqual(owner.wait(timeout=5),0)
             old_cols=request('snapshot',no_snapshot=False)['state']['cols']
@@ -223,9 +223,10 @@ class FrontendTests(unittest.TestCase):
             _,_,cw,lh=map(int,drive('geometry').split())
             self.assertGreater(cw,0);self.assertGreater(lh,0)
             def select(start,end):drive('drag',start*cw+1,lh//2,end*cw+1,lh//2)
-            def menu(row):
-                drive('button',3,20,3*lh)
-                drive('button',1,20+cw,3*lh+row*(lh+6)+(lh+6)//2)
+            def menu(row,column=1):
+                x,y=column*cw+1,lh//2
+                drive('button',3,x,y)
+                drive('button',1,x+cw,y+row*(lh+6)+(lh+6)//2)
             reset('alpha beta gamma')
             select(0,5)
             drive('drag',2*cw+1,lh//2,16*cw+1,lh//2)
@@ -239,32 +240,45 @@ class FrontendTests(unittest.TestCase):
             request('command',name='undo')
             self.assertEqual(text(),'alpha beta gamma')
 
+            reset('keyboard ring')
+            drive('keys','C-x','h','M-w')
+            ring=request('kill_ring')['result']
+            self.assertEqual(ring,'keyboard ring')
             reset('one two');select(0,3);menu(0)
             until(lambda:drive('read-clipboard')==b'one')
+            selected=request('snapshot',no_snapshot=False)['state']['panes'][0]
+            self.assertTrue(selected['mark_active'])
+            self.assertEqual(selected['selection_origin'],'mouse')
+            self.assertEqual(request('selection')['result'],'one')
             # Copying preserves the bytes; right-click paste at EOL uses the OS clipboard.
-            drive('click',7*cw+1,lh//2);menu(2)
+            menu(2,7)
             until(lambda:text()=='one twoone')
             reset('one two');select(0,3);menu(1)
             until(lambda:text()==' two')
+            self.assertEqual(drive('read-clipboard'),b'one')
+            self.assertEqual(request('kill_ring')['result'],ring)
+            reset('')
+            drive('keys','C-y')
+            until(lambda:text()==ring)
             self.assertEqual(drive('read-clipboard'),b'one')
 
             reset('    anchor')
             drive('click',7*cw+1,lh//2)
             payload='  alpha\t  \n\n日本語é\n\t omega  \n'
-            owner=clipboard(payload.encode());menu(2)
+            owner=clipboard(payload.encode());menu(2,7)
             until(lambda:text()=='    anc'+payload+'hor');self.assertEqual(owner.wait(timeout=5),0)
             request('command',name='undo');self.assertEqual(text(),'    anchor')
             # The incoming INCR path must preserve all bytes over several properties.
             reset('')
             large=('  é\t  \n\n'*16000).encode()
-            owner=clipboard(large,'incr');drive('keys','C-y')
+            owner=clipboard(large,'incr');drive('keys','S-Insert')
             until(lambda:text().encode()==large);self.assertEqual(owner.wait(timeout=5),0)
             reset('')
-            owner=clipboard(b'caf\xe9\n','latin1');drive('keys','C-y')
+            owner=clipboard(b'caf\xe9\n','latin1');drive('keys','S-Insert')
             until(lambda:text()=='café\n');self.assertEqual(owner.wait(timeout=5),0)
             # A delayed conversion must not paste at a newly moved caret.
             reset('destination')
-            owner=clipboard(b'late payload','delayed');drive('keys','C-y')
+            owner=clipboard(b'late payload','delayed');drive('keys','S-Insert')
             request('point',byte=3)
             self.assertEqual(owner.wait(timeout=5),0);time.sleep(0.15)
             self.assertEqual(text(),'destination')

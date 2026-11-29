@@ -105,7 +105,16 @@ bool editor_replace(Editor *e,size_t at,size_t count,const char *s,size_t n) {
     b->mark_active=false; b->goal_valid=false;
     plugins_event(e,"text_changed"); return true;
 }
-bool editor_insert(Editor *e,const char *s,size_t n) { return editor_replace(e,editor_buffer(e)->point,0,s,n); }
+bool editor_insert(Editor *e,const char *s,size_t n) {
+    Buffer *b=editor_buffer(e);size_t at=b->point,removed=0;
+    /* Mouse selections follow ordinary text-field typing semantics. Keyboard
+       marks remain available to the Emacs commands and are not delete-on-type. */
+    if(n && b->selection_origin==CP_SELECTION_MOUSE && b->has_mark && b->mark_active) {
+        at=b->point<b->mark?b->point:b->mark;
+        removed=(b->point>b->mark?b->point:b->mark)-at;
+    }
+    return editor_replace(e,at,removed,s,n);
+}
 bool editor_set_text(Editor *e,const char *s,size_t n) {
     Buffer *b=editor_buffer(e); size_t size=text_size(&b->text),head=0,tail=0;
     if(!utf8_valid(s,n)) { editor_message(e,"Text must be UTF-8 without NUL bytes"); return false; }

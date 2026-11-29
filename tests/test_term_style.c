@@ -21,7 +21,7 @@ static double check_palette(const uint32_t source[CP_COLOR_COUNT]) {
         TermFace *f = &palette.face[i];
         double rgb = term_contrast(f->fg, f->bg);
         double indexed = term_contrast(term_index_rgb(f->fg256), term_index_rgb(f->bg256));
-        int base = i >= CP_FACE_SELECTED ? i - CP_FACE_SELECTED : i;
+        int base = i & ~CP_FACE_SELECTION_MASK;
         if (base >= CP_COLOR_COUNT) base = 0;
         if (base == CP_FACE_COMMENT) CHECK(f->fg == source[CP_FACE_COMMENT]);
         if (i == CP_FACE_DEFAULT) { CHECK(f->fg == source[0]); CHECK(f->bg == source[1]); }
@@ -29,6 +29,7 @@ static double check_palette(const uint32_t source[CP_COLOR_COUNT]) {
         if (i == CP_FACE_MODELINE) { CHECK(f->fg == source[17]); CHECK(f->bg == source[9]); }
         if (i == CP_FACE_MODELINE_INACTIVE) { CHECK(f->fg == source[16]); CHECK(f->bg == source[15]); }
         if (i == CP_FACE_SELECTED + CP_FACE_KEYWORD) { CHECK(f->fg == source[5]); CHECK(f->bg == source[8]); }
+        if (i == CP_FACE_MOUSE_SELECTED + CP_FACE_KEYWORD) { CHECK(f->fg == source[5]); CHECK(f->bg == source[20]); }
         CHECK(f->fg256 >= 16 && f->fg256 <= 255);
         CHECK(f->bg256 >= 16 && f->bg256 <= 255);
         if (rgb < minimum) minimum = rgb;

@@ -9,7 +9,7 @@
 typedef enum {
     TERM_COLORS_AUTO, TERM_COLORS_RGB, TERM_COLORS_256, TERM_COLORS_MONO
 } TermColors;
-enum { TERM_FACE_COUNT = 64, TERM_CURSOR_FACE = CP_FACE_CURSOR };
+enum { TERM_FACE_COUNT = 96, TERM_CURSOR_FACE = CP_FACE_CURSOR };
 typedef struct {
     uint32_t fg, bg;
     unsigned fg256, bg256;

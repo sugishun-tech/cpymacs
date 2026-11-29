@@ -88,7 +88,7 @@ class TerminalInputTests(unittest.TestCase):
         self.before = termios.tcgetattr(self.slave)
         fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
         self.terminal = self.launch(
-            [BINARY, "--nox", "--no-user-config", "--config", config,
+            [BINARY, "--nox", "--tui-mouse=editor", "--no-user-config", "--config", config,
              self.directory / "test.py"], stdin=self.slave, stdout=self.slave,
             env=dict(os.environ, TERM="putty-256color", LC_ALL="C.UTF-8"),
         )
@@ -180,6 +180,12 @@ class TerminalInputTests(unittest.TestCase):
         # The test profile disables line numbers; short fixtures stay at top/left 0.
         return column, row
 
+    def context_action(self, index, x, y=0):
+        self.sgr(2, x, y)
+        self.sgr(2, x, y, release=True)
+        self.sgr(0, x, y + index)
+        self.sgr(0, x, y + index, release=True)
+
     def select(self, start, end):
         x, y = self.position(start)
         self.sgr(0, x, y)
@@ -261,7 +267,7 @@ class TerminalInputTests(unittest.TestCase):
         until(lambda: self.text() == "X", timeout=15)
         self.assertIn(b"Paste cancelled", self.output)
 
-    def test_sgr_selection_move_copy_and_context_yank(self):
+    def test_sgr_selection_move_copy_and_context_clipboard(self):
         self.seed("abcdef\nsecond\n")
         self.select(1, 4)
         until(lambda: self.request("selection")["result"] == "bcd")
@@ -286,18 +292,74 @@ class TerminalInputTests(unittest.TestCase):
         self.seed("abcdef")
         self.select(1, 4)
         until(lambda: self.request("selection")["result"] == "bcd")
-        self.sgr(2, 30, 10)
-        self.sgr(2, 30, 10, release=True)
-        self.sgr(0, 30, 10)
-        self.sgr(0, 30, 10, release=True)
-        time.sleep(0.05)
-        self.request("point", byte=6)
-        time.sleep(0.3)
-        self.sgr(2, 30, 10)
-        self.sgr(2, 30, 10, release=True)
-        self.sgr(0, 30, 12)
-        self.sgr(0, 30, 12, release=True)
+        self.context_action(0, 2)
+        until(lambda: self.request("selection")["result"] == "bcd")
+        # Copy keeps its selection. A new mouse click chooses the paste point.
+        self.sgr(0, 6, 0)
+        self.sgr(0, 6, 0, release=True)
+        until(lambda: self.point() == 6)
+        self.context_action(2, 6)
         until(lambda: self.text() == "abcdefbcd")
+
+    def test_context_clipboard_is_independent_of_keyboard_kill_ring(self):
+        self.seed("keyboard")
+        self.request("command", name="mark-whole-buffer")
+        self.request("command", name="copy-region-as-kill")
+        self.seed("abcdef")
+        self.select(1, 4)
+        until(lambda: self.request("selection")["result"] == "bcd")
+        self.context_action(0, 2)
+        until(lambda: self.request("selection")["result"] == "bcd")
+        self.sgr(0, 6, 0)
+        self.sgr(0, 6, 0, release=True)
+        until(lambda: self.point() == 6)
+        self.context_action(2, 6)
+        until(lambda: self.text() == "abcdefbcd")
+        self.write(b"\x19")  # C-y still uses the old keyboard kill ring.
+        until(lambda: self.text() == "abcdefbcdkeyboard")
+        # Updating the keyboard ring must likewise leave the mouse copy intact.
+        self.seed("new-keyboard")
+        self.request("command", name="mark-whole-buffer")
+        self.request("command", name="copy-region-as-kill")
+        self.seed("123", point=3)
+        self.context_action(0, 3)  # Copy without a selection keeps the clipboard.
+        self.context_action(2, 3)
+        until(lambda: self.text() == "123bcd")
+        self.assertNotIn(b"Yank", self.output)
+        self.assertNotIn(b"kill ring", self.output)
+
+    def test_right_click_outside_selection_pastes_at_clicked_position(self):
+        self.seed("abcdef")
+        self.select(1, 3)
+        until(lambda: self.request("selection")["result"] == "bc")
+        self.context_action(0, 1)
+        until(lambda: self.request("selection")["result"] == "bc")
+        # No preceding left click: opening the menu outside the selected range
+        # must move point and clear that selection before Paste executes.
+        self.context_action(2, 5)
+        until(lambda: self.text() == "abcdebcf")
+        self.assertEqual(self.point(), 7)
+        self.request("command", name="undo")
+        self.assertEqual(self.text(), "abcdef")
+
+    def test_context_cut_and_paste_preserve_tabs_and_raw_newlines(self):
+        payload = "A\t 日本  \r\n"
+        self.seed(payload + "Z")
+        self.sgr(0, 0, 0)
+        self.sgr(32, 0, 1)
+        self.sgr(0, 0, 1, release=True)
+        until(lambda: self.request("selection")["result"] == payload)
+        self.context_action(1, 2)
+        until(lambda: self.text() == "Z")
+        self.sgr(0, 1, 0)
+        self.sgr(0, 1, 0, release=True)
+        until(lambda: self.point() == 1)
+        self.context_action(2, 1)
+        until(lambda: self.text() == "Z" + payload)
+        self.request("save")
+        self.assertEqual((self.directory / "test.py").read_bytes(), ("Z" + payload).encode())
+        self.request("command", name="undo")
+        self.assertEqual(self.text(), "Z")
 
     def test_legacy_x10_mouse_and_wide_character_hit_testing(self):
         self.seed("a\t日本e\u0301\n")

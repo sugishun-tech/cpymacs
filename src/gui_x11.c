@@ -43,7 +43,6 @@ typedef struct {
     int drop_version,drop_x,drop_y,drop_pane; int64_t drop_line,drop_column,pending_state_id; bool drop_accept,drop_pending,anchored;
     bool menu_open; int menu_x,menu_y,menu_width,menu_hover;
     int64_t transfer_deadline,send_deadline;
-    uint64_t kill_generation;
     char font_name[128],window_title[512],notice[256];
 } Gui;
 typedef struct { int pane; int64_t line,column; } Location;
@@ -144,9 +143,9 @@ static void draw(Gui *g) {
             if(gutter && json_int(line,"line",-1)>=0){char number[32];snprintf(number,sizeof number,"%6lld",(long long)json_int(line,"line",0)+1);put_text(g,px,y,number,strlen(number),19);}
             const char *text=json_string(line,"text","");size_t n=strlen(text);json_object *spans=json_field(line,"spans");
             if(spans && json_object_array_length(spans))for(size_t j=0;j<json_object_array_length(spans);j++) {
-                json_object *s=json_object_array_get_idx(spans,j);size_t a=(size_t)json_object_get_int64(json_object_array_get_idx(s,0)),z=(size_t)json_object_get_int64(json_object_array_get_idx(s,1));int style=json_object_get_int(json_object_array_get_idx(s,2));bool selected=(style&CP_FACE_SELECTED)!=0||style==8;int face=style&~CP_FACE_SELECTED;if(face==8)face=0;
+                json_object *s=json_object_array_get_idx(spans,j);size_t a=(size_t)json_object_get_int64(json_object_array_get_idx(s,0)),z=(size_t)json_object_get_int64(json_object_array_get_idx(s,1));int style=json_object_get_int(json_object_array_get_idx(s,2));bool mouse=(style&CP_FACE_MOUSE_SELECTED)!=0||style==CP_FACE_MOUSE_REGION;bool selected=mouse||(style&CP_FACE_SELECTED)!=0||style==8;int face=style&~(CP_FACE_SELECTED|CP_FACE_MOUSE_SELECTED);if(face==8||face==CP_FACE_MOUSE_REGION)face=0;
                 if(z>n||a>z||face<0||face>=CP_COLOR_COUNT)continue;
-                int pixels=text_columns(text+a,z-a)*g->cell_width;if(selected)rectangle(g,x,y,pixels,g->line_height,8);put_text(g,x,y,text+a,z-a,face);x+=pixels;
+                int pixels=text_columns(text+a,z-a)*g->cell_width;if(selected)rectangle(g,x,y,pixels,g->line_height,mouse?CP_FACE_MOUSE_REGION:8);put_text(g,x,y,text+a,z-a,face);x+=pixels;
             }else put_text(g,x,y,text,n,0);
             if(jbool(line,"eol_selected",false)){
                 int tail=px+(gutter+text_columns(text,n))*g->cell_width;
@@ -200,7 +199,7 @@ static void draw(Gui *g) {
         rectangle(g,dx*g->cell_width,dy*g->line_height,2,g->line_height,10);
     }
     if(g->menu_open) {
-        static const char *labels[]={"Copy    M-w","Cut     C-w","Paste   C-y"};
+        static const char *labels[]={"Copy  Ctrl+Ins","Cut   Shift+Del","Paste Shift+Ins"};
         int row_height=g->line_height+6;
         rectangle(g,g->menu_x,g->menu_y,g->menu_width,row_height*3,9);
         for(int row=0;row<3;row++) {
@@ -245,19 +244,13 @@ static void poll_backend(Gui *g) {
     json_object *req=request_new("poll");json_set_int(req,"since",json_int(g->state,"state_id",-1));
     json_object *r=send_request(g,req);if(r)json_object_put(r);
 }
-static void update_kill_clipboard(Gui *g) {
-    uint64_t generation=(uint64_t)json_int(g->state,"kill_generation",0);if(generation==g->kill_generation)return;g->kill_generation=generation;
-    json_object *req=request_new("kill_ring");json_object_object_add(req,"no_snapshot",json_object_new_boolean(true));json_object *r=send_request(g,req);
-    if(r && jbool(r,"ok",false)){json_object *value=json_field(r,"result");if(value && json_object_is_type(value,json_type_string)){free(g->clipboard_text);g->clipboard_text=strdup(json_object_get_string(value));XSetSelectionOwner(g->display,g->clipboard,g->window,CurrentTime);}}
-    if(r)json_object_put(r);
-}
 static void key_request(Gui *g,const char *key) {
-    g->kill_generation=(uint64_t)json_int(g->state,"kill_generation",0);
-    json_object *req=request_new("key");json_set_string(req,"key",key);json_object *r=send_request(g,req);if(r)json_object_put(r);if(!g->done)update_kill_clipboard(g);
+    json_object *req=request_new("key");json_set_string(req,"key",key);
+    json_object *r=send_request(g,req);if(r)json_object_put(r);
 }
 static bool insert_clipboard(Gui *g,const char *s,size_t n) {
     if(n>CLIPBOARD_LIMIT){snprintf(g->notice,sizeof g->notice,"Clipboard exceeds 8 MiB; nothing was pasted");g->dirty=true;return false;}
-    json_object *req=request_new("yank_external");json_object_object_add(req,"text",json_object_new_string_len(s,(int)n));
+    json_object *req=request_new("clipboard_paste");json_object_object_add(req,"text",json_object_new_string_len(s,(int)n));
     if(g->anchored)json_set_int(req,"expected_state_id",g->pending_state_id);
     if(g->drop_pending){json_set_int(req,"pane",g->drop_pane);json_set_int(req,"line",g->drop_line);json_set_int(req,"column",g->drop_column);}
     json_object *r=send_request(g,req);bool ok=r && jbool(r,"ok",false);if(r)json_object_put(r);return ok;
@@ -411,7 +404,7 @@ static void selection_notify(Gui *g,XSelectionEvent *event) {
     if(event->property!=g->selection_property)return;
     Atom type;int format;unsigned long count,after;unsigned char *data=NULL;
     if(XGetWindowProperty(g->display,g->window,event->property,0,CP_MAX_FRAME/4,True,AnyPropertyType,&type,&format,&count,&after,&data)!=Success)return;
-    if(type==g->incr && format==32 && count==1 && !after && data && *(unsigned long*)data<=CLIPBOARD_LIMIT){g->receiving=true;g->transfer_deadline=milliseconds()+15000;XDeleteProperty(g->display,g->window,event->property);}
+    if(type==g->incr && format==32 && count==1 && !after && data && *(unsigned long*)data<=CLIPBOARD_LIMIT){g->receiving=true;g->transfer_deadline=milliseconds()+15000;}
     else if(format==8 && !after && selection_type(g,type) && count<=CLIPBOARD_LIMIT && data)deliver_selection(g,(const char*)data,count,type);
     else{if(g->drop_pending)finish_drop(g,false);clear_incoming(g);}
     if(data)XFree(data);
@@ -447,7 +440,6 @@ static void key_event(Gui *g,XKeyEvent *event) {
     else if(n){if((size_t)n<sizeof key)memcpy(key,text,(size_t)n+1);else return;}
     if(!*key)return;
     if(!strcmp(key,"C-g")){g->dragging=g->drag_selection=false;g->dirty=true;}
-    if(!strcmp(key,"C-y") && !*json_string(g->state,"prompt","") && !*json_string(g->state,"prefix","")){paste(g,g->clipboard);return;}
     /* An input method may commit multiple Unicode code points in one event. */
     mbstate_t commit_state={0};wchar_t commit_char;size_t first_commit=mbrtowc(&commit_char,text,(size_t)n,&commit_state);
     if(!control&&!meta&&!special && first_commit<(size_t)n){json_object *req=request_new("insert");json_set_string(req,"text",text);json_object *r=send_request(g,req);if(r)json_object_put(r);}
@@ -477,19 +469,15 @@ static void select_primary(Gui *g) {
     if(r)json_object_put(r);
 }
 static void copy_selection(Gui *g,bool cut) {
-    json_object *req=request_new("selection");
-    json_object *r=send_request(g,req),*value=json_field(r,"result");char *selected=NULL;
-    if(r&&jbool(r,"ok",false)&&value&&json_object_is_type(value,json_type_string)&&json_object_get_string_len(value)>0)selected=strdup(json_object_get_string(value));
-    if(r)json_object_put(r);if(!selected)return;
-    req=request_new("command");json_set_string(req,"name",cut?"kill-region":"copy-region-as-kill");json_set_int(req,"expected_state_id",json_int(g->state,"state_id",-1));r=send_request(g,req);
-    if(r&&jbool(r,"ok",false)){
-        /* Conventional Cut copies precisely this selection, even if the Emacs
-           kill-ring joins consecutive kills into a larger entry. */
-        free(g->clipboard_text);g->clipboard_text=selected;selected=NULL;
-        XSetSelectionOwner(g->display,g->clipboard,g->window,CurrentTime);
-        g->kill_generation=(uint64_t)json_int(g->state,"kill_generation",0);
+    /* GUI clipboard operations are independent of Emacs mark/kill/yank commands.
+       The backend returns the exact range and keeps Copy's selection active. */
+    json_object *r=send_request(g,request_new(cut?"clipboard_cut":"clipboard_copy"));
+    json_object *value=json_field(r,"result");
+    if(r&&jbool(r,"ok",false)&&value&&json_object_is_type(value,json_type_string)&&json_object_get_string_len(value)>0){
+        char *selected=strdup(json_object_get_string(value));
+        if(selected){free(g->clipboard_text);g->clipboard_text=selected;XSetSelectionOwner(g->display,g->clipboard,g->window,CurrentTime);}
     }
-    if(r)json_object_put(r);free(selected);
+    if(r)json_object_put(r);
 }
 static int menu_row(Gui *g,int x,int y) {
     if(!g->menu_open||x<g->menu_x||x>=g->menu_x+g->menu_width||y<g->menu_y||y>=g->menu_y+3*(g->line_height+6))return -1;
@@ -499,7 +487,13 @@ static void button_press(Gui *g,XButtonEvent *event) {
     if(g->menu_open){int row=menu_row(g,event->x,event->y);g->menu_open=false;g->dirty=true;
         if(event->button==Button1){if(row==0)copy_selection(g,false);else if(row==1)copy_selection(g,true);else if(row==2)paste(g,g->clipboard);return;}}
     if(event->button==Button3){
-        g->menu_width=16*g->cell_width;if(g->menu_width>g->width)g->menu_width=g->width;
+        g->dragging=g->drag_selection=false;
+        Location at;if(locate(g,event->x,event->y,&at)){
+            json_object *req=location_request("hit_test",&at);json_object_object_add(req,"no_snapshot",json_object_new_boolean(true));
+            json_object *r=send_request(g,req);bool inside=r&&jbool(r,"ok",false)&&jbool(json_field(r,"result"),"selected",false);
+            if(r)json_object_put(r);if(!inside)mouse_point(g,event->x,event->y,false);
+        }
+        g->menu_width=18*g->cell_width;if(g->menu_width>g->width)g->menu_width=g->width;
         g->menu_x=event->x;g->menu_y=event->y;
         if(g->menu_x+g->menu_width>g->width)g->menu_x=g->width-g->menu_width;
         int height=3*(g->line_height+6);if(g->menu_y+height>g->height)g->menu_y=g->height-height;

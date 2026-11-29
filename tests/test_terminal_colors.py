@@ -164,7 +164,7 @@ class Session:
         self.before=termios.tcgetattr(self.slave)
         self.output=bytearray(); self.errors=tempfile.TemporaryFile()
         environment=dict(os.environ,TERM='xterm',LC_ALL='C.UTF-8')
-        for key in ('CPYMACS_TUI_COLORS','CPYMACS_TUI_CURSOR','COLORTERM'):
+        for key in ('CPYMACS_TUI_COLORS','CPYMACS_TUI_CURSOR','CPYMACS_TUI_MOUSE','COLORTERM'):
             environment.pop(key,None)
         environment.update(env or {})
         args=[BINARY,'--nox',*extra]
@@ -267,6 +267,18 @@ class TerminalColourTests(unittest.TestCase):
         model=TerminalModel().feed(bytes(s.output))
         self.assertEqual(model.cells[(0,5)][2],0x7f073f)
         self.assertEqual(model.cells[(1,5)][2],0x7f073f)
+        self.assertEqual(model.cells[(2,5)][2],0x000000)
+
+    def test_mouse_selection_uses_secondary_background_without_ui_padding(self):
+        self.target.write_bytes(b'a  \r\n\r\nb')
+        s=self.session(('--tui-colors=truecolor','--tui-mouse=editor'))
+        s.keys(b'\x1b[<0;1;1M\x1b[<32;2;3M\x1b[<0;2;3m')
+        model=TerminalModel().feed(bytes(s.output))
+        self.assertEqual(model.cells[(0,0)][2],0x5f5f5f)
+        self.assertEqual(model.cells[(0,2)][0],' ')
+        self.assertEqual(model.cells[(0,2)][2],0x5f5f5f)
+        self.assertEqual(model.cells[(0,5)][2],0x000000)
+        self.assertEqual(model.cells[(1,5)][2],0x000000)
         self.assertEqual(model.cells[(2,5)][2],0x000000)
 
     def test_auto_remains_indexed_despite_truecolor_environment(self):
@@ -400,11 +412,36 @@ class TerminalColourTests(unittest.TestCase):
 
     def test_terminal_options_reject_typos_without_backend(self):
         for args in (['--nox','--tui-colors=nope'],['--nox','--tui-cursor=nope'],
+                     ['--nox','--tui-mouse=nope'],['--tui-mouse'],
+                     ['--batch','--tui-mouse=terminal'],
                      ['--tui-colors'],['--tui-cursor'],['--batch','--tui-colors=256']):
             result=subprocess.run([BINARY,*args],capture_output=True,timeout=3)
             self.assertEqual(result.returncode,2,result)
             self.assertIn(b'cpymacs:',result.stderr)
             self.assertFalse(result.stdout)
+
+    def test_terminal_owns_mouse_by_default_including_putty_xterm(self):
+        for term in ('xterm', 'putty', 'putty-256color'):
+            with self.subTest(TERM=term):
+                self.target.write_bytes(b'')
+                s=self.session(env={'TERM':term})
+                for mode in (1000,1002,1003,1006):
+                    self.assertNotIn(f'\x1b[?{mode}h'.encode(),s.output)
+                # A native terminal paste is still received literally.
+                payload='\t日本語  \r\nline\rfinal'.encode()
+                s.keys(b'\x1b[200~'+payload+b'\x1b[201~\x18\x13')
+                s.drain_until(lambda:self.target.read_bytes()==payload)
+
+    def test_mouse_cli_overrides_environment_and_editor_is_opt_in(self):
+        cases=(((),{},False), ((),{'CPYMACS_TUI_MOUSE':'editor'},True),
+               (('--tui-mouse=terminal',),{'CPYMACS_TUI_MOUSE':'editor'},False),
+               (('--tui-mouse','editor'),{'CPYMACS_TUI_MOUSE':'terminal'},True))
+        for extra,env,editor in cases:
+            with self.subTest(extra=extra,env=env):
+                s=self.session(extra,env)
+                self.assertEqual(b'\x1b[?1002h' in s.output,editor)
+                self.assertEqual(b'\x1b[?1006h' in s.output,editor)
+                self.assertNotIn(b'\x1b]',s.output)  # No assumed OSC52 clipboard.
 
     def test_tui_colors_implies_nox_even_with_display_set(self):
         master,slave=pty.openpty()
@@ -424,6 +461,32 @@ class TerminalColourTests(unittest.TestCase):
             self.assertEqual(p.wait(timeout=3),0)
             self.assertNotIn(b'X11',p.stderr.read()); p.stderr.close()
         finally:os.close(master);os.close(slave)
+
+    def test_tui_mouse_implies_nox_even_with_display_set(self):
+        master,slave=pty.openpty()
+        p=None
+        try:
+            env=dict(os.environ,DISPLAY='invalid:73',TERM='xterm')
+            env.pop('CPYMACS_TUI_MOUSE',None)
+            p=subprocess.Popen([BINARY,'--tui-mouse=terminal','--no-user-config'],stdin=slave,stdout=slave,
+                               stderr=subprocess.PIPE,env=env)
+            output=b''; deadline=time.monotonic()+5
+            while b'\x1b[?2004h' not in output and time.monotonic()<deadline:
+                if select.select([master],[],[],0.05)[0]:output+=os.read(master,65536)
+            self.assertIn(b'\x1b[?2004h',output)
+            self.assertNotIn(b'\x1b[?1002h',output)
+            os.write(master,b'\x18\x03')
+            deadline=time.monotonic()+5
+            while p.poll() is None and time.monotonic()<deadline:
+                if select.select([master],[],[],0.05)[0]:output+=os.read(master,65536)
+            if p.poll() is None:p.kill()
+            self.assertEqual(p.wait(timeout=3),0)
+            self.assertNotIn(b'X11',p.stderr.read())
+        finally:
+            if p is not None:
+                if p.poll() is None:p.kill();p.wait(timeout=3)
+                p.stderr.close()
+            os.close(master);os.close(slave)
 
     def test_resize_repaints_background_and_preserves_editing(self):
         s=self.session()

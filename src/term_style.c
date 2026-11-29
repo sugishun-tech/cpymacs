@@ -72,15 +72,16 @@ void term_palette_update(TermPalette *palette, const uint32_t source[CP_COLOR_CO
     memcpy(palette->source, source, sizeof palette->source);
     for (int i = 0; i < TERM_FACE_COUNT; ++i) {
         TermFace *f = &palette->face[i];
-        bool selected = i >= CP_FACE_SELECTED;
-        int base = selected ? i - CP_FACE_SELECTED : i;
+        bool mouse_selected = (i & CP_FACE_MOUSE_SELECTED) != 0;
+        bool selected = (i & CP_FACE_SELECTION_MASK) != 0;
+        int base = i & ~CP_FACE_SELECTION_MASK;
         if (base >= CP_COLOR_COUNT) base = 0;
         f->bg = source[CP_FACE_BACKGROUND];
         f->fg = source[base == CP_FACE_BACKGROUND ? 0 : base];
         f->reverse = false;
-        if (base == CP_FACE_REGION || selected) {
-            f->bg = source[CP_FACE_REGION];
-            if (base == CP_FACE_REGION) f->fg = source[0];
+        if (base == CP_FACE_REGION || base == CP_FACE_MOUSE_REGION || selected) {
+            f->bg = source[mouse_selected || base == CP_FACE_MOUSE_REGION ? CP_FACE_MOUSE_REGION : CP_FACE_REGION];
+            if (base == CP_FACE_REGION || base == CP_FACE_MOUSE_REGION) f->fg = source[0];
             f->reverse = true;
         } else if (base == CP_FACE_MODELINE) {
             f->bg = source[CP_FACE_MODELINE]; f->fg = source[CP_COLOR_MODELINE_FG]; f->reverse = true;

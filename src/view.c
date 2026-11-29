@@ -27,7 +27,7 @@ uint64_t editor_state_id(const Editor *e,int rows,int cols) {
     }
     for(size_t i=0;i<e->buffer_count;i++){
         const Buffer *b=e->buffers[i];HASH(b->id);HASH(b->revision);HASH(b->point);HASH(b->mark);
-        HASH(b->state);HASH(b->saved_state);HASH(b->mark_active);HASH(b->readonly);HASH(b->crlf);HASH(b->cr_only);
+        HASH(b->state);HASH(b->saved_state);HASH(b->mark_active);HASH(b->selection_origin);HASH(b->readonly);HASH(b->crlf);HASH(b->cr_only);
         HASH(b->tab_width);HASH(b->indent_width);HASH(b->auto_indent);HASH(b->syntax.kind);
         STRING(b->name);STRING(b->path);STRING(b->mode);STRING(b->syntax.name);STRING(b->syntax.keywords);STRING(b->syntax.builtins);
     }
@@ -63,7 +63,8 @@ static json_object *visible_line(Editor *e,Buffer *b,size_t row,size_t left,int 
             while(spanindex<json_object_array_length(lex) && (size_t)json_object_get_int64(json_object_array_get_idx(json_object_array_get_idx(lex,spanindex),1))<=rel)spanindex++;
             if(spanindex<json_object_array_length(lex)){json_object *s=json_object_array_get_idx(lex,spanindex);if((size_t)json_object_get_int64(json_object_array_get_idx(s,0))<=rel)style=json_object_get_int(json_object_array_get_idx(s,2));}
         }
-        if(b->mark_active && at+i>=sel_a && at+i<sel_z)style+=CP_FACE_SELECTED;
+        if(b->mark_active && at+i>=sel_a && at+i<sel_z)
+            style+=b->selection_origin==CP_SELECTION_MOUSE?CP_FACE_MOUSE_SELECTED:CP_FACE_SELECTED;
         size_t old=out;
         if(width==0){if(visible_base){memcpy(display+out,raw+i,k);out+=k;}}
         else if(ch=='\t') {for(int w=0;w<width;w++)if(column+(size_t)w>=left && column+(size_t)w<right)display[out++]=' ';visible_base=false;}
@@ -74,7 +75,9 @@ static json_object *visible_line(Editor *e,Buffer *b,size_t row,size_t left,int 
         color_span(styles,old,out,style);column+=(size_t)width;i+=k;
     }
     display[out]=0;json_set_string(result,"text",display);json_set_int(result,"line",(int64_t)row);json_set_int(result,"offset",(int64_t)at);json_object_object_add(result,"spans",styles);
-    json_object_object_add(result,"eol_selected",json_object_new_boolean(b->mark_active && sel_a<=end && sel_z>end));
+    /* Mouse highlighting covers document glyphs only. A selected newline still
+       belongs to the copied text, but never paints the row's UI padding. */
+    json_object_object_add(result,"eol_selected",json_object_new_boolean(b->mark_active && b->selection_origin!=CP_SELECTION_MOUSE && sel_a<=end && sel_z>end));
     free(raw);free(display);if(lex)json_object_put(lex);return result;
 }
 json_object *editor_snapshot(Editor *e,int rows,int cols) {
@@ -107,6 +110,7 @@ json_object *editor_snapshot(Editor *e,int rows,int cols) {
         json_set_string(pane,"name",b->name);json_set_string(pane,"path",b->path?b->path:"");json_set_string(pane,"mode",b->mode);
         json_object_object_add(pane,"active",json_object_new_boolean(index==e->active_pane));json_object_object_add(pane,"modified",json_object_new_boolean(b->state!=b->saved_state));
         json_object_object_add(pane,"mark_active",json_object_new_boolean(b->mark_active));json_object_object_add(pane,"readonly",json_object_new_boolean(b->readonly));
+        json_set_string(pane,"selection_origin",b->selection_origin==CP_SELECTION_MOUSE?"mouse":"keyboard");
         json_object_object_add(pane,"auto_indent",json_object_new_boolean(b->auto_indent));
         for(int r=0;r<textrows;r++) {
             size_t physical=p->top+(size_t)r;

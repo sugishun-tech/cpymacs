@@ -75,12 +75,50 @@ class RenderProtocolTests(unittest.TestCase):
         self.assertEqual(self.text(),'ab\r\ncd\n')
     def test_selected_newlines_and_empty_lines_have_visible_region(self):
         self.set('a\r\n\r\nb')
-        self.req('click',pane=0,line=0,column=0)
-        self.req('click',pane=0,line=2,column=0,extend=True)
+        self.req('command',name='set-mark-command')
+        self.req('point',byte=5)
+        self.assertEqual(self.pane['selection_origin'],'keyboard')
         self.assertTrue(self.pane['lines'][0]['eol_selected'])
         self.assertTrue(self.pane['lines'][1]['eol_selected'])
         self.assertFalse(self.pane['lines'][2]['eol_selected'])
         self.assertEqual(self.pane['lines'][1]['text'],'')
+
+    def test_mouse_selection_highlights_real_text_without_row_padding(self):
+        self.set('ab  \r\n\r\ncd')
+        self.req('click',pane=0,line=0,column=0)
+        self.req('click',pane=0,line=2,column=1,extend=True)
+        self.assertEqual(self.pane['selection_origin'],'mouse')
+        self.assertEqual(self.pane['lines'][0]['text'],'ab  ')
+        self.assertEqual(self.pane['lines'][0]['spans'],[[0,4,64]])
+        self.assertEqual(self.pane['lines'][1]['text'],'')
+        self.assertEqual(self.pane['lines'][1]['spans'],[])
+        self.assertEqual(self.pane['lines'][2]['spans'],[[0,1,64],[1,2,0]])
+        self.assertFalse(any(row.get('eol_selected') for row in self.pane['lines']))
+        # Newlines and real trailing spaces are data; UI row padding is not.
+        self.assertEqual(self.req('clipboard_copy')['result'],'ab  \r\n\r\nc')
+        self.assertTrue(self.pane['mark_active'])
+
+    def test_mouse_drag_past_line_end_clamps_to_document_content(self):
+        self.set('abc\nnext')
+        self.req('click',pane=0,line=0,column=1)
+        self.req('click',pane=0,line=0,column=300,extend=True)
+        self.assertEqual(self.pane['point'],3)
+        self.assertEqual(self.pane['lines'][0]['spans'],[[0,1,0],[1,3,64]])
+        self.assertFalse(self.pane['lines'][0]['eol_selected'])
+        self.assertEqual(self.req('clipboard_copy')['result'],'bc')
+
+    def test_mouse_and_keyboard_selection_have_distinct_backgrounds(self):
+        self.set('abcdef')
+        self.select(0,3)
+        mouse=self.pane['lines'][0]['spans'][0][2]
+        token=self.state['state_id']
+        self.req('command',name='mark-whole-buffer')
+        keyboard=self.pane['lines'][0]['spans'][0][2]
+        self.assertEqual((mouse,keyboard),(64,32))
+        self.assertEqual(self.pane['selection_origin'],'keyboard')
+        self.assertNotEqual(self.state['state_id'],token)
+        self.assertEqual(self.state['colors'][20],0x5f5f5f)
+        self.assertNotEqual(self.state['colors'][8],self.state['colors'][20])
 
     def test_partial_wide_character_preserves_horizontal_columns(self):
         self.set('日'+'x'*30)
@@ -122,9 +160,26 @@ class RenderProtocolTests(unittest.TestCase):
         self.assertEqual(self.text(),before)
     def test_basic_cyberpunk_palette_is_exact_without_profile(self):
         c=self.state['colors']
-        self.assertEqual(len(c),20)
+        self.assertEqual(len(c),21)
         self.assertEqual(c[:10],[0xd3d3d3,0,0x8b8989,0x919191,0x61ce3c,0x4c83ff,0xff1493,0x96cbfe,0x7f073f,0x333333])
         self.assertEqual(c[10],0xdcdccc)
+        self.assertEqual(c[20],0x5f5f5f)
+
+    def test_legacy_theme_lengths_keep_distinct_mouse_background(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for count in (10,20,21):
+                with self.subTest(count=count):
+                    colors=[0x112233]*count
+                    if count==21:colors[20]=0x345678
+                    config=Path(directory)/f'theme-{count}.py'
+                    config.write_text(f'from cpymacs import api\napi.set_theme("custom", {colors!r})\n')
+                    p=subprocess.run([BINARY,'--batch','--no-user-config','--config',str(config)],input=b'{"op":"hello"}\n',stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
+                    self.assertEqual(p.returncode,0,p.stderr.decode())
+                    state=json.loads(p.stdout)['state']
+                    self.assertEqual(state['theme'],'custom')
+                    self.assertEqual(len(state['colors']),21)
+                    self.assertEqual(state['colors'][:count],colors)
+                    self.assertEqual(state['colors'][20],0x345678 if count==21 else 0x5f5f5f)
     def test_syntax_cache_invalidates_cross_line_strings(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/'colors.py';p.write_text('class Cat:\n    def speak(self):\n        return len("hi")\n')

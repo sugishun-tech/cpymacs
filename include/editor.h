@@ -24,12 +24,17 @@ typedef struct {
     size_t point, column, line_start;
     bool valid;
 } ColumnCache;
+typedef enum {
+    CP_SELECTION_KEYBOARD = 0,
+    CP_SELECTION_MOUSE = 1
+} SelectionOrigin;
 typedef struct {
     int id;
     char *path, *name;
     Text text;
     size_t point, mark, goal;
     bool has_mark, mark_active, goal_valid, readonly, crlf, cr_only, bom;
+    SelectionOrigin selection_origin;
     uint64_t revision, state, saved_state;
     Edit *history;
     size_t history_len, history_cap, history_pos;

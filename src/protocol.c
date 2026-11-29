@@ -60,7 +60,7 @@ static bool drag_selection(Editor *e,json_object *req) {
     }
     e->panes[e->active_pane].point=editor_buffer(e)->point;e->active_pane=target;editor_switch(e,b);e->group++;e->last_kind=0;
     bool ok=editor_replace(e,from,to-from,text,length);free(text);
-    if(ok){b->point=destination+n;b->mark=destination;b->has_mark=b->mark_active=true;b->goal_valid=false;
+    if(ok){b->point=destination+n;b->mark=destination;b->has_mark=b->mark_active=true;b->selection_origin=CP_SELECTION_MOUSE;b->goal_valid=false;
         if(b->history_pos){Edit *d=&b->history[b->history_pos-1];d->after_point=b->point;d->after_mark=b->mark;}}
     return ok;
 }
@@ -115,15 +115,19 @@ json_object *editor_request(Editor *e,json_object *req) {
         size_t a=point<b->mark?point:b->mark,z=point>b->mark?point:b->mark;
         result=json_object_new_object();json_set_int(result,"byte",(int64_t)at);json_set_int(result,"start",(int64_t)a);json_set_int(result,"end",(int64_t)z);
         json_set_int(result,"revision",(int64_t)b->revision);json_set_int(result,"buffer_id",b->id);
-        json_object_object_add(result,"selected",json_object_new_boolean(b->mark_active && at>=a && at<z));
+        size_t line_end=text_line_end(&b->text,(size_t)json_int(req,"line",0));
+        json_object_object_add(result,"selected",json_object_new_boolean(b->mark_active && at>=a && at<z && at<line_end));
     }else if(!strcmp(op,"drag"))ok=drag_selection(e,req);
     else if(!strcmp(op,"click")) {
         int pane;Buffer *b;size_t at;if(!coordinates(e,req,"pane",&pane,&b,&at))return failure("Invalid click coordinates");
         e->panes[e->active_pane].point=editor_buffer(e)->point;
         if(pane!=e->active_pane)b->point=e->panes[pane].point;
         e->active_pane=pane;editor_switch(e,b);
-        if(jbool(req,"extend",false)){if(!b->mark_active){b->mark=b->point;b->has_mark=b->mark_active=true;}}
-        else b->mark_active=false;b->point=at;b->goal_valid=false;
+        if(jbool(req,"extend",false)) {
+            if(!b->mark_active || b->selection_origin!=CP_SELECTION_MOUSE)b->mark=b->point;
+            b->has_mark=b->mark_active=true;
+        } else b->mark_active=false;
+        b->selection_origin=CP_SELECTION_MOUSE;b->point=at;b->goal_valid=false;
     }else if(!strcmp(op,"commands"))result=editor_command_names(e);
     else if(!strcmp(op,"selection")) {
         Buffer *b=editor_buffer(e);if(!b->mark_active)result=json_object_new_string("");else{size_t a=b->point<b->mark?b->point:b->mark,z=b->point>b->mark?b->point:b->mark;if(z-a>2u*1024u*1024u)return failure("Selection exceeds 2 MiB");char *s=text_slice(&b->text,a,z-a);result=json_object_new_string_len(s,(int)(z-a));free(s);}
@@ -131,6 +135,35 @@ json_object *editor_request(Editor *e,json_object *req) {
         const char *s=e->kill_count?e->kill_ring[0]:"";
         if(strlen(s)>2u*1024u*1024u)return failure("Clipboard transfer exceeds 2 MiB");
         result=json_object_new_string(s);
+    }else if(!strcmp(op,"clipboard_copy") || !strcmp(op,"clipboard_cut")) {
+        if(*e->prompt_command)return failure("Finish or cancel the minibuffer before copying a buffer selection");
+        Buffer *b=editor_buffer(e);bool cut=!strcmp(op,"clipboard_cut");
+        if(!b->has_mark || !b->mark_active || b->point==b->mark)result=json_object_new_string("");
+        else {
+            size_t a=b->point<b->mark?b->point:b->mark,z=b->point>b->mark?b->point:b->mark;
+            if(z-a>2u*1024u*1024u)return failure("Clipboard transfer exceeds 2 MiB");
+            if(cut && b->readonly)return failure("Buffer is read-only");
+            char *s=text_slice(&b->text,a,z-a);
+            if(cut) {
+                e->group++;ok=editor_replace(e,a,z-a,"",0);
+                if(ok)e->last_kind=0;
+            }
+            if(ok)result=json_object_new_string_len(s,(int)(z-a));free(s);
+        }
+    }else if(!strcmp(op,"clipboard_paste")) {
+        if(!field_type(req,"text",json_type_string,true))return failure("text must be a string");
+        const char *s=json_string(req,"text","");
+        if(json_field(req,"pane") || json_field(req,"line") || json_field(req,"column")) {
+            int pane;Buffer *b;size_t at;
+            if(!coordinates(e,req,"pane",&pane,&b,&at))return failure("Invalid drop coordinates");
+            if(*e->prompt_command)return failure("Finish or cancel the minibuffer before dropping text");
+            if(b->readonly)return failure("Buffer is read-only");
+            if(*s) {
+                e->panes[e->active_pane].point=editor_buffer(e)->point;e->active_pane=pane;editor_switch(e,b);
+                b->point=at;b->mark_active=false;b->selection_origin=CP_SELECTION_MOUSE;b->goal_valid=false;
+            }
+        }
+        if(*s){e->group++;ok=editor_paste(e,s);if(ok)e->last_kind=0;}
     }else if(!strcmp(op,"yank_external")) {
         if(!field_type(req,"text",json_type_string,true))return failure("text must be a string");
         const char *s=json_string(req,"text","");

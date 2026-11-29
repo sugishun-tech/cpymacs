@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.1 - 2026-11-29
+
+- Separate mouse clipboard Copy/Cut/Paste from keyboard mark/kill-ring/yank; Copy retains its region and clipboard edits do not change kill-ring contents.
+- Track mouse versus keyboard selection provenance. Mouse selections use the cyberpunk secondary-selection background and never paint UI padding beyond line endings; real whitespace and raw newline bytes remain copyable.
+- Give mouse selections ordinary text-field typing/deletion and arrow behavior. Right-click inside a selection preserves it; outside places the insertion point.
+- Restore C-y to keyboard yank and stop keyboard kills from overwriting the GUI OS clipboard.
+- Fix an X11 INCR duplicate property-deletion race that could discard the first incoming clipboard chunk.
+- Leave terminal mouse handling to PuTTY/the terminal by default. Optional --tui-mouse=editor uses an independent application clipboard, with no Yank menu.
+- Add production GUI-event/clipboard-to-real-backend headless regressions, clipboard isolation tests, PTY mouse-policy and padding/color checks. Real X11 and Windows PuTTY still require external verification.
+
 ## 0.2.0 - 2026-11-29
 
 - Preserve raw LF/CRLF/CR and mixed line endings; fix final-empty-line C-e/C-k, CRLF movement/deletion, seam metrics, and CRCRLF roundtrip.
