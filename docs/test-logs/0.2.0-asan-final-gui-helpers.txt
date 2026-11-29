@@ -1,0 +1,19 @@
+Start testing: Nov 29 13:55 JST
+----------------------------------------------------------
+5/8 Testing: gui_helpers
+5/8 Test: gui_helpers
+Command: "/workspace/scratch/e3e53e29901d/work/cpymacs/build-asan/test_gui_helpers"
+Directory: /workspace/scratch/e3e53e29901d/work/cpymacs/build-asan
+"gui_helpers" start time: Nov 29 13:55 JST
+Output:
+----------------------------------------------------------
+GUI clipboard encoding, URI validation and display-cell helpers: passed
+<end of output>
+Test time =   0.01 sec
+----------------------------------------------------------
+Test Passed.
+"gui_helpers" end time: Nov 29 13:55 JST
+"gui_helpers" time elapsed: 00:00:00
+----------------------------------------------------------
+
+End testing: Nov 29 13:55 JST

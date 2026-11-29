@@ -1,0 +1,56 @@
+{
+  "before": {
+    "runs": [
+      {
+        "seconds": 0.7156561979999196,
+        "output_bytes": 875540,
+        "idle_bytes_per_second": 60
+      },
+      {
+        "seconds": 0.6935837150000452,
+        "output_bytes": 875540,
+        "idle_bytes_per_second": 60
+      },
+      {
+        "seconds": 0.6795355819999713,
+        "output_bytes": 875540,
+        "idle_bytes_per_second": 60
+      }
+    ],
+    "median_seconds": 0.6935837150000452,
+    "median_output_bytes": 875540,
+    "median_idle_bytes_per_second": 60
+  },
+  "after": {
+    "runs": [
+      {
+        "seconds": 0.006611560000010286,
+        "output_bytes": 6041,
+        "idle_bytes_per_second": 0
+      },
+      {
+        "seconds": 0.010047969000083867,
+        "output_bytes": 6041,
+        "idle_bytes_per_second": 0
+      },
+      {
+        "seconds": 0.010312289000012242,
+        "output_bytes": 6041,
+        "idle_bytes_per_second": 0
+      }
+    ],
+    "median_seconds": 0.010047969000083867,
+    "median_output_bytes": 6041,
+    "median_idle_bytes_per_second": 0
+  },
+  "workload": {
+    "typed_characters": 2960,
+    "rows": 24,
+    "columns": 80,
+    "TERM": "putty-256color",
+    "plugins": false,
+    "runs_each": 3,
+    "measurement": "PTY typing burst through actual editor to atomically saved matching file; local IPC, not SSH"
+  },
+  "speedup": 69.02725466153967
+}

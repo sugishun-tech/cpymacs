@@ -1,6 +1,7 @@
 #ifndef CPYMACS_EDITOR_H
 #define CPYMACS_EDITOR_H
 #include "text.h"
+#include "theme.h"
 #include <json-c/json.h>
 #include <sys/stat.h>
 
@@ -28,7 +29,7 @@ typedef struct {
     char *path, *name;
     Text text;
     size_t point, mark, goal;
-    bool has_mark, mark_active, goal_valid, readonly, crlf, bom;
+    bool has_mark, mark_active, goal_valid, readonly, crlf, cr_only, bom;
     uint64_t revision, state, saved_state;
     Edit *history;
     size_t history_len, history_cap, history_pos;
@@ -38,6 +39,7 @@ typedef struct {
     Syntax syntax;
     unsigned char *lex_states;
     size_t lex_capacity, lex_valid;
+    void *lex_cache;
     ColumnCache column_cache, seek_cache;
     struct stat disk_stat;
     bool disk_known;
@@ -77,7 +79,7 @@ typedef struct Editor {
     int rows, cols, font_size;
     char font[128], theme[32];
     bool show_highlight;
-    unsigned long colors[10];
+    unsigned long colors[CP_COLOR_COUNT];
     void *python_commands, *python_hooks, *python_globals;
     char *config_paths[32];
     int config_count;
@@ -106,6 +108,7 @@ void editor_bind(Editor *e,const char *key,const char *command,const char *mode)
 void editor_default_bindings(Editor *e);
 json_object *editor_command_names(Editor *e);
 json_object *editor_snapshot(Editor *e,int rows,int cols);
+uint64_t editor_state_id(const Editor *e,int rows,int cols);
 json_object *editor_request(Editor *e,json_object *req);
 size_t editor_column(Buffer *b,size_t point);
 size_t editor_at_column(Buffer *b,size_t line,size_t column);
@@ -113,6 +116,7 @@ size_t editor_at_column_ex(Buffer *b,size_t line,size_t column,size_t *actual);
 bool editor_paste(Editor *e,const char *s);
 size_t editor_find(Buffer *b,const char *needle,size_t start,bool backward);
 void editor_lex_invalidate(Buffer *b,size_t at);
+void editor_lex_destroy(Buffer *b);
 json_object *editor_line_spans(Buffer *b,size_t row,const char *line,size_t n);
 
 bool plugins_init(Editor *e,const char *python_dir,bool user_config);

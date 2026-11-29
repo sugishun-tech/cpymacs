@@ -83,6 +83,68 @@ static int serve_clipboard(Display *d,const char *text) {
         }
     }return 3;
 }
+static void send_button(Display *d,Window w,unsigned button,int x,int y,int type,unsigned state) {
+    XButtonEvent ev={0};ev.display=d;ev.window=w;ev.root=DefaultRootWindow(d);ev.same_screen=True;ev.button=button;ev.x=x;ev.y=y;ev.type=type;ev.state=state;
+    XSendEvent(d,w,False,type==ButtonPress?ButtonPressMask:ButtonReleaseMask,(XEvent*)&ev);XFlush(d);pause_ms(40);
+}
+static void send_drag(Display *d,Window w,int x1,int y1,int x2,int y2,unsigned state) {
+    send_button(d,w,Button1,x1,y1,ButtonPress,state);
+    XMotionEvent move={0};move.type=MotionNotify;move.display=d;move.window=w;move.root=DefaultRootWindow(d);move.same_screen=True;move.state=Button1Mask|state;move.x=x2;move.y=y2;
+    XSendEvent(d,w,False,PointerMotionMask,(XEvent*)&move);XFlush(d);pause_ms(40);
+    send_button(d,w,Button1,x2,y2,ButtonRelease,state);
+}
+static void send_client(Display *d,Window target,Atom type,long a,long b,long c,long e,long f) {
+    XEvent out={0};out.xclient.type=ClientMessage;out.xclient.display=d;out.xclient.window=target;out.xclient.message_type=type;out.xclient.format=32;
+    out.xclient.data.l[0]=a;out.xclient.data.l[1]=b;out.xclient.data.l[2]=c;out.xclient.data.l[3]=e;out.xclient.data.l[4]=f;
+    XSendEvent(d,target,False,NoEventMask,&out);XFlush(d);
+}
+static int xdnd_send(Display *d,Window target,const char *type_name,const char *text,int x,int y) {
+    Window source=XCreateSimpleWindow(d,DefaultRootWindow(d),0,0,1,1,0,0,0);
+    Atom selection=XInternAtom(d,"XdndSelection",False),type=XInternAtom(d,type_name,False),copy=XInternAtom(d,"XdndActionCopy",False);
+    Atom status=XInternAtom(d,"XdndStatus",False),finished=XInternAtom(d,"XdndFinished",False);
+    XSetSelectionOwner(d,selection,source,CurrentTime);
+    send_client(d,target,XInternAtom(d,"XdndEnter",False),(long)source,5L<<24,(long)type,0,0);
+    Window child;int rx,ry;XTranslateCoordinates(d,target,DefaultRootWindow(d),x,y,&rx,&ry,&child);
+    send_client(d,target,XInternAtom(d,"XdndPosition",False),(long)source,0,(long)(((unsigned long)(unsigned short)rx<<16)|(unsigned short)ry),CurrentTime,(long)copy);
+    for(int i=0;i<100;i++){
+        XEvent event;if(!next_event(d,&event,5000)){XDestroyWindow(d,source);return 2;}
+        if(event.type==ClientMessage && event.xclient.message_type==status){
+            if(!(event.xclient.data.l[1]&1)){XDestroyWindow(d,source);return 3;}
+            send_client(d,target,XInternAtom(d,"XdndDrop",False),(long)source,0,CurrentTime,0,0);
+        }else if(event.type==SelectionRequest){XSelectionRequestEvent *req=&event.xselectionrequest;Atom property=req->property?req->property:req->target;
+            XChangeProperty(d,req->requestor,property,type,8,PropModeReplace,(const unsigned char*)text,(int)strlen(text));
+            XSelectionEvent reply={0};reply.type=SelectionNotify;reply.display=d;reply.requestor=req->requestor;reply.selection=req->selection;reply.target=req->target;reply.property=property;reply.time=req->time;
+            XSendEvent(d,req->requestor,False,0,(XEvent*)&reply);XFlush(d);
+        }else if(event.type==ClientMessage&&event.xclient.message_type==finished){int ok=(event.xclient.data.l[1]&1)!=0;XDestroyWindow(d,source);return ok?0:4;}
+    }
+    XDestroyWindow(d,source);return 5;
+}
+static int serve_clipboard_file(Display *d,const char *path,const char *mode) {
+    FILE *f=fopen(path,"rb");if(!f)return 2;if(fseek(f,0,SEEK_END)){fclose(f);return 2;}long size=ftell(f);if(size<0||size>8*1024*1024||fseek(f,0,SEEK_SET)){fclose(f);return 2;}
+    size_t length=(size_t)size;unsigned char *text=malloc(length+1);if(!text){fclose(f);return 2;}if(fread(text,1,length,f)!=length){free(text);fclose(f);return 2;}fclose(f);
+    Window source=XCreateSimpleWindow(d,DefaultRootWindow(d),0,0,1,1,0,0,0),receiver=None;Atom property=None;
+    Atom clipboard=XInternAtom(d,"CLIPBOARD",False),utf8=XInternAtom(d,"UTF8_STRING",False),incr=XInternAtom(d,"INCR",False);size_t offset=0;int streaming=0;
+    XSetSelectionOwner(d,clipboard,source,CurrentTime);XFlush(d);puts("ready");fflush(stdout);
+    int result=3;
+    for(int i=0;i<10000;i++){
+        XEvent event;if(!next_event(d,&event,5000)){result=4;break;}
+        if(event.type==SelectionRequest){XSelectionRequestEvent *req=&event.xselectionrequest;
+            if(!strcmp(mode,"delayed"))pause_ms(500);
+            XSelectionEvent reply={0};reply.type=SelectionNotify;reply.display=d;reply.requestor=req->requestor;reply.selection=req->selection;reply.target=req->target;reply.time=req->time;reply.property=None;
+            int supported=strcmp(mode,"unsupported") && (strcmp(mode,"latin1")||req->target==XA_STRING);
+            if(supported){receiver=req->requestor;property=req->property?req->property:req->target;reply.property=property;
+                if(!strcmp(mode,"incr")){unsigned long n=(unsigned long)length;XSelectInput(d,receiver,PropertyChangeMask);XChangeProperty(d,receiver,property,incr,32,PropModeReplace,(unsigned char*)&n,1);streaming=1;}
+                else XChangeProperty(d,receiver,property,!strcmp(mode,"latin1")?XA_STRING:utf8,8,PropModeReplace,text,(int)length);
+            }
+            XSendEvent(d,req->requestor,False,0,(XEvent*)&reply);XFlush(d);
+            if((supported&&!streaming)||(!strcmp(mode,"unsupported")&&req->target==XA_STRING)){pause_ms(200);result=0;break;}
+        }else if(streaming&&event.type==PropertyNotify&&event.xproperty.window==receiver&&event.xproperty.atom==property&&event.xproperty.state==PropertyDelete){
+            size_t n=length-offset;if(n>32768)n=32768;XChangeProperty(d,receiver,property,utf8,8,PropModeReplace,text+offset,(int)n);offset+=n;XFlush(d);
+            if(!n){pause_ms(200);result=0;break;}
+        }
+    }
+    free(text);XDestroyWindow(d,source);return result;
+}
 static unsigned channel(unsigned long pixel,unsigned long mask) {
     if(!mask)return 0;unsigned shift=0;while(!(mask&1)){mask>>=1;shift++;}
     return (unsigned)(((pixel>>shift)&mask)*255/mask);
@@ -105,10 +167,15 @@ int main(int argc,char **argv) {
     if(argc<2)return 2;Display *d=XOpenDisplay(NULL);if(!d)return 3;int result=0;
     if(!strcmp(argv[1],"read-clipboard"))result=read_clipboard(d);
     else if(!strcmp(argv[1],"serve-clipboard")&&argc==3)result=serve_clipboard(d,argv[2]);
+    else if(!strcmp(argv[1],"serve-clipboard-file")&&argc==4)result=serve_clipboard_file(d,argv[2],argv[3]);
     else {
         Window w=wait_editor(d);if(!w){fputs("No cpymacs window found\n",stderr);XCloseDisplay(d);return 4;}
         if(!strcmp(argv[1],"screenshot")&&argc==3)result=screenshot(d,w,argv[2]);
         else if(!strcmp(argv[1],"wait"))printf("%lu\n",w);
+        else if(!strcmp(argv[1],"geometry")){XWindowAttributes a;XSizeHints h;long supplied;XGetWindowAttributes(d,w,&a);XGetWMNormalHints(d,w,&h,&supplied);printf("%d %d %d %d\n",a.width,a.height,h.width_inc,h.height_inc);}
+        else if(!strcmp(argv[1],"button")&&argc==5){unsigned b=(unsigned)atoi(argv[2]);send_button(d,w,b,atoi(argv[3]),atoi(argv[4]),ButtonPress,0);send_button(d,w,b,atoi(argv[3]),atoi(argv[4]),ButtonRelease,0);}
+        else if(!strcmp(argv[1],"drag")&&(argc==6||argc==7))send_drag(d,w,atoi(argv[2]),atoi(argv[3]),atoi(argv[4]),atoi(argv[5]),argc==7?ControlMask:0);
+        else if(!strcmp(argv[1],"xdnd")&&argc==6)result=xdnd_send(d,w,argv[2],argv[3],atoi(argv[4]),atoi(argv[5]));
         else if(!strcmp(argv[1],"keys")){for(int i=2;i<argc;i++)if(!send_key(d,w,argv[i]))result=5;}
         else if(!strcmp(argv[1],"type")&&argc==3){for(size_t i=0;i<strlen(argv[2]);i++){char token[2]={argv[2][i],0};if(!send_key(d,w,token))result=5;}}
         else if(!strcmp(argv[1],"resize")&&argc==4){XResizeWindow(d,w,(unsigned)atoi(argv[2]),(unsigned)atoi(argv[3]));XFlush(d);}

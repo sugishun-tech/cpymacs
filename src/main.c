@@ -25,7 +25,7 @@
 static volatile sig_atomic_t interrupted;
 static void stop_handler(int signal_number){(void)signal_number;interrupted=1;}
 static void usage(void) {
-    puts("cpymacs 0.1.2\nUsage: cpymacs [OPTIONS] [FILE ...]\n"
+    puts("cpymacs 0.2.0\nUsage: cpymacs [OPTIONS] [FILE ...]\n"
          "  -nw, -nox, --nox, nox       Use the independent native terminal frontend\n"
          "  --tui-colors MODE           Terminal colours: auto (default), truecolor, 256, mono\n"
          "  --tui-cursor MODE           Terminal cursor: block (default), terminal\n"
@@ -95,7 +95,7 @@ static int backend_stdio(Editor *e) {
     }
     free(input.input);return 0;
 }
-typedef struct {int fd;char *in,*out;size_t in_len,in_cap,out_len,out_sent;} Peer;
+typedef struct {int fd;char *in,*out;size_t in_len,in_cap,in_scanned,out_len,out_sent;} Peer;
 static void peer_close(Peer *p){if(p->fd>=0)close(p->fd);free(p->in);free(p->out);memset(p,0,sizeof(*p));p->fd=-1;}
 static bool peer_queue(Peer *p,json_object *response) {
     const char *s=json_object_to_json_string_ext(response,JSON_C_TO_STRING_PLAIN);size_t n=strlen(s);
@@ -133,7 +133,8 @@ static int backend_server(Editor *e,const char *path) {
                 if(p->in_len+(size_t)got>CP_MAX_FRAME){peer_close(p);continue;}
                 if(p->in_len+(size_t)got+1>p->in_cap){p->in_cap=(p->in_len+(size_t)got+1)*2;p->in=xrealloc(p->in,p->in_cap);}
                 memcpy(p->in+p->in_len,buffer,(size_t)got);p->in_len+=(size_t)got;p->in[p->in_len]=0;
-                char *lf;while(p->fd>=0 && (lf=memchr(p->in,'\n',p->in_len))!=NULL){size_t len=(size_t)(lf-p->in);json_object *response=parse_request(e,p->in,len);bool ok=peer_queue(p,response);json_object_put(response);if(!ok){peer_close(p);break;}memmove(p->in,p->in+len+1,p->in_len-len-1);p->in_len-=len+1;}
+                char *lf;while(p->fd>=0 && (lf=memchr(p->in+p->in_scanned,'\n',p->in_len-p->in_scanned))!=NULL){size_t len=(size_t)(lf-p->in);json_object *response=parse_request(e,p->in,len);bool ok=peer_queue(p,response);json_object_put(response);if(!ok){peer_close(p);break;}memmove(p->in,p->in+len+1,p->in_len-len-1);p->in_len-=len+1;p->in_scanned=0;}
+                if(p->fd>=0)p->in_scanned=p->in_len;
             }
             if(p->fd>=0 && (events&POLLOUT)) {
                 ssize_t sent=write(p->fd,p->out+p->out_sent,p->out_len-p->out_sent);
@@ -172,7 +173,7 @@ int main(int argc,char **argv) {
             else{if(config_count==32){fputs("Too many configuration files\n",stderr);return 2;}forward[forward_count++]=argv[i];configs[config_count++]=argv[++i];forward[forward_count++]=argv[i];}
         }else if(!positional && (!strcmp(s,"--no-user-config")||!strcmp(s,"-q"))){no_user=true;forward[forward_count++]=argv[i];}
         else if(!positional && !strcmp(s,"--no-python")){no_python=true;forward[forward_count++]=argv[i];}
-        else if(!positional && !strcmp(s,"--version")){puts("cpymacs 0.1.2");return 0;}
+        else if(!positional && !strcmp(s,"--version")){puts("cpymacs 0.2.0");return 0;}
         else if(!positional && !strcmp(s,"--help")){usage();return 0;}
         else if(!positional && s[0]=='-'){fprintf(stderr,"cpymacs: unknown option: %s\n",s);return 2;}
         else{files[file_count++]=argv[i];forward[forward_count++]=argv[i];}

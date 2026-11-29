@@ -25,34 +25,6 @@ double term_contrast(uint32_t a, uint32_t b) {
     double x = luminance(a), y = luminance(b);
     return x >= y ? (x + 0.05) / (y + 0.05) : (y + 0.05) / (x + 0.05);
 }
-static uint32_t blend(uint32_t from, uint32_t to, unsigned amount) {
-    uint32_t result = 0;
-    for (unsigned shift = 0; shift <= 16; shift += 8) {
-        unsigned a = (from >> shift) & 255, b = (to >> shift) & 255;
-        result |= ((a * (255 - amount) + b * amount + 127) / 255) << shift;
-    }
-    return result;
-}
-static uint32_t contrast_text(uint32_t fg, uint32_t bg) {
-    if (term_contrast(fg, bg) >= 7.0) return fg;
-    uint32_t target = term_contrast(0, bg) > term_contrast(0xffffff, bg) ? 0 : 0xffffff;
-    for (unsigned t = 1; t < 256; ++t) {
-        uint32_t candidate = blend(fg, target, t);
-        if (term_contrast(candidate, bg) >= 7.0) return candidate;
-    }
-    return target;
-}
-static uint32_t contrast_background(uint32_t bg) {
-    /* Mid-grey cannot provide 7:1 even with black/white foreground. Adjust it
-       before selecting text colours, including arbitrary Python themes. */
-    uint32_t target = luminance(bg) < 0.18 ? 0 : 0xffffff;
-    uint32_t text = target ? 0 : 0xffffff;
-    for (unsigned t = 0; t < 256; ++t) {
-        uint32_t candidate = blend(bg, target, t);
-        if (term_contrast(text, candidate) >= 7.5) return candidate;
-    }
-    return target;
-}
 static unsigned distance(uint32_t a, uint32_t b) {
     unsigned result = 0;
     for (unsigned shift = 0; shift <= 16; shift += 8) {
@@ -61,15 +33,10 @@ static unsigned distance(uint32_t a, uint32_t b) {
     }
     return result;
 }
-static unsigned quantize(uint32_t rgb, uint32_t bg, bool foreground) {
+static unsigned quantize(uint32_t rgb) {
     unsigned best = 16, cost = ~0u;
     for (unsigned i = 16; i <= 255; ++i) {
-        uint32_t candidate = term_index_rgb(i);
-        if (foreground && term_contrast(candidate, bg) < 7.0) continue;
-        /* A quantized background must also admit a 7:1 foreground. */
-        if (!foreground && term_contrast(0, candidate) < 7.0 &&
-            term_contrast(0xffffff, candidate) < 7.0) continue;
-        unsigned d = distance(rgb, candidate);
+        unsigned d = distance(rgb, term_index_rgb(i));
         if (d < cost) { best = i; cost = d; }
     }
     return best;
@@ -100,24 +67,31 @@ TermColors term_colors_resolve(TermColors requested, const char *term, const cha
         if (strstr(term, names[i])) return TERM_COLORS_256;
     return TERM_COLORS_MONO;
 }
-void term_palette_update(TermPalette *palette, const uint32_t source[10]) {
+void term_palette_update(TermPalette *palette, const uint32_t source[CP_COLOR_COUNT]) {
     if (palette->initialized && !memcmp(palette->source, source, sizeof palette->source)) return;
     memcpy(palette->source, source, sizeof palette->source);
-    uint32_t bg = contrast_background(source[1]);
     for (int i = 0; i < TERM_FACE_COUNT; ++i) {
         TermFace *f = &palette->face[i];
-        f->bg = i == 8 || i == 9 ? contrast_background(source[i]) : bg;
-        f->fg = contrast_text(source[i == 1 || i >= 8 ? 0 : i], f->bg);
-        /* Reverse video preserves selection/mode-line boundaries if a client
-           rejects colour changes. Swap the colour operands below so accepted
-           colour pairs still have the intended foreground and background. */
-        f->reverse = i == 8 || i == 9;
-        if (i == TERM_CURSOR_FACE) {
-            f->fg = 0x101018; f->bg = 0xfff4b8;
+        bool selected = i >= CP_FACE_SELECTED;
+        int base = selected ? i - CP_FACE_SELECTED : i;
+        if (base >= CP_COLOR_COUNT) base = 0;
+        f->bg = source[CP_FACE_BACKGROUND];
+        f->fg = source[base == CP_FACE_BACKGROUND ? 0 : base];
+        f->reverse = false;
+        if (base == CP_FACE_REGION || selected) {
+            f->bg = source[CP_FACE_REGION];
+            if (base == CP_FACE_REGION) f->fg = source[0];
             f->reverse = true;
+        } else if (base == CP_FACE_MODELINE) {
+            f->bg = source[CP_FACE_MODELINE]; f->fg = source[CP_COLOR_MODELINE_FG]; f->reverse = true;
+        } else if (base == CP_FACE_MODELINE_INACTIVE) {
+            f->bg = source[CP_FACE_MODELINE_INACTIVE]; f->fg = source[CP_COLOR_MODELINE_INACTIVE_FG]; f->reverse = true;
+        } else if (base == CP_FACE_CURSOR) {
+            f->fg = source[CP_FACE_BACKGROUND]; f->bg = source[CP_FACE_CURSOR]; f->reverse = true;
         }
-        f->bg256 = quantize(f->bg, 0, false);
-        f->fg256 = quantize(f->fg, term_index_rgb(f->bg256), true);
+        /* Theme fidelity: exact RGB, nearest indexed value, no contrast rewrite. */
+        f->bg256 = quantize(f->bg);
+        f->fg256 = quantize(f->fg);
     }
     palette->initialized = true;
 }

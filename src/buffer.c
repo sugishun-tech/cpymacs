@@ -27,8 +27,8 @@ Buffer *editor_new_buffer(Editor *e,const char *name) {
 }
 void editor_init(Editor *e) {
     memset(e,0,sizeof(*e)); e->rows=24; e->cols=80; e->show_highlight=true;
-    e->font_size=16; strcpy(e->font,"fixed"); strcpy(e->theme,"default");
-    unsigned long c[]={0xd9e1eb,0x15191f,0x748292,0xffca85,0xb6dc86,0xe699e6,0x86c9ed,0xe89d8b,0x365070,0x222a35};
+    e->font_size=16; strcpy(e->font,"fixed"); strcpy(e->theme,"cyberpunk");
+    unsigned long c[]=CP_CYBERPUNK_COLORS;
     memcpy(e->colors,c,sizeof c); e->pane_count=1;
     Buffer *b=editor_new_buffer(e,"*scratch*"); e->panes[0].buffer=b->id;
     editor_default_bindings(e);
@@ -36,6 +36,7 @@ void editor_init(Editor *e) {
 }
 static void edit_free(Edit *d) { free(d->removed); free(d->added); }
 static void free_buffer(Buffer *b) {
+    editor_lex_destroy(b);
     text_free(&b->text);free(b->path);free(b->name);
     free(b->syntax.name);free(b->syntax.keywords);free(b->syntax.builtins);free(b->lex_states);
     for(size_t j=0;j<b->history_len;j++)edit_free(&b->history[j]);
@@ -63,6 +64,24 @@ static size_t relocate(size_t point,size_t at,size_t removed,size_t added,bool r
     if(point<=at+removed) return at+added;
     return point-removed+added;
 }
+/* Reverse a nearby width checkpoint without rescanning a very long line.
+   Tab widths depend on their starting column, so they deliberately use the
+   existing forward scanner instead of guessing. */
+static bool column_before_checkpoint(Buffer *b,const ColumnCache *cache,size_t point,size_t *column) {
+    if(!cache->valid || point<cache->line_start || point>cache->point || cache->point-point>4096)return false;
+    char chunk[4096];size_t length=cache->point-point,width=0;text_copy(&b->text,point,length,chunk);
+    for(size_t i=0;i<length;) {
+        size_t used;uint32_t c=utf8_decode(chunk+i,length-i,&used);if(c=='\t' || c=='\n' || c=='\r')return false;
+        int w=wcwidth((wchar_t)c);if(w<0)w=c<32 || c==127?2:1;width+=(size_t)w;i+=used;
+    }
+    if(width>cache->column)return false;*column=cache->column-width;return true;
+}
+static void checkpoint_before_edit(Buffer *b,ColumnCache *cache,size_t at,size_t removed) {
+    size_t column;
+    if(removed && cache->point>at && cache->point-at<=removed && column_before_checkpoint(b,cache,at,&column)) {
+        cache->point=at;cache->column=column;
+    }
+}
 bool editor_replace(Editor *e,size_t at,size_t count,const char *s,size_t n) {
     Buffer *b=editor_buffer(e); size_t size=text_size(&b->text);
     if(b->readonly) { editor_message(e,"Buffer is read-only"); return false; }
@@ -76,6 +95,8 @@ bool editor_replace(Editor *e,size_t at,size_t count,const char *s,size_t n) {
     d->added=xmalloc(n+1); memcpy(d->added,s,n); d->added[n]=0;
     d->before_point=b->point; d->before_mark=b->mark; d->group=e->group;
     d->before_state=b->state; d->after_state=++e->next_state;
+    checkpoint_before_edit(b,&b->column_cache,at,count);
+    checkpoint_before_edit(b,&b->seek_cache,at,count);
     editor_lex_invalidate(b,at);
     text_delete(&b->text,at,count); text_insert(&b->text,at,s,n);
     b->point=relocate(b->point,at,count,n,true); b->mark=relocate(b->mark,at,count,n,false);
@@ -125,13 +146,19 @@ bool editor_open(Editor *e,const char *path) {
     } else s=xstrdup("");
     bool bom=n>=3 && !memcmp(s,"\xef\xbb\xbf",3); if(bom) { memmove(s,s+3,n-3); n-=3; s[n]=0; }
     if(!utf8_valid(s,n)) { editor_message(e,"Unsupported encoding: use UTF-8 text without NUL bytes"); free(s); free(p); return false; }
-    bool crlf=false, any_lf=false;
-    for(size_t i=0;i<n;i++) if(s[i]=='\n') { if(i && s[i-1]=='\r') crlf=true; else any_lf=true; }
-    if(crlf && !any_lf) { size_t j=0; for(size_t i=0;i<n;i++) { if(s[i]=='\r' && i+1<n && s[i+1]=='\n') continue; s[j++]=s[i]; } n=j; s[n]=0; }
-    else crlf=false;
+    bool crlf=false,any_lf=false,any_cr=false;
+    for(size_t i=0;i<n;i++) {
+        if(s[i]=='\r') {
+            if(i+1<n && s[i+1]=='\n'){crlf=true;i++;}else any_cr=true;
+        } else if(s[i]=='\n')any_lf=true;
+    }
+    /* Keep the actual bytes, including mixed EOLs and literal CR before CRLF.
+       This flag chooses the spelling of newly typed RET, never a save-time
+       conversion of clipboard/file content. */
+    bool cr_only=any_cr && !any_lf && !crlf;crlf=crlf && !any_lf && !any_cr;
     const char *base=strrchr(p,'/'); Buffer *b=editor_new_buffer(e,base ? base+1 : p);
     if(!b) { free(s); free(p); return false; }
-    text_free(&b->text); text_init(&b->text,s,n); free(s); b->path=p; b->bom=bom; b->crlf=crlf;
+    text_free(&b->text); text_init(&b->text,s,n); free(s); b->path=p; b->bom=bom; b->crlf=crlf;b->cr_only=cr_only;
     b->disk_known=known; if(known) { b->disk_stat=st; b->readonly=access(p,W_OK)!=0; }
     editor_switch(e,b); e->panes[e->active_pane].top=e->panes[e->active_pane].left=0;
     plugins_event(e,"after_open"); editor_message(e,"%s%s",known ? "Opened " : "New file: ",p); return true;
@@ -159,7 +186,7 @@ bool editor_save(Editor *e,const char *path,bool force) {
     FILE *f=fdopen(fd,"wb"); bool ok=f!=NULL;
     if(f) {
         if(b->bom && fwrite("\xef\xbb\xbf",1,3,f)!=3) ok=false;
-        if(ok) ok=text_write(&b->text,f,b->crlf);
+        if(ok) ok=text_write(&b->text,f,false);
         if(fflush(f)!=0 || fsync(fd)!=0) ok=false;
         if(fclose(f)!=0) ok=false;
     } else close(fd);
@@ -202,18 +229,37 @@ static size_t scan_columns(Buffer *b,size_t at,size_t end,size_t *column,
     return at;
 }
 size_t editor_column(Buffer *b,size_t point) {
+    if(point && text_byte(&b->text,point)=='\n' && text_byte(&b->text,point-1)=='\r')point--;
     size_t line=text_line_of(&b->text,point),start=text_line_start(&b->text,line),at=start,col=0;
     ColumnCache *cache=&b->column_cache;
-    if(cache->valid && cache->line_start==start && cache->point<=point){at=cache->point;col=cache->column;}
+    if(cache->valid && cache->line_start==start) {
+        if(cache->point<=point){at=cache->point;col=cache->column;}
+        else if(column_before_checkpoint(b,cache,point,&col))at=point;
+    }
     scan_columns(b,at,point,&col,0,false);
     if(point-start>4096)*cache=(ColumnCache){point,col,start,true};
     return col;
 }
+static bool seek_before_checkpoint(Buffer *b,const ColumnCache *cache,size_t target,size_t *at,size_t *column) {
+    size_t start=cache->point-cache->line_start>4096?cache->point-4096:cache->line_start;
+    while(start<cache->point && !text_boundary(&b->text,start))start++;
+    char chunk[4096];size_t length=cache->point-start,i=length,col=cache->column;
+    text_copy(&b->text,start,length,chunk);
+    while(col>target && i) {
+        size_t previous=i-1;while(previous && ((unsigned char)chunk[previous]&0xc0)==0x80)previous--;
+        size_t used;uint32_t c=utf8_decode(chunk+previous,i-previous,&used);if(c=='\t' || c=='\n' || c=='\r')return false;
+        int width=wcwidth((wchar_t)c);if(width<0)width=c<32 || c==127?2:1;
+        if((size_t)width>col)return false;col-=(size_t)width;i=previous;
+    }
+    if(col>target)return false;*at=start+i;*column=col;return true;
+}
 size_t editor_at_column_ex(Buffer *b,size_t line,size_t column,size_t *actual) {
-    size_t start=text_line_start(&b->text,line),end=text_line_start(&b->text,line+1),at=start,col=0;
-    if(end>start && text_byte(&b->text,end-1)=='\n')end--;
+    size_t start=text_line_start(&b->text,line),end=text_line_end(&b->text,line),at=start,col=0;
     ColumnCache *cache=&b->seek_cache;
-    if(cache->valid && cache->line_start==start && cache->column<=column){at=cache->point;col=cache->column;}
+    if(cache->valid && cache->line_start==start) {
+        if(cache->column<=column){at=cache->point;col=cache->column;}
+        else seek_before_checkpoint(b,cache,column,&at,&col);
+    }
     at=scan_columns(b,at,end,&col,column,true);
     if(at-start>4096)*cache=(ColumnCache){at,col,start,true};
     if(actual)*actual=col;return at;
@@ -226,16 +272,33 @@ size_t editor_find(Buffer *b,const char *needle,size_t start,bool backward) {
     size_t m=strlen(needle),size=text_size(&b->text); if(!m) return start<=size ? start : size;
     if(start>size) start=size;
     size_t *pi=xmalloc(m*sizeof(size_t)); pi[0]=0;
-    for(size_t i=1,j=0;i<m;i++) { while(j && needle[i]!=needle[j]) j=pi[j-1]; if(needle[i]==needle[j]) j++; pi[i]=j; }
-    size_t off=backward?0:start,limit=backward?start:size,j=0,result=SIZE_MAX;
+    for(size_t i=1,j=0;i<m;i++) {
+        char c=needle[backward?m-1-i:i];
+        while(j && c!=needle[backward?m-1-j:j])j=pi[j-1];
+        if(c==needle[backward?m-1-j:j])j++;pi[i]=j;
+    }
+    size_t off=start,j=0;
     char chunk[32768];
-    while(off<limit) {
-        size_t n=limit-off<sizeof chunk?limit-off:sizeof chunk; text_copy(&b->text,off,n,chunk);
+    if(backward) {
+        /* Search from point towards the beginning. The previous implementation
+           scanned the entire prefix for every C-r, even for a nearby match. */
+        while(off) {
+            size_t n=off<sizeof chunk?off:sizeof chunk;off-=n;text_copy(&b->text,off,n,chunk);
+            for(size_t k=n;k>0;) {
+                char c=chunk[--k];while(j && c!=needle[m-1-j])j=pi[j-1];
+                if(c==needle[m-1-j])j++;
+                if(j==m){free(pi);return off+k;}
+            }
+        }
+        free(pi);return SIZE_MAX;
+    }
+    while(off<size) {
+        size_t n=size-off<sizeof chunk?size-off:sizeof chunk; text_copy(&b->text,off,n,chunk);
         for(size_t k=0;k<n;k++) {
             while(j && chunk[k]!=needle[j]) j=pi[j-1]; if(chunk[k]==needle[j]) j++;
-            if(j==m) { result=off+k+1-m; if(!backward) { free(pi); return result; } j=pi[j-1]; }
+            if(j==m) { size_t result=off+k+1-m;free(pi);return result; }
         }
         off+=n;
     }
-    free(pi); return result;
+    free(pi); return SIZE_MAX;
 }

@@ -6,6 +6,35 @@
 #include <wchar.h>
 #include <stdint.h>
 
+static uint64_t hash_bytes(uint64_t h,const void *data,size_t n) {
+    const unsigned char *p=data;
+    while(n--){h^=*p++;h*=UINT64_C(1099511628211);}return h;
+}
+uint64_t editor_state_id(const Editor *e,int rows,int cols) {
+    /* Polling touches small metadata only, never the text or lexical caches.
+       Include every value used by a snapshot, including settings changed by a
+       Python command without a text edit. This token is opaque, not a version. */
+    uint64_t h=UINT64_C(14695981039346656037);
+#define HASH(v) h=hash_bytes(h,&(v),sizeof(v))
+#define STRING(v) do { const char *str=(v); if(str)h=hash_bytes(h,str,strlen(str)+1);else{const char zero=0;h=hash_bytes(h,&zero,1);} } while(0)
+    HASH(rows);HASH(cols);HASH(e->current);HASH(e->active_pane);HASH(e->pane_count);
+    HASH(e->split_vertical);HASH(e->kill_generation);HASH(e->show_line_numbers);HASH(e->show_highlight);
+    HASH(e->font_size);HASH(e->colors);HASH(e->quit);HASH(e->detach);HASH(e->input_point);
+    STRING(e->message);STRING(e->prompt);STRING(e->input);STRING(e->key_prefix);STRING(e->font);STRING(e->theme);
+    for(int i=0;i<e->pane_count;i++){
+        const Pane *p=&e->panes[i];HASH(p->buffer);HASH(p->top);HASH(p->left);
+        if(i!=e->active_pane)HASH(p->point);
+    }
+    for(size_t i=0;i<e->buffer_count;i++){
+        const Buffer *b=e->buffers[i];HASH(b->id);HASH(b->revision);HASH(b->point);HASH(b->mark);
+        HASH(b->state);HASH(b->saved_state);HASH(b->mark_active);HASH(b->readonly);HASH(b->crlf);HASH(b->cr_only);
+        HASH(b->tab_width);HASH(b->indent_width);HASH(b->auto_indent);HASH(b->syntax.kind);
+        STRING(b->name);STRING(b->path);STRING(b->mode);STRING(b->syntax.name);STRING(b->syntax.keywords);STRING(b->syntax.builtins);
+    }
+#undef HASH
+#undef STRING
+    return h & INT64_MAX;
+}
 static void color_span(json_object *spans,size_t a,size_t z,int style) {
     if(a==z)return;size_t len=json_object_array_length(spans);
     if(len){json_object *last=json_object_array_get_idx(spans,len-1);if(json_object_get_int(json_object_array_get_idx(last,2))==style && (size_t)json_object_get_int64(json_object_array_get_idx(last,1))==a){json_object_array_put_idx(last,1,json_object_new_int64((int64_t)z));return;}}
@@ -13,35 +42,39 @@ static void color_span(json_object *spans,size_t a,size_t z,int style) {
 }
 static json_object *visible_line(Editor *e,Buffer *b,size_t row,size_t left,int cols,size_t point) {
     json_object *result=json_object_new_object(),*styles=json_object_new_array();
-    size_t line_start=text_line_start(&b->text,row),end=text_line_start(&b->text,row+1);
-    if(end>line_start && text_byte(&b->text,end-1)=='\n')end--;
+    size_t line_start=text_line_start(&b->text,row),end=text_line_end(&b->text,row);
     size_t column=0,at=editor_at_column_ex(b,row,left,&column),rawlen=end-at;
     if(rawlen>(size_t)cols*8+8)rawlen=(size_t)cols*8+8;
     while(rawlen && !text_boundary(&b->text,at+rawlen))rawlen--;
-    char *raw=text_slice(&b->text,at,rawlen),*display=xmalloc((size_t)cols*8+16);size_t out=0,i=0;
+    char *raw=text_slice(&b->text,at,rawlen),*display=xmalloc(rawlen+(size_t)cols+32);size_t out=0,i=0;
     json_object *lex=NULL;size_t spanindex=0;
     /* Large-file and pathological-line guards bound interactive lexing work. */
     if(e->show_highlight && text_size(&b->text)<=16u*1024u*1024u && end-line_start<=256u*1024u) {
         char *whole=text_slice(&b->text,line_start,end-line_start);lex=editor_line_spans(b,row,whole,end-line_start);free(whole);
     }
     size_t sel_a=b->mark<point?b->mark:point,sel_z=b->mark>point?b->mark:point;
-    while(i<rawlen && column<left+(size_t)cols) {
+    bool visible_base=false;size_t right=left+(size_t)cols;
+    while(i<rawlen) {
         size_t k;uint32_t ch=utf8_decode(raw+i,rawlen-i,&k);int width=wcwidth((wchar_t)ch);if(width<0)width=ch<32||ch==127?2:1;
         if(ch=='\t')width=b->tab_width-(int)(column%(size_t)b->tab_width);
+        if(width>0 && column>=right)break;
         int style=0;size_t rel=at+i-line_start;
         if(lex) {
             while(spanindex<json_object_array_length(lex) && (size_t)json_object_get_int64(json_object_array_get_idx(json_object_array_get_idx(lex,spanindex),1))<=rel)spanindex++;
             if(spanindex<json_object_array_length(lex)){json_object *s=json_object_array_get_idx(lex,spanindex);if((size_t)json_object_get_int64(json_object_array_get_idx(s,0))<=rel)style=json_object_get_int(json_object_array_get_idx(s,2));}
         }
-        if(b->mark_active && at+i>=sel_a && at+i<sel_z)style=8;
+        if(b->mark_active && at+i>=sel_a && at+i<sel_z)style+=CP_FACE_SELECTED;
         size_t old=out;
-        if(ch=='\t') {for(int w=0;w<width;w++)if(column+(size_t)w>=left && column+(size_t)w<left+(size_t)cols)display[out++]=' ';}
-        else if(column>=left && column+(size_t)width<=left+(size_t)cols) {
+        if(width==0){if(visible_base){memcpy(display+out,raw+i,k);out+=k;}}
+        else if(ch=='\t') {for(int w=0;w<width;w++)if(column+(size_t)w>=left && column+(size_t)w<right)display[out++]=' ';visible_base=false;}
+        else if(column>=left && column+(size_t)width<=right) {
             if(ch<32 || ch==127){display[out++]='^';display[out++]=ch==127?'?':(char)(ch+64);}else{memcpy(display+out,raw+i,k);out+=k;}
-        } else if(column>=left){for(size_t w=column;w<left+(size_t)cols;w++)display[out++]=' ';}
+            visible_base=true;
+        } else {size_t a=column>left?column:left,z=column+(size_t)width<right?column+(size_t)width:right;while(a++<z)display[out++]=' ';visible_base=false;}
         color_span(styles,old,out,style);column+=(size_t)width;i+=k;
     }
     display[out]=0;json_set_string(result,"text",display);json_set_int(result,"line",(int64_t)row);json_set_int(result,"offset",(int64_t)at);json_object_object_add(result,"spans",styles);
+    json_object_object_add(result,"eol_selected",json_object_new_boolean(b->mark_active && sel_a<=end && sel_z>end));
     free(raw);free(display);if(lex)json_object_put(lex);return result;
 }
 json_object *editor_snapshot(Editor *e,int rows,int cols) {
@@ -51,7 +84,7 @@ json_object *editor_snapshot(Editor *e,int rows,int cols) {
     json_set_string(out,"prompt",e->prompt);json_set_string(out,"input",e->input);json_set_int(out,"input_point",(int64_t)e->input_point);
     json_set_string(out,"prefix",e->key_prefix);json_object_object_add(out,"quit",json_object_new_boolean(e->quit));json_object_object_add(out,"detach",json_object_new_boolean(e->detach));
     json_set_string(out,"theme",e->theme);json_set_string(out,"font",e->font);json_set_int(out,"font_size",e->font_size);
-    for(int i=0;i<10;i++)json_object_array_add(colors,json_object_new_int64((int64_t)e->colors[i]));json_object_object_add(out,"colors",colors);
+    for(int i=0;i<CP_COLOR_COUNT;i++)json_object_array_add(colors,json_object_new_int64((int64_t)e->colors[i]));json_object_object_add(out,"colors",colors);
     Buffer *current=editor_buffer(e);e->panes[e->active_pane].point=current->point;
     int pane_count=e->pane_count;
     if(e->split_vertical && cols/pane_count<12)pane_count=1;
@@ -80,8 +113,8 @@ json_object *editor_snapshot(Editor *e,int rows,int cols) {
             if(physical>=text_lines(&b->text)){json_object *empty=json_object_new_object();json_set_string(empty,"text","");json_set_int(empty,"line",-1);json_object_object_add(empty,"spans",json_object_new_array());json_object_array_add(lines,empty);}
             else json_object_array_add(lines,visible_line(e,b,physical,p->left,textcols,point));
         }
-        char mode[512];snprintf(mode,sizeof mode,"%s %s %.120s  %zu:%zu  %.80s  %s",b->readonly?"%%-":b->state!=b->saved_state?"**":"--",index==e->active_pane?">":" ",b->name,row+1,column,b->mode,b->crlf?"CRLF":"LF");json_set_string(pane,"modeline",mode);
+        char mode[512];snprintf(mode,sizeof mode,"%s %s %.120s  %zu:%zu  %.80s  %s",b->readonly?"%%-":b->state!=b->saved_state?"**":"--",index==e->active_pane?">":" ",b->name,row+1,column,b->mode,b->crlf?"CRLF":b->cr_only?"CR":"LF");json_set_string(pane,"modeline",mode);
         json_object_object_add(pane,"lines",lines);json_object_array_add(panes,pane);
     }
-    json_object_object_add(out,"panes",panes);return out;
+    json_object_object_add(out,"panes",panes);json_set_int(out,"state_id",(int64_t)editor_state_id(e,rows,cols));return out;
 }

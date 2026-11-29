@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0 - 2026-11-29
+
+- Preserve raw LF/CRLF/CR and mixed line endings; fix final-empty-line C-e/C-k, CRLF movement/deletion, seam metrics, and CRCRLF roundtrip.
+- Paste exactly received text without indentation, atomically replacing active selection; reject invalid/oversized transfers without partial insertion.
+- X11 right-click Copy/Cut/Paste, selected-text move/Ctrl-copy, incoming Xdnd text/local files, lossless clipboard conversions and stale-transfer cancellation.
+- PuTTY-compatible buffered input, delayed bracketed paste, fragmented UTF-8/CSI, SGR/X10 mouse and internal context menu; native client clipboard remains client-controlled.
+- Basic cyberpunk-theme 1.22 RGB faces; no contrast rewrite, syntax-preserving selection, mode-line/cursor/prompt colors and wide-character clipping fixes.
+- Backward column checkpoints, reverse search, batched newline/key input, lexical span cache, linear frame scanning and metadata-only idle polling.
+- Expanded regression suite and reproducible before/after benchmarks. Real X11/server tests are included but skipped in the verification environment because AF_UNIX listening sockets are forbidden.
+
 ## 0.1.2 - 2026-09-24
 
 ### Fix legacy PuTTY red text and unwanted underlines

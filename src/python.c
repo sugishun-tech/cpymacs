@@ -82,7 +82,7 @@ static PyObject *py_mode(PyObject *self,PyObject *args) {
     if(!PyArg_ParseTuple(args,"ssi|ss",&name,&syntax,&kind,&keywords,&builtins))return NULL;
     if(kind<0 || kind>5 || strlen(name)>=80)return error_result("Invalid mode or syntax kind");Buffer *b=editor_buffer(active);
     snprintf(b->mode,sizeof b->mode,"%s",name);free(b->syntax.name);free(b->syntax.keywords);free(b->syntax.builtins);
-    b->syntax.name=xstrdup(syntax);b->syntax.keywords=xstrdup(keywords);b->syntax.builtins=xstrdup(builtins);b->syntax.kind=kind;b->lex_valid=0;Py_RETURN_NONE;
+    b->syntax.name=xstrdup(syntax);b->syntax.keywords=xstrdup(keywords);b->syntax.builtins=xstrdup(builtins);b->syntax.kind=kind;b->lex_valid=0;editor_lex_destroy(b);Py_RETURN_NONE;
 }
 static PyObject *py_message(PyObject *self,PyObject *args) {
     (void)self;const char *s;if(!PyArg_ParseTuple(args,"s",&s))return NULL;editor_message(active,"%s",s);Py_RETURN_NONE;
@@ -95,9 +95,15 @@ static PyObject *py_save(PyObject *self,PyObject *args) {
 }
 static PyObject *py_theme(PyObject *self,PyObject *args) {
     (void)self;const char *name;PyObject *colors;if(!PyArg_ParseTuple(args,"sO",&name,&colors))return NULL;
-    PyObject *seq=PySequence_Fast(colors,"Theme must contain ten RGB integers");if(!seq)return NULL;
-    if(PySequence_Fast_GET_SIZE(seq)!=10){Py_DECREF(seq);return error_result("Theme requires ten colors");}
-    unsigned long parsed[10];for(int i=0;i<10;i++){parsed[i]=PyLong_AsUnsignedLong(PySequence_Fast_GET_ITEM(seq,i));if(PyErr_Occurred() || parsed[i]>0xffffff){Py_DECREF(seq);if(!PyErr_Occurred())PyErr_SetString(PyExc_ValueError,"Invalid RGB color");return NULL;}}
+    PyObject *seq=PySequence_Fast(colors,"Theme must contain RGB integers");if(!seq)return NULL;
+    Py_ssize_t count=PySequence_Fast_GET_SIZE(seq);
+    if(count!=10 && count!=CP_COLOR_COUNT){Py_DECREF(seq);return error_result("Theme requires ten legacy colors or twenty face colors");}
+    unsigned long parsed[CP_COLOR_COUNT];for(Py_ssize_t i=0;i<count;i++){parsed[i]=PyLong_AsUnsignedLong(PySequence_Fast_GET_ITEM(seq,i));if(PyErr_Occurred() || parsed[i]>0xffffff){Py_DECREF(seq);if(!PyErr_Occurred())PyErr_SetString(PyExc_ValueError,"Invalid RGB color");return NULL;}}
+    if(count==10){
+        parsed[10]=parsed[0];parsed[11]=parsed[6];parsed[12]=parsed[6];
+        parsed[13]=parsed[0];parsed[14]=parsed[4];parsed[15]=parsed[9];
+        parsed[16]=parsed[0];parsed[17]=parsed[0];parsed[18]=parsed[0];parsed[19]=parsed[2];
+    }
     memcpy(active->colors,parsed,sizeof parsed);snprintf(active->theme,sizeof active->theme,"%s",name);Py_DECREF(seq);Py_RETURN_NONE;
 }
 static PyObject *py_log(PyObject *self,PyObject *args) {

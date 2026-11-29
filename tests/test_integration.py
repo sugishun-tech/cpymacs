@@ -2,6 +2,7 @@
 """Black-box native-backend tests. No third-party Python packages are required."""
 from __future__ import annotations
 import json
+import errno
 import os
 from pathlib import Path
 import socket
@@ -132,6 +133,62 @@ class EditorTests(unittest.TestCase):
         s.keys('C-n')
         self.assertEqual(s.pane['point'], 14)
 
+    def test_end_of_line_and_kill_at_final_empty_line(self):
+        s = self.session()
+        for content in ('', 'a', 'a\n', '\n', 'a\n\n', '日本語\n', 'a\r\n'):
+            with self.subTest(content=repr(content)):
+                end = len(content.encode())
+                s.set(content, end)
+                s.keys('C-e')
+                self.assertEqual(s.pane['point'], end)
+                s.keys('C-k', 'C-d')
+                self.assertEqual(s.text(), content)
+                self.assertEqual(s.pane['point'], end)
+
+    def test_literal_crlf_motion_deletion_and_mouse_column(self):
+        s = self.session()
+        original = 'ab\r\ncd\r\nef'
+        s.set(original)
+        s.keys('C-e')
+        self.assertEqual(s.pane['point'], 2)
+        s.keys('C-f')
+        self.assertEqual(s.pane['point'], 4)
+        s.keys('C-b')
+        self.assertEqual(s.pane['point'], 2)
+        s.keys('C-d')
+        self.assertEqual(s.text(), 'abcd\r\nef')
+        s.keys('C-/')
+        self.assertEqual(s.text(), original)
+        s.request('point', byte=4)
+        s.keys('DEL')
+        self.assertEqual(s.text(), 'abcd\r\nef')
+        self.assertEqual(s.pane['point'], 2)
+        s.keys('C-/')
+        s.request('click', line=0, column=999)
+        self.assertEqual(s.pane['point'], 2)
+        s.keys('C-k')
+        self.assertEqual(s.text(), 'abcd\r\nef')
+
+    def test_long_line_backward_columns_and_tab_fallback(self):
+        s = self.session()
+        prefix = 'a' * 12000
+        text = prefix + '日本語\tXYZ'
+        s.set(text, len(text.encode()))
+        def column():
+            return s.pane['left'] + s.pane['cursor_col'] - s.pane['gutter']
+        self.assertEqual(column(), 12011)
+        for expected in (12010, 12009, 12008, 12006, 12004, 12002, 12000):
+            s.keys('C-b')
+            self.assertEqual(column(), expected)
+        # Cross the viewport's left edge, exercising reverse seeking too.
+        for index in range(100):
+            s.keys('DEL')
+            self.assertEqual(column(), 11999 - index)
+        self.assertEqual(s.text(), 'a' * 11900 + '日本語\tXYZ')
+        s.request('click', line=0, column=11903)
+        self.assertEqual(s.pane['point'], 11903)  # Byte before the wide 本 glyph.
+        self.assertEqual(column(), 11902)
+
     def test_unicode_codepoints_and_byte_boundaries(self):
         s = self.session()
         s.set('a\u03bb\u65e5\U0001f600z')
@@ -205,6 +262,47 @@ class EditorTests(unittest.TestCase):
         s.keys('M-y')
         self.assertEqual(s.text(), 'old')
 
+    def test_paste_is_literal_in_python_and_one_undo(self):
+        s = self.session(self.directory / 'literal.py')
+        prefix = 'def f():\n    '
+        clipboard = '\tif x:\r\n \treturn "日本語"  \n\n  tail\t\r'
+        for operation in ('insert', 'yank_external'):
+            with self.subTest(operation=operation):
+                s.set(prefix, len(prefix))
+                self.assertTrue(s.pane['auto_indent'])
+                s.request(operation, text=clipboard)
+                self.assertEqual(s.text(), prefix + clipboard)
+                s.keys('C-/')
+                self.assertEqual(s.text(), prefix)
+                s.keys('C-?')
+                self.assertEqual(s.text(), prefix + clipboard)
+
+    def test_paste_replaces_selection_without_indentation(self):
+        s = self.session(self.directory / 'selection.py')
+        clipboard = '\tA\n  B  \n'
+        for operation in ('insert', 'yank_external'):
+            with self.subTest(operation=operation):
+                s.set('left REPLACE right', 5)
+                s.keys('C-SPC')
+                s.command('forward-char', count=7)
+                s.request(operation, text='')
+                self.assertEqual(s.text(), 'left REPLACE right')
+                self.assertTrue(s.pane['mark_active'])
+                s.request(operation, text=clipboard)
+                self.assertEqual(s.text(), 'left ' + clipboard + ' right')
+                self.assertFalse(s.pane['mark_active'])
+                s.keys('C-/')
+                self.assertEqual(s.text(), 'left REPLACE right')
+
+    def test_repeated_newline_is_one_undo_operation(self):
+        s = self.session(self.directory / 'newlines.py')
+        prefix = 'def f():'
+        s.set(prefix, len(prefix))
+        s.command('newline', count=3000)
+        self.assertEqual(s.text(), prefix + '\n    ' * 3000)
+        s.keys('C-/')
+        self.assertEqual(s.text(), prefix)
+
     def test_undo_redo_and_history_branch(self):
         s = self.session()
         s.keys('a', 'b', 'C-/', 'C-?')
@@ -258,6 +356,20 @@ class EditorTests(unittest.TestCase):
         s.keys('C-g')
         self.assertEqual(s.pane['point'], 0)
         self.assertEqual(s.state['prompt'], '')
+
+    def test_backward_search_chunk_seams_and_unicode(self):
+        s = self.session()
+        for needle in ('ababa', '日本語', 'x\ny'):
+            for gap in (32764, 32768, 32772):
+                with self.subTest(needle=needle, gap=gap):
+                    text = 'z' * 17 + needle + 'z' * gap + needle + 'z' * 7
+                    s.set(text, len(text.encode()))
+                    s.keys('C-r')
+                    s.request('insert', text=needle)
+                    self.assertEqual(s.pane['point'], len(text[:text.rfind(needle)].encode()))
+                    s.keys('C-r')
+                    self.assertEqual(s.pane['point'], 17)
+                    s.keys('RET')
 
     def test_query_replace(self):
         s = self.session()
@@ -358,9 +470,109 @@ class EditorTests(unittest.TestCase):
         data = b'\xef\xbb\xbf' + 'a\u65e5\r\nb\r\n'.encode()
         target.write_bytes(data)
         s = self.session(target)
-        self.assertEqual(s.text(), 'a\u65e5\nb\n')
+        self.assertEqual(s.text(), 'a\u65e5\r\nb\r\n')
         s.request('save')
         self.assertEqual(target.read_bytes(), data)
+
+    def test_line_endings_and_final_whitespace_roundtrip(self):
+        for index, data in enumerate((b'', b'x', b'x\n', b'x\n\n', b'x\r\ny\nz\r',
+                                      b'x\r\ny\r\n', b'x\r\ny \t', b'x\ry\r',
+                                      b'a\r\r\n', b'\r\r\n', b'x\ry\r\n')):
+            with self.subTest(data=data):
+                target = self.directory / f'endings-{index}.txt'
+                target.write_bytes(data)
+                s = self.session(target)
+                self.assertEqual(s.text().encode(), data)
+                s.request('save')
+                self.assertEqual(target.read_bytes(), data)
+
+    def test_crlf_file_paste_never_writes_double_cr(self):
+        target = self.directory / 'dos.py'
+        target.write_bytes(b'base\r\n')
+        s = self.session(target)
+        s.request('point', byte=6)
+        clipboard = 'raw\r\nbare\nlone\rtrail  \t'
+        s.request('yank_external', text=clipboard)
+        self.assertEqual(s.text(), 'base\r\n' + clipboard)
+        s.request('save')
+        self.assertEqual(target.read_bytes(), b'base\r\nraw\r\nbare\nlone\rtrail  \t')
+
+    def test_crlf_newline_and_kill_yank_are_byte_preserving(self):
+        target = self.directory / 'dos-newlines.py'
+        target.write_bytes(b'def f():\r\n    body')
+        s = self.session(target)
+        s.keys('C-e', 'RET')
+        self.assertEqual(s.text(), 'def f():\r\n    \r\n    body')
+        s.keys('C-/')
+        self.assertEqual(s.text(), 'def f():\r\n    body')
+        s.request('point', byte=8)
+        s.keys('C-k')
+        self.assertEqual(s.text(), 'def f():    body')
+        self.assertEqual(s.request('kill_ring', no_snapshot=True)['result'], '\r\n')
+        s.keys('C-y')
+        self.assertEqual(s.text(), 'def f():\r\n    body')
+        s.keys('M->', 'C-o')
+        self.assertEqual(s.text(), 'def f():\r\n    body\r\n')
+        self.assertEqual(s.pane['point'], 18)
+        s.request('save')
+        self.assertEqual(target.read_bytes(), b'def f():\r\n    body\r\n')
+
+    def test_cr_only_paste_is_multiline_and_byte_preserving(self):
+        target = self.directory / 'putty.py'
+        s = self.session(target)
+        clipboard = 'def f():\r\treturn 1\r\rtrailer'
+        s.request('insert', text=clipboard)
+        self.assertEqual(s.text(), clipboard)
+        self.assertEqual(s.pane['line_count'], 4)
+        self.assertEqual([line['text'] for line in s.pane['lines'][:4]],
+                         ['def f():', '    return 1', '', 'trailer'])
+        s.request('click', line=1, column=0)
+        self.assertEqual(s.pane['point'], 9)
+        s.keys('C-e')
+        self.assertEqual(s.pane['point'], 18)
+        s.keys('C-k')
+        self.assertEqual(s.request('kill_ring', no_snapshot=True)['result'], '\r')
+        s.keys('C-y')
+        self.assertEqual(s.text(), clipboard)
+        s.keys('M->', 'C-e', 'C-k')
+        self.assertEqual(s.pane['point'], len(clipboard))
+        self.assertEqual(s.text(), clipboard)
+        s.request('save')
+        self.assertEqual(target.read_bytes(), clipboard.encode())
+
+    def test_cr_only_file_uses_cr_for_typed_newlines(self):
+        target = self.directory / 'cr.txt'
+        target.write_bytes(b'one\rtwo\r')
+        s = self.session(target)
+        s.keys('M->', 'RET', 'C-o')
+        self.assertEqual(s.text(), 'one\rtwo\r\r\r')
+        self.assertEqual(s.pane['line_count'], 5)
+        self.assertEqual(s.pane['point'], 9)
+        s.request('save')
+        self.assertEqual(target.read_bytes(), b'one\rtwo\r\r\r')
+
+    def test_cr_crlf_has_two_line_breaks_without_losing_bytes(self):
+        s = self.session()
+        s.set('a\r\r\nb')
+        self.assertEqual(s.pane['line_count'], 3)
+        self.assertEqual([line['text'] for line in s.pane['lines'][:3]], ['a', '', 'b'])
+        s.request('click', line=1, column=99)
+        self.assertEqual(s.pane['point'], 2)
+        s.keys('C-k')
+        self.assertEqual(s.text(), 'a\rb')
+        s.keys('C-y')
+        self.assertEqual(s.text(), 'a\r\r\nb')
+
+    def test_mixed_line_endings_keep_literal_paste_on_save(self):
+        target = self.directory / 'mixed.txt'
+        original = b'one\r\ntwo\nthree\r'
+        target.write_bytes(original)
+        s = self.session(target)
+        s.request('point', byte=len(original))
+        clipboard = b'\tA\r\n B\n  '
+        s.request('insert', text=clipboard.decode())
+        s.request('save')
+        self.assertEqual(target.read_bytes(), original + clipboard)
 
     def test_invalid_utf8_binary_and_directory_rejected(self):
         s = self.session()
@@ -551,6 +763,14 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(s.text(), 'x=1')
 
     def test_private_server_shared_session_and_detach(self):
+        try:
+            probe = socket.socket(socket.AF_UNIX)
+        except OSError as error:
+            if error.errno in (errno.EPERM, errno.EACCES):
+                self.skipTest('This execution environment forbids AF_UNIX sockets')
+            raise
+        else:
+            probe.close()
         path = self.directory / 'editor.sock'
         errors = tempfile.TemporaryFile()
         server = subprocess.Popen([BINARY, '--server', str(path), '--no-user-config'], stderr=errors)

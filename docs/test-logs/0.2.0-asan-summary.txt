@@ -1,0 +1,13 @@
+cpymacs 0.2.0 sanitizer verification summary
+
+This is a factual summary of the observed command result, not a reconstructed console transcript.
+
+Command: ASAN_OPTIONS=detect_leaks=0 ctest --test-dir build-asan --output-on-failure
+Build: Debug, CPYMACS_SANITIZERS=ON, CPYMACS_LTO=OFF
+Result: 8/8 CTest groups passed; total elapsed time 26.00 s.
+The Python suites explicitly skipped four cases requiring unavailable AF_UNIX/X11 sockets.
+No AddressSanitizer or UndefinedBehaviorSanitizer diagnostics were observed.
+
+After that full run, final GUI display-only helper changes were rebuilt and the gui_helpers sanitizer group was rerun successfully. Its original log is retained separately as 0.2.0-asan-final-gui-helpers.txt. The full run log was overwritten by that later CTest invocation, so no full-run transcript is represented as retained.
+
+LeakSanitizer was disabled because of the execution environment ptrace restrictions. This does not establish absence of leaks or correct real X11 event behavior.

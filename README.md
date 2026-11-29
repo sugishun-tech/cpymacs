@@ -2,6 +2,8 @@
 
 A native C editor with Python customization and independent terminal and X11 frontends.
 
+[0.2.0 の修正内容・PuTTY 設定・検証結果（日本語）](FIXES-ja.md)
+
 The editing engine, text storage, built-in commands, protocol server, terminal UI,
 GUI and incremental lexical scanner are written in C11. Python is embedded in the
 backend for configuration, commands, hooks, major-mode declarations and plugins.
@@ -56,8 +58,10 @@ CPython. It is not a Python-free build option.
 ./build/cpymacs --no-python --nox      # Native editing with no plugin execution
 ```
 
-Files must be valid UTF-8 without NUL bytes. UTF-8 BOM and uniform CRLF line endings
-are preserved. The default TAB inserts four ASCII spaces, not a tab character.
+Files must be valid UTF-8 without NUL bytes. UTF-8 BOM, LF/CRLF/CR, mixed line
+endings, trailing whitespace and the presence/absence of a final newline are preserved.
+CRLF is one logical line break. Buffer/API byte offsets retain raw newline bytes;
+RET follows a uniformly detected file convention and paste never normalizes bytes. The default TAB inserts four ASCII spaces, not a tab character.
 The X11 frontend also works through XWayland; it is not a native Wayland frontend.
 Windows and macOS are not supported by this implementation.
 
@@ -69,7 +73,7 @@ Windows and macOS are not supported by this implementation.
 ```
 
 The profile installs Python/Cython, web, JavaScript, TypeScript, PHP, CSS and Jinja2
-mode policies; an original cyberpunk-inspired palette; and `C-c C-r` Python
+mode policies; the upstream cyberpunk-theme 1.22 basic face palette; and `C-c C-r` Python
 formatting. Mode detection and syntax highlighting are plugins, not GUI widgets.
 
 Global defaults and Python/Cython use four spaces. The profile intentionally
@@ -85,53 +89,63 @@ or oversized output leaves the buffer unchanged. Diagnostics go to
 executables separately, for example with your distribution's packages or a virtual
 environment on `PATH`. Startup never installs packages or contacts ELPA/MELPA.
 
-These plugins recreate the configuration's editing policies. They do **not**
-reimplement all of web-mode, js2-mode, CC Mode, tree-sitter or the original Emacs
-cyberpunk theme. See the [setting-by-setting migration map](docs/migration.html).
+These plugins recreate the configuration's editing policies. They implement basic cyberpunk face RGB values, while full web-mode, js2-mode,
+CC Mode, tree-sitter, font shaping and every Emacs theme face remain outside this editor. See the [setting-by-setting migration map](docs/migration.html).
 
-## Terminal colours and PuTTY (0.1.2)
+## Mouse, literal paste and PuTTY (0.2.0)
 
-**0.1.2 fixes the red text and underlined blank rows caused by 0.1.1.** The old
-indexed-then-RGB fallback was unsafe: pre-0.71 PuTTY can interpret unsupported
-RGB operands as independent display attributes instead of ignoring them.
+The X11 GUI supports left-drag selection, dragging selected text to move it,
+Ctrl-drag to copy, and a right-click Copy / Cut / Paste menu. Middle-click pastes
+PRIMARY. Incoming Xdnd UTF-8 text and local file:// drops are accepted. Text moves
+are one Undo operation. Cross-buffer drag moves are rejected; use copy/paste.
+Clipboard conversions preserve Unicode or reject unsupported data, never replace
+unrepresentable text with question marks. Delayed transfers are cancelled if their
+destination changes. Empty/unsupported clipboard data never falls back to stale
+kill-ring content.
 
-Automatic terminal mode now sends **256-colour controls only** for recognized
-TERM names, including `xterm`, `putty`, `screen` and `tmux`. It never adds RGB
-controls, even when `COLORTERM` says `truecolor`. Unknown TERM values use
-monochrome. RGB requires an explicit `--tui-colors=truecolor` selection on a
-terminal path that actually supports it. No live capability detection is claimed.
+Paste preserves received text, tabs, whitespace and line endings, replaces an
+active region in one undo group, and never runs automatic indentation. Oversized,
+invalid UTF-8 and NUL-containing transfers are rejected without partial insertion.
+Selection/copy/drag transfer size is bounded to 2 MiB; GUI incoming paste is bounded
+to 8 MiB and every serialized protocol frame must fit the 16 MiB limit.
 
-All terminal faces reset their previous attributes. Syntax, normal text, padding,
-selection and the software cursor no longer request underlining. Selection and
-mode lines use background colour, with reverse-video fallback. Monochrome uses
-plain text and reverse video, not underlined syntax. The backend, GUI palette,
-Python configuration and editing commands are unchanged.
+The TUI supports SGR and X10 mouse selection, selected-text drag move/Ctrl-copy,
+and an internal Copy / Cut / Yank context menu. For the **Windows clipboard** in
+PuTTY use its native **Shift+right-click or Shift+Insert** paste. Keep **Shift
+overrides application's use of mouse** enabled; Shift-drag performs native terminal
+selection. PuTTY's Windows mouse-button mode provides its own context menu.
+A remote SSH editor cannot read the Windows clipboard directly. PuTTY may convert
+OS clipboard line endings to CR or filter controls before transmission; cpymacs
+preserves the bytes it receives and displays CR/LF/CRLF as logical line breaks.
+Bytes already changed by the client cannot be recovered remotely.
+
+Keep PuTTY **Disable bracketed paste mode** unchecked. Bracketed paste is buffered
+until the end marker, including interruptions longer than two seconds, and entered
+as one edit. Without bracket delimiters, keyboard input and paste cannot be reliably
+distinguished. Use UTF-8 under Window / Translation and permit ANSI/256 colors under
+Window / Colours.
 
 ```sh
-# Check that the newly built executable is running, not an older PATH entry.
 ./build/cpymacs --version
-# Expected: cpymacs 0.1.2
-./build/cpymacs --nox --config examples/dotemacs.py example.py
+# cpymacs 0.2.0
+./build/cpymacs --nox --tui-colors=auto example.py
 
-# Override an old CPYMACS_TUI_COLORS=truecolor environment setting, if present.
-./build/cpymacs --nox --tui-colors=auto --config examples/dotemacs.py example.py
+# Exact RGB on a known 24-bit-compatible client / multiplexer:
+./build/cpymacs --nox --tui-colors=truecolor example.py
 ```
 
-`--tui-colors` accepts `auto` (default), `256`, `truecolor`, or `mono`.
-`--tui-cursor` accepts `block` (default) or `terminal`. Both accept `=` or a
-separate value, work with `--connect`, and imply terminal mode when supplied.
-Environment defaults are `CPYMACS_TUI_COLORS` and `CPYMACS_TUI_CURSOR`;
-command-line arguments override them.
+The default palette now matches basic **n3mo/cyberpunk-theme.el 1.22** RGB values.
+The old contrast boost is removed. GUI and truecolor use those values directly;
+256-color terminals use the nearest indexed colors. Fonts, terminal cells, missing
+italic fonts and simplified syntax modes mean full pixel identity with Emacs is
+not guaranteed. Selection preserves token foreground colors. Comments use italic
+fonts in X11 when available; the terminal avoids legacy-unsafe attributes.
 
-Indexed output uses only slots 16-255, not PuTTY's configurable default/basic
-16-colour palette. Foreground and background are always specified together.
-The 7:1 computed sRGB contrast adapter and software block cursor remain enabled.
-No terminal palette is rewritten. When the client disables indexed colours,
-`auto` cannot force them back on: choose `mono` to use readable terminal defaults,
-or explicitly choose `truecolor` only on a known-compatible client. Refusing all
-colour changes with identical foreground/background defaults cannot be repaired
-by a remote application. See [Terminal colours](docs/terminal-colors.html) for
-root cause, exact behavior, test boundaries and real XTerm screenshots.
+`--tui-colors` accepts `auto` (default), `256`, `truecolor`, and `mono`.
+`auto` conservatively uses indexed colors for recognized TERM values and never
+promotes COLORTERM hints to RGB. `--tui-cursor` accepts `block` or `terminal`.
+Environment defaults are CPYMACS_TUI_COLORS / CPYMACS_TUI_CURSOR; CLI wins.
+[Terminal colors](docs/terminal-colors.html) records reference values and limits.
 
 ## Customize with Python
 
@@ -200,7 +214,8 @@ path is never overwritten automatically.
 | `M-x`, `M-g g`, `C-g`, `C-h b`, `C-h m` | Commands, goto line, cancel, help |
 
 See [Commands](docs/commands.html) for behavior and exceptions. In the terminal,
-Alt is represented by ESC-prefixed keys, with a 60 ms disambiguation timeout.
+Alt is represented by ESC-prefixed keys. Fragmented CSI/UTF-8 input is retained
+across reads; a bare ESC has a short disambiguation timeout.
 `C-h` is help; DEL is backward deletion. GUI clipboard integration supports X11
 UTF8_STRING and INCR transfers. The terminal supports bracketed paste, not OSC 52
 clipboard export.
@@ -211,9 +226,7 @@ Open `docs/index.html` directly in a browser. The site is static, English-only,
 uses relative links, and needs no JavaScript, external fonts or documentation build.
 
 For branch-based Pages publishing, choose your publishing branch and `/docs` under
-**Settings > Pages**. Alternatively, choose **GitHub Actions** as the publishing
-source and use `.github/workflows/pages.yml`, which uploads `docs/` unchanged.
-No repository has been published automatically by this source distribution.
+**Settings > Pages**. No repository has been published automatically by this source distribution.
 
 ## Verification and performance
 
@@ -230,15 +243,27 @@ ASAN_OPTIONS=detect_leaks=1 ./build-asan/test_text
 ASAN_OPTIONS=detect_leaks=1 ./build-asan/test_term_style
 ```
 
-The text-store property test performs 60,000 randomized UTF-8 edits, 600,000
-invariant checks and 50,000 contiguous inserts. Black-box tests cover commands,
-UTF-8 boundaries, CRLF/BOM, atomic saves, external edits, plugin failures, formatter
-transactions, mode precedence, server attachment, real X11 events and real PTYs.
-The terminal suite adds 11 PTY cases and a native 257-palette contrast test.
-Full-process LeakSanitizer is disabled because embedded CPython retains process-wide
-allocations; the native text-store test runs separately with leak checking enabled.
-[Performance](docs/performance.html) explains the benchmark and its limitations.
-[Verification](docs/verification.html) records what was actually run for this release.
+The property suite checks randomized UTF-8/CR/LF/CRLF editing against an independent
+reference string, including CRLF pairs split across pieces. Backend, rendering,
+clipboard helper and real PTY regressions cover the 0.2.0 fixes. Unix-socket and
+X11 event tests explicitly skip when the environment prohibits those sockets.
+The supplied verification environment ran PTY and headless tests but could not
+run real X11 windows or a Windows PuTTY executable. LeakSanitizer is also blocked
+by ptrace there; ASan/UBSan checks use detect_leaks=0.
+[Verification](docs/verification.html) lists executed checks and skips.
+
+Before/after benchmarks against the supplied 0.1.2 source are reproducible:
+
+```sh
+python bench/compare_core.py /path/to/0.1.2-build build
+python bench/compare_tui.py /path/to/0.1.2-build/cpymacs build/cpymacs
+```
+
+Recorded JSON is in `bench/core-comparison.json`, `bench/tui-comparison.json` and
+`bench/native-comparison.json`. The native record explicitly retains medians only
+and includes the small loading/typing costs of CR-aware bookkeeping.
+Long-line backward movement, backward search and terminal bursts improve markedly
+in those specific workloads; [Performance](docs/performance.html) states the limits.
 
 ## Layout and installation
 
@@ -251,7 +276,6 @@ examples/                Python configuration examples
 tests/                   Property, backend integration and real frontend tests
 bench/                   Reproducible native and protocol benchmarks
 docs/                    Static English documentation and verification report
-.github/workflows/       Build/test and optional Pages deployment
 ```
 
 ```sh

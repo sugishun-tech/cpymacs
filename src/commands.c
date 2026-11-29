@@ -69,8 +69,7 @@ void editor_default_bindings(Editor *e) {
     for(int i=0;pairs[i][0];i++) editor_bind(e,pairs[i][0],pairs[i][1],NULL);
 }
 static size_t eol(Buffer *b,size_t at) {
-    size_t start=text_line_start(&b->text,text_line_of(&b->text,at)+1);
-    return start && text_byte(&b->text,start-1)=='\n' ? start-1 : start;
+    return text_line_end(&b->text,text_line_of(&b->text,at));
 }
 static bool word_at(Buffer *b,size_t at) {
     if(at>=text_size(&b->text)) return false;
@@ -89,8 +88,14 @@ static size_t move_word(Buffer *b,size_t at,long n) {
     return at;
 }
 static size_t move_char(Buffer *b,size_t at,long n) {
-    if(n>0) while(n-- && at<text_size(&b->text)) at=text_next(&b->text,at);
-    else while(n++<0 && at) at=text_prev(&b->text,at);
+    if(n>0) while(n-- && at<text_size(&b->text)) {
+        if(text_byte(&b->text,at)=='\r' && text_byte(&b->text,at+1)=='\n')at+=2;
+        else at=text_next(&b->text,at);
+    }
+    else while(n++<0 && at) {
+        if(at>=2 && text_byte(&b->text,at-1)=='\n' && text_byte(&b->text,at-2)=='\r')at-=2;
+        else at=text_prev(&b->text,at);
+    }
     return at;
 }
 static void push_kill(Editor *e,char *s,bool backwards,bool append) {
@@ -195,7 +200,11 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
             size_t p=b->point; while(p>start && (text_byte(&b->text,p-1)==' ' || text_byte(&b->text,p-1)=='\t')) p--;
             if(b->syntax.kind==1 && p>start && text_byte(&b->text,p-1)==':') indent+=(size_t)b->indent_width;
         }
-        for(long i=0;i<count;i++) { if(!editor_insert(e,"\n",1)) return false; if(indent) { char *sp=xmalloc(indent); memset(sp,' ',indent); bool ok=editor_insert(e,sp,indent); free(sp); if(!ok) return false; } }
+        size_t newline_width=b->crlf?2:1,step=indent+newline_width;
+        if((size_t)count>SIZE_MAX/step){editor_message(e,"Newline insertion is too large");return false;}
+        size_t length=step*(size_t)count;char *s=xmalloc(length);
+        memset(s,' ',length);for(size_t i=0;i<length;i+=step)memcpy(s+i,b->crlf?"\r\n":b->cr_only?"\r":"\n",newline_width);
+        bool ok=editor_insert(e,s,length);free(s);if(!ok)return false;
         if(CMD("open-line")) b->point=old; return true;
     }
     if(CMD("indent-for-tab-command")) {
@@ -224,7 +233,7 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
         } else {
             z=eol(b,b->point); bool whitespace=true;
             for(size_t i=b->point;i<z;i++) if(text_byte(&b->text,i)!=' ' && text_byte(&b->text,i)!='\t') { whitespace=false;break; }
-            if(whitespace && z<size) z++;
+            if(whitespace && z<size)z=text_line_start(&b->text,text_line_of(&b->text,b->point)+1);
         }
         e->last_kind=1; return kill_range(e,a,z,z<a,false,previous_kind==1);
     }
@@ -233,13 +242,21 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
     }
     if(CMD("yank") || CMD("yank-pop")) {
         if(!e->kill_count) { editor_message(e,"Kill ring is empty"); return false; }
+        size_t removed=0;
         if(CMD("yank-pop")) {
             if(previous_kind!=2) { editor_message(e,"Previous command was not a yank"); return false; }
             e->yank_index=(int)(((long)e->yank_index+count)%e->kill_count); if(e->yank_index<0) e->yank_index+=e->kill_count;
-            if(!editor_replace(e,e->yank_start,e->yank_end-e->yank_start,"",0)) return false; b->point=e->yank_start;
-        } else { e->yank_index=explicit_count?(int)((count>0?count-1:0)%e->kill_count):0; e->yank_start=b->point; }
-        b->mark=b->point;b->has_mark=true; const char *s=e->kill_ring[e->yank_index];
-        if(!editor_insert(e,s,strlen(s))) return false;
+            removed=e->yank_end-e->yank_start;
+        } else {
+            e->yank_index=explicit_count?(int)((count>0?count-1:0)%e->kill_count):0;e->yank_start=b->point;
+            if(b->mark_active && b->has_mark) {
+                e->yank_start=b->point<b->mark?b->point:b->mark;
+                removed=(b->point>b->mark?b->point:b->mark)-e->yank_start;
+            }
+        }
+        const char *s=e->kill_ring[e->yank_index];
+        if(!editor_replace(e,e->yank_start,removed,s,strlen(s))) return false;
+        b->point=e->yank_start+strlen(s);b->mark=e->yank_start;b->has_mark=true;
         e->yank_end=b->point;e->last_kind=2;return true;
     }
     if(CMD("undo") || CMD("undo-only") || CMD("redo") || CMD("undo-redo")) { e->last_kind=3;return undo(e,CMD("redo")||CMD("undo-redo"),count); }
@@ -491,6 +508,7 @@ bool editor_key(Editor *e,const char *key) {
 
 bool editor_external_yank(Editor *e,const char *s) {
     if(!utf8_valid(s,strlen(s)))return false;
+    if(!*s)return true;
     push_kill(e,xstrdup(s),false,false);
     return editor_command(e,"yank",NULL,1,false);
 }
@@ -506,5 +524,11 @@ bool editor_paste(Editor *e,const char *s) {
         if(!strncmp(e->prompt_command,"isearch-",8))search_update(e,false);
         return true;
     }
-    return editor_insert(e,s,strlen(s));
+    if(!*s)return true;
+    Buffer *b=editor_buffer(e);size_t at=b->point,count=0;
+    if(b->mark_active && b->has_mark) {
+        at=b->point<b->mark?b->point:b->mark;
+        count=(b->point>b->mark?b->point:b->mark)-at;
+    }
+    return editor_replace(e,at,count,s,strlen(s));
 }

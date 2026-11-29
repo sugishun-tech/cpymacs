@@ -1,40 +1,19 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Executed 0.1.2 checks, including the regression that 0.1.1 missed."><title>Verification record | cpymacs</title><link rel="stylesheet" href="style.css"></head>
-<body><a class="skip" href="#content">Skip to content</a><header><a class="brand" href="index.html">cpymacs</a><span class="version">0.1.2 / experimental</span><p>C editing engine. Python customization. Independent frontends.</p></header>
-<div class="layout"><nav aria-label="Documentation"><a href="index.html">Overview</a><a href="getting-started.html">Getting started</a><a href="terminal-colors.html">Terminal colours</a><a href="architecture.html">Architecture</a><a href="commands.html">Commands</a><a href="api.html">Python API</a><a href="plugins.html">Plugins and modes</a><a href="migration.html">Emacs configuration port</a><a href="protocol.html">Client protocol</a><a href="compatibility.html">Compatibility</a><a href="performance.html">Performance</a><a href="verification.html" aria-current="page">Verification</a><a href="safety.html">Safety</a></nav><main id="content"><h1>Verification record</h1><p class="lede">Executed 0.1.2 checks, including the regression that 0.1.1 missed.</p>
-
-<h2>Executed in this environment</h2>
-<table><thead><tr><th>Check</th><th>Result</th></tr></thead><tbody>
-<tr><td>Legacy PuTTY parsing regression</td><td>A model of PuTTY 0.70's SGR switch reproduces red text and underlined blank rows from actual 0.1.1 output. New default/cyberpunk output passes without those defects.</td></tr>
-<tr><td>Native terminal palette</td><td>258 palettes passed. Every RGB/indexed pair meets the computed 7:1 requirement. No basic ANSI slots or underline requests. Cyberpunk minimum: 7.0232:1.</td></tr>
-<tr><td>Terminal PTY cases</td><td>16 passed. Includes misleading COLORTERM hints, both themes, all colour modes, plain padding, hostile palettes, cursor movement, selection, splits, UTF-8, resize and server attachment.</td></tr>
-<tr><td>Backend integration</td><td>43 passed in both Release and the sanitizer build.</td></tr>
-<tr><td>Existing frontends</td><td>3 passed in Release: actual X11 GUI under Xvfb and two PTY cases. The GUI-free sanitizer build passed the two PTY cases and explicitly skipped the GUI case.</td></tr>
-<tr><td>Text properties</td><td>60,000 randomized UTF-8 edits, 600,000 checks and 50,000 contiguous inserts passed in both builds.</td></tr>
-<tr><td>Release aggregate CTest</td><td>All 5 suites completed in one invocation, 72.90 seconds.</td></tr>
-<tr><td>ASan/UBSan aggregate CTest</td><td>All 5 suites completed in one GUI-free Debug invocation, 124.16 seconds. Full-process leak detection was disabled for embedded-Python tests; the isolated native palette test also passed with leak detection enabled.</td></tr>
-<tr><td>Real terminal rendering</td><td>XTerm(398), Xvfb: both themes have identical editor pixels under dark defaults, white defaults, and magenta default/basic palettes. No Windows PuTTY executable was run.</td></tr>
-<tr><td>Negative control</td><td>The new native AUTO-policy regression fails when built against the original 0.1.1 renderer source, and passes against 0.1.2.</td></tr>
-</tbody></table>
-<h2>Reproduce</h2>
-<pre><code>cmake --build build -j
-ctest --test-dir build --output-on-failure
-/usr/bin/python3 tests/check_docs.py
-
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Executed 0.2.0 regression checks and explicit environment limitations."><title>Verification record | cpymacs</title><link rel="stylesheet" href="style.css"></head>
+<body><a class="skip" href="#content">Skip to content</a><header><a class="brand" href="index.html">cpymacs</a><span class="version">0.2.0 / experimental</span><p>C editing engine. Python customization. Independent frontends.</p></header>
+<div class="layout"><nav aria-label="Documentation"><a href="index.html">Overview</a><a href="getting-started.html">Getting started</a><a href="terminal-colors.html">Terminal colours</a><a href="architecture.html">Architecture</a><a href="commands.html">Commands</a><a href="api.html">Python API</a><a href="plugins.html">Plugins and modes</a><a href="migration.html">Emacs configuration port</a><a href="protocol.html">Client protocol</a><a href="compatibility.html">Compatibility</a><a href="performance.html">Performance</a><a href="verification.html" aria-current="page">Verification</a><a href="safety.html">Safety</a></nav><main id="content"><h1>0.2.0 verification record</h1>
+<p>Recorded November 29, 2026. Release and sanitizer results, including explicit environmental skips, are listed in <a href="verification-0.2.0.json">verification-0.2.0.json</a>. The <a href="test-logs/0.2.0-release-ctest.txt">final Release log</a>, <a href="test-logs/0.2.0-asan-summary.txt">sanitizer summary</a> and <a href="test-logs/0.2.0-asan-final-gui-helpers.txt">final GUI-helper sanitizer log</a> are included. Release passed all eight CTest groups: 97 Python cases passed, four were explicitly skipped, and three native test executables passed.</p>
+<h2>Executed checks</h2>
+<ul><li>Native text property tests against an independent reference string: randomized UTF-8/CR/LF/CRLF editing, byte/character/line queries, piece-boundary CRLF splitting/joining, and raw streaming.</li><li>Backend editing, raw line endings, empty final lines, BOM, exact clipboard input, active-selection replacement, undo/redo, file writes, plugins and formatter behavior.</li><li>Real PTY keyboard and mouse input, bracketed paste with long interruptions, invalid/oversized payloads, wide characters, resize and terminal restoration.</li><li>Exact RGB face mapping, indexed/monochrome output and legacy PuTTY SGR parsing.</li><li>Headless tests of production GUI clipboard/Unicode/URI and glyph-selection helpers.</li><li>Protocol hit testing, atomic drag transactions, stale-state clipboard rejection, conditional polling, horizontal clipping and syntax-cache invalidation.</li></ul>
+<h2>Checks not executed here</h2>
+<p>The environment forbids creation of AF_UNIX listening sockets. Real X11/Xvfb event tests and persistent-server attachment tests are therefore explicitly skipped, with the reason retained in the logs. X11 source, the driver and GUI helpers compile. No Windows PuTTY executable, physical display, Japanese IME interaction or pixel comparison against GNU Emacs was tested.</p>
+<p>AddressSanitizer and UndefinedBehaviorSanitizer passed all eight groups with detect_leaks=0. Final GUI display-only helper adjustments were then rebuilt and the GUI-helper sanitizer group passed again. The original full-run log was overwritten by that later CTest invocation, so the earlier result is retained as a clearly labelled summary. LeakSanitizer cannot run under this environment's ptrace restrictions; a successful bounds/undefined-behavior run does not claim leak verification.</p>
+<h2>Reproduce</h2><pre><code>ctest --test-dir build --output-on-failure
 cmake -S . -B build-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug \
-    -DCPYMACS_GUI=OFF -DCPYMACS_SANITIZERS=ON -DCPYMACS_LTO=OFF \
-    -DPython3_EXECUTABLE=/usr/bin/python3
+  -DCPYMACS_SANITIZERS=ON -DCPYMACS_LTO=OFF
 cmake --build build-asan -j
 ASAN_OPTIONS=detect_leaks=0 ctest --test-dir build-asan --output-on-failure
-ASAN_OPTIONS=detect_leaks=1 ./build-asan/test_term_style</code></pre>
-<p>Elapsed times describe this run, not a performance promise. Passing sanitizer checks establish evidence only for the executed paths.</p>
-<h2>Records</h2>
-<p><a href="verification-results.json">0.1.2 machine-readable report</a>; <a href="assets/render-verification.json">XTerm pixel comparisons</a>; <a href="terminal-colors.html">root cause, fix and screenshots</a>.</p>
-<ul><li><a href="test-logs/0.1.2-release-ctest.txt">Release CTest log</a></li><li><a href="test-logs/0.1.2-asan-ctest.txt">ASan/UBSan CTest log</a></li><li><a href="test-logs/0.1.2-native-palette-asan.txt">Isolated native leak check</a></li><li><a href="test-logs/0.1.2-negative-control.txt">Expected failure against old source</a></li></ul>
-<h2>Historical evidence and the earlier test gap</h2>
-<p>The <a href="verification-0.1.0.json">0.1.0 record</a> and <a href="verification-0.1.1.json">0.1.1 record</a> are retained with their original versions. The 0.1.1 model incorrectly assumed that unsupported RGB groups are always consumed together. Its passes therefore did not establish legacy PuTTY compatibility. The old <a href="assets/render-verification-0.1.1.json">XTerm comparison</a> and <a href="assets/nox-cyberpunk-0.1.1.png">screenshot</a> are also retained under versioned names.</p>
-<h2>Not verified</h2>
-<p>The user's exact PuTTY release/fork was not established, and no Windows PuTTY executable was run. The old parser model is derived from source; it is not a full emulator or a Windows rendering test. Modern extension-switch tests and actual XTerm rendering are additional, separate checks.</p>
-<p>The existing limits remain: no exhaustive multiplexer or physical-display matrix, GNU Emacs differential conformance test, editor-to-editor speed comparison, real formatter-version matrix, physical-desktop Japanese IME test, remote CI run or GitHub Pages deployment. See <a href="compatibility.html">Compatibility</a> and <a href="safety.html">Safety</a>.</p>
+python tests/check_docs.py</code></pre>
+<p>On a normal GNU/Linux machine with Xvfb and Unix sockets, the full GUI event and server tests run automatically. Performance scripts and measured raw results are described on the <a href="performance.html">performance page</a>.</p>
 </main></div>
-<footer>cpymacs 0.1.2 · MIT-licensed source rewrite · Documentation and recorded verification: September 24, 2026.<br>GNU Emacs is a separate project. Command names do not imply complete GNU Emacs compatibility.</footer></body></html>
+<footer>cpymacs 0.2.0 · MIT-licensed editor implementation · Updated November 29, 2026.<br>GNU Emacs is a separate project. Basic face colors follow cyberpunk-theme 1.22; complete Emacs compatibility is not claimed.</footer></body></html>

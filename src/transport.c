@@ -20,8 +20,9 @@ void json_set_int(json_object *o,const char *key,int64_t value){json_object_obje
 json_object *request_new(const char *op){json_object *r=json_object_new_object();json_set_string(r,"op",op);return r;}
 bool protocol_write(int fd,const char *s,size_t n){while(n){ssize_t k=write(fd,s,n);if(k<0 && errno==EINTR)continue;if(k<=0)return false;s+=k;n-=(size_t)k;}return true;}
 char *protocol_read_line(Connection *c) {
+    size_t searched=0;
     for(;;) {
-        if(c->length){char *lf=memchr(c->input,'\n',c->length);if(lf){size_t n=(size_t)(lf-c->input);char *line=malloc(n+1);if(!line)return NULL;memcpy(line,c->input,n);line[n]=0;memmove(c->input,lf+1,c->length-n-1);c->length-=n+1;return line;}}
+        if(c->length>searched){char *lf=memchr(c->input+searched,'\n',c->length-searched);if(lf){size_t n=(size_t)(lf-c->input);char *line=malloc(n+1);if(!line)return NULL;memcpy(line,c->input,n);line[n]=0;memmove(c->input,lf+1,c->length-n-1);c->length-=n+1;return line;}searched=c->length;}
         if(c->length>=CP_MAX_FRAME){errno=EMSGSIZE;return NULL;}
         if(c->capacity-c->length<4096){size_t cap=c->capacity?c->capacity*2:8192;if(cap>CP_MAX_FRAME+1)cap=CP_MAX_FRAME+1;char *buf=realloc(c->input,cap);if(!buf)return NULL;c->input=buf;c->capacity=cap;}
         ssize_t n=read(c->fd,c->input+c->length,c->capacity-c->length);if(n<0 && errno==EINTR)continue;if(n<=0)return NULL;c->length+=(size_t)n;

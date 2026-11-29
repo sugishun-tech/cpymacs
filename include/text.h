@@ -27,6 +27,8 @@ unsigned char text_byte(const Text *t, size_t at);
 size_t text_next(const Text *t, size_t at);
 size_t text_prev(const Text *t, size_t at);
 size_t text_line_start(const Text *t, size_t line);
+/* Content end before LF, bare CR or CRLF. All stored byte offsets stay raw. */
+size_t text_line_end(const Text *t, size_t line);
 size_t text_line_of(const Text *t, size_t at);
 size_t text_char_to_byte(const Text *t, size_t ch);
 size_t text_byte_to_char(const Text *t, size_t at);

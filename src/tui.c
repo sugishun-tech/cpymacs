@@ -1,6 +1,8 @@
 #define _GNU_SOURCE
 #include "transport.h"
 #include "term_style.h"
+#include "theme.h"
+#include "text.h"
 #include <termios.h>
 #include <sys/ioctl.h>
 #include <poll.h>
@@ -13,14 +15,35 @@
 #include <wchar.h>
 #include <locale.h>
 #include <errno.h>
+#include <time.h>
+#include <limits.h>
 
 static struct termios saved_terminal;
 static bool terminal_active;
 static volatile sig_atomic_t stopping;
+static volatile sig_atomic_t resized;
 static void restore(void) {
-    if(terminal_active){tcsetattr(STDIN_FILENO,TCSAFLUSH,&saved_terminal);fputs("\033[0m\033[?25h\033[?2004l\033[?1049l",stdout);fflush(stdout);terminal_active=false;}
+    if(terminal_active){tcsetattr(STDIN_FILENO,TCSAFLUSH,&saved_terminal);fputs("\033[0m\033[?25h\033[?1002l\033[?1006l\033[?2004l\033[?1049l",stdout);fflush(stdout);terminal_active=false;}
 }
 static void stop(int signo){(void)signo;stopping=1;}
+static void resize_terminal(int signo){(void)signo;resized=1;}
+
+typedef struct {
+    Connection *connection;
+    json_object *state;
+    int rows, cols;
+    bool done, failed, changed, menu, selecting, drag_pending, dragging, notice_presented;
+    int menu_x, menu_y, start_x, start_y, mouse_x, mouse_y, source_pane;
+    int64_t drag_start, drag_end, drag_revision;
+    char notice[256];
+} Terminal;
+
+static const char *const menu_items[] = {
+    "Copy to kill ring", "Cut to kill ring", "Yank from kill ring",
+    "System paste: Shift-Ins"
+};
+#define MENU_ROWS 4
+#define MENU_WIDTH 25
 static TermPalette terminal_palette;
 static TermColors terminal_colors;
 static bool software_cursor;
@@ -38,14 +61,15 @@ static void paint_face(Paint *p, int face) {
 }
 static void paint_text(Paint *p, const char *text, size_t length, int face) {
     mbstate_t state = {0};
-    for (size_t i = 0; i < length && p->used < p->limit;) {
+    for (size_t i = 0; i < length;) {
         wchar_t wc;
         size_t n = mbrtowc(&wc, text+i, length-i, &state);
         bool invalid = n == (size_t)-1 || n == (size_t)-2 || !n;
         if (invalid) { memset(&state, 0, sizeof state); n = 1; wc = L'?'; }
         int width = wcwidth(wc);
         if (width < 0) width = 2;
-        if (p->used + width > p->limit) break;
+        if (p->used + width > p->limit || (p->used == p->limit && width > 0)) break;
+        if (!width && !p->used) { i += n; continue; }
         bool cursor = width == 0 ? p->last_cursor :
             software_cursor && p->cursor >= p->used && p->cursor < p->used+width;
         paint_face(p, cursor ? TERM_CURSOR_FACE : face);
@@ -56,6 +80,22 @@ static void paint_text(Paint *p, const char *text, size_t length, int face) {
         } else fwrite(text+i, 1, n, p->out);
         p->used += width; i += n; p->last_cursor = cursor;
     }
+}
+/* Clip by display columns, including a partially visible wide/control glyph.
+ * Prompt and input share the skip counter so long file names retain their tail. */
+static void paint_scrolled(Paint *p,const char *text,size_t length,int face,int *skip) {
+    mbstate_t state={0};size_t at=0;
+    while(at<length && *skip>0) {
+        wchar_t wc;size_t n=mbrtowc(&wc,text+at,length-at,&state);
+        if(n==(size_t)-1 || n==(size_t)-2 || !n){memset(&state,0,sizeof state);n=1;wc=L'?';}
+        int width=wcwidth(wc);if(width<0)width=2;
+        at+=n;
+        if(width>*skip) {
+            int visible=width-*skip;*skip=0;
+            while(visible-->0)paint_text(p," ",1,face);
+        } else *skip-=width;
+    }
+    if(!*skip)paint_text(p,text+at,length-at,face);
 }
 static void paint_padding(Paint *p, int face) {
     while (p->used < p->limit) {
@@ -76,26 +116,28 @@ static int text_columns(const char *text, size_t length, int limit) {
     }
     return columns;
 }
-static void draw_state(json_object *state, char **cache, int *oldrows, int *oldcols) {
+static void draw_state(Terminal *terminal, char **cache, int *oldrows, int *oldcols) {
+    json_object *state = terminal->state;
+    static int hardware_x = -1, hardware_y = -1;
+    bool output = false;
     int rows = (int)json_int(state,"rows",24), cols = (int)json_int(state,"cols",80);
     if (rows < 4 || rows > 200 || cols < 12 || cols > 500) return;
-    uint32_t colors[10] = {0xe4e4ef,0x181818,0x878787,0xffaf00,0xd7ff87,
-                           0xff5faf,0x5fd7ff,0xffaf5f,0x4e3a65,0x303030};
+    uint32_t colors[CP_COLOR_COUNT] = CP_CYBERPUNK_COLORS;
     json_object *palette = json_field(state,"colors");
     if (palette && json_object_is_type(palette,json_type_array))
-        for (size_t i = 0; i < 10 && i < json_object_array_length(palette); ++i)
+        for (size_t i = 0; i < CP_COLOR_COUNT && i < json_object_array_length(palette); ++i)
             colors[i] = (uint32_t)json_object_get_int64(json_object_array_get_idx(palette,i)) & 0xffffff;
     term_palette_update(&terminal_palette, colors);
     if (rows != *oldrows || cols != *oldcols) {
         term_face_write(stdout, &terminal_palette, terminal_colors, 0);
         /* Paint spaces too: erase-background behaviour is configurable. */
-        fputs("\033[2J",stdout);
+        fputs("\033[2J",stdout); output = true;
         for (int i = 0; i < 200; ++i) { free(cache[i]); cache[i] = NULL; }
         *oldrows = rows; *oldcols = cols;
     }
     json_object *panes = json_field(state,"panes");
     if (!panes || !json_object_is_type(panes,json_type_array)) return;
-    int cursor_y = 0, cursor_x = 0;
+    int cursor_y = 0, cursor_x = 0, minibuffer_left = 0;
     const char *prompt = json_string(state,"prompt","");
     const char *input = json_string(state,"input","");
     for (size_t i = 0; i < json_object_array_length(panes); ++i) {
@@ -109,11 +151,13 @@ static void draw_state(json_object *state, char **cache, int *oldrows, int *oldc
         size_t point = (size_t)json_int(state,"input_point",0);
         if (point > strlen(input)) point = strlen(input);
         cursor_y = rows-1;
-        cursor_x = text_columns(prompt,strlen(prompt),cols) + text_columns(input,point,cols);
+        cursor_x = text_columns(prompt,strlen(prompt),INT_MAX) + text_columns(input,point,INT_MAX);
+        if(cursor_x>=cols)minibuffer_left=cursor_x-cols+1;
+        cursor_x-=minibuffer_left;
     }
+    if (terminal->dragging) { cursor_y = terminal->mouse_y; cursor_x = terminal->mouse_x; }
     if (cursor_y < 0) cursor_y = 0; if (cursor_y >= rows) cursor_y = rows-1;
     if (cursor_x < 0) cursor_x = 0; if (cursor_x >= cols) cursor_x = cols-1;
-    fputs("\033[?25l",stdout);
     for (int screenrow = 0; screenrow < rows; ++screenrow) {
         char *line = NULL; size_t length = 0;
         FILE *out = open_memstream(&line,&length); if (!out) return;
@@ -121,10 +165,11 @@ static void draw_state(json_object *state, char **cache, int *oldrows, int *oldc
             fprintf(out,"\033[%d;1H",rows);
             Paint paint = {.out=out, .limit=cols, .cursor=*prompt?cursor_x:-1, .face=-1};
             if (*prompt) {
-                paint_text(&paint,prompt,strlen(prompt),0);
-                paint_text(&paint,input,strlen(input),0);
+                int skip=minibuffer_left;
+                paint_scrolled(&paint,prompt,strlen(prompt),18,&skip);
+                paint_scrolled(&paint,input,strlen(input),0,&skip);
             } else {
-                const char *message = json_string(state,"message","");
+                const char *message = *terminal->notice ? terminal->notice : json_string(state,"message","");
                 paint_text(&paint,message,strlen(message),0);
             }
             paint_padding(&paint,0);
@@ -135,11 +180,11 @@ static void draw_state(json_object *state, char **cache, int *oldrows, int *oldc
             int gutter=(int)json_int(p,"gutter",0);
             if (screenrow < y || screenrow >= y+height || x < 0 || x+width > cols) continue;
             bool modeline = screenrow == y+height-1;
-            int face = modeline ? 9 : 0;
+            int face = modeline ? (jbool(p,"active",false) ? 9 : 15) : 0;
             fprintf(out,"\033[%d;%dH",screenrow+1,x+1);
             Paint paint = {.out=out,.limit=width,.face=-1,.cursor=-1};
-            if (!*prompt && !modeline && jbool(p,"active",false) && screenrow == cursor_y)
-                paint.cursor = cursor_x-x;
+            if (!*prompt && !modeline && screenrow == cursor_y && cursor_x>=x && cursor_x<x+width &&
+                (terminal->dragging || jbool(p,"active",false)))paint.cursor = cursor_x-x;
             if (modeline) {
                 const char *text = json_string(p,"modeline","");
                 paint_text(&paint,text,strlen(text),face);
@@ -151,7 +196,7 @@ static void draw_state(json_object *state, char **cache, int *oldrows, int *oldc
                     else strcpy(text,"        ");
                     int saved_limit = paint.limit;
                     paint.limit = gutter < saved_limit ? gutter : saved_limit;
-                    paint_text(&paint,text,strlen(text),2); paint_padding(&paint,2);
+                    paint_text(&paint,text,strlen(text),19); paint_padding(&paint,19);
                     paint.limit = saved_limit;
                 }
                 const char *text = json_string(row,"text",""); size_t n = strlen(text), at = 0;
@@ -162,83 +207,440 @@ static void draw_state(json_object *state, char **cache, int *oldrows, int *oldc
                         size_t a=(size_t)json_object_get_int64(json_object_array_get_idx(span,0));
                         size_t z=(size_t)json_object_get_int64(json_object_array_get_idx(span,1));
                         int style=json_object_get_int(json_object_array_get_idx(span,2));
-                        if (a < at || a > z || z > n || style < 0 || style > 9) continue;
+                        if (a < at || a > z || z > n || style < 0 || style >= TERM_FACE_COUNT) continue;
                         paint_text(&paint,text+at,a-at,0);
                         paint_text(&paint,text+a,z-a,style); at = z;
                     }
                 }
                 paint_text(&paint,text+at,n-at,0);
+                if(jbool(row,"eol_selected",false))face=CP_FACE_REGION;
             }
             paint_padding(&paint,face);
         }
+        if (terminal->menu && screenrow >= terminal->menu_y && screenrow < terminal->menu_y+MENU_ROWS) {
+            int width = cols-terminal->menu_x;
+            if (width > MENU_WIDTH) width = MENU_WIDTH;
+            fprintf(out,"\033[%d;%dH",screenrow+1,terminal->menu_x+1);
+            Paint menu = {.out=out,.limit=width,.cursor=-1,.face=-1};
+            const char *item = menu_items[screenrow-terminal->menu_y];
+            paint_text(&menu,item,strlen(item),9); paint_padding(&menu,9);
+        }
         fclose(out);
         if (!cache[screenrow] || strcmp(cache[screenrow],line)) {
-            fwrite(line,1,length,stdout); free(cache[screenrow]); cache[screenrow]=line;
+            if (!output) fputs("\033[?25l",stdout);
+            output = true; fwrite(line,1,length,stdout); free(cache[screenrow]); cache[screenrow]=line;
         } else free(line);
     }
     /* Hardware position stays correct for input methods and terminal tools.
        The default block is painted above, independent of PuTTY's cursor palette. */
-    fprintf(stdout,"\033[%d;%dH",cursor_y+1,cursor_x+1);
-    if (!software_cursor) fputs("\033[?25h",stdout);
-    fflush(stdout);
+    if (output || hardware_x != cursor_x || hardware_y != cursor_y) {
+        fprintf(stdout,"\033[%d;%dH",cursor_y+1,cursor_x+1);
+        if (!software_cursor) fputs("\033[?25h",stdout);
+        fflush(stdout); hardware_x = cursor_x; hardware_y = cursor_y;
+    }
 }
-static int get_byte(int timeout) {
-    struct pollfd p={STDIN_FILENO,POLLIN,0};int result=poll(&p,1,timeout);if(result<=0)return -1;unsigned char c;return read(STDIN_FILENO,&c,1)==1?c:-1;
+
+/* Input is a stream, not a sequence of read() calls. A network packet boundary
+ * must never become an edit, a missing UTF-8 byte, or the end of a paste. */
+typedef struct {
+    unsigned char *bytes;
+    size_t start, length, capacity;
+    char *paste_text;
+    size_t paste_length, paste_capacity, paste_encoded;
+    bool paste, paste_rejected;
+    int64_t escape_since;
+    int escape_timeout;
+} Input;
+typedef enum { EVENT_KEY, EVENT_REQUEST, EVENT_MOUSE, EVENT_NOTICE } EventType;
+typedef struct {
+    EventType type;
+    char key[80];
+    json_object *request;
+    unsigned button;
+    int x, y;
+    bool release;
+    const char *notice;
+} InputEvent;
+static int64_t milliseconds(void) {
+    struct timespec now; clock_gettime(CLOCK_MONOTONIC,&now);
+    return (int64_t)now.tv_sec*1000+now.tv_nsec/1000000;
+}
+static void consume(Input *input,size_t n) {
+    input->start += n; input->length -= n;
+    if (!input->length) input->start = 0;
+    input->escape_since = 0;
+}
+static bool read_input(Input *input) {
+    if (input->start && input->start+input->length+65536 > input->capacity) {
+        memmove(input->bytes,input->bytes+input->start,input->length); input->start=0;
+    }
+    size_t needed=input->start+input->length+65536;
+    if (needed>input->capacity) {
+        unsigned char *bytes=realloc(input->bytes,needed);
+        if(!bytes)return false; input->bytes=bytes;input->capacity=needed;
+    }
+    ssize_t n=read(STDIN_FILENO,input->bytes+input->start+input->length,65536);
+    if(n<0 && errno==EINTR)return true;
+    if(n<=0)return false;input->length+=(size_t)n;return true;
 }
 static void base_key(int c,char *key) {
-    if(c==0)strcpy(key,"C-SPC");else if(c==9)strcpy(key,"TAB");else if(c==13)strcpy(key,"RET");else if(c==127)strcpy(key,"DEL");
-    else if(c>0 && c<27)snprintf(key,80,"C-%c",'a'+c-1);else if(c==31)strcpy(key,"C-_");else if(c<32)snprintf(key,80,"C-%c",c+64);else{key[0]=(char)c;key[1]=0;}
+    if(c==0)strcpy(key,"C-SPC");else if(c==9)strcpy(key,"TAB");
+    else if(c==13)strcpy(key,"RET");else if(c==127)strcpy(key,"DEL");
+    else if(c>0 && c<27)snprintf(key,80,"C-%c",'a'+c-1);
+    else if(c==31)strcpy(key,"C-_");else if(c<32)snprintf(key,80,"C-%c",c+64);
+    else{key[0]=(char)c;key[1]=0;}
 }
-static json_object *read_event(void) {
-    int c=get_byte(0);if(c<0)return NULL;char key[80]={0};
-    if(c==27) {
-        int next=get_byte(60);if(next<0){strcpy(key,"ESC");}
-        else if(next=='[' || next=='O') {
-            char seq[64]={0};size_t n=0;int ch;
-            while(n<sizeof seq-1 && (ch=get_byte(60))>=0){seq[n++]=(char)ch;if(ch>=0x40 && ch<=0x7e)break;}
-            if(next=='[' && !strcmp(seq,"200~")) {
-                char *paste=malloc(4096);if(!paste)return NULL;size_t len=0,cap=4096;
-                while(len<CP_MAX_FRAME-1024){int b=get_byte(2000);if(b<0)break;if(len+2>=cap){cap*=2;char *tmp=realloc(paste,cap);if(!tmp){free(paste);return NULL;}paste=tmp;}paste[len++]=(char)b;if(len>=6 && !memcmp(paste+len-6,"\033[201~",6)){len-=6;break;}}
-                paste[len]=0;json_object *r=request_new("insert");json_object_object_add(r,"text",json_object_new_string_len(paste,(int)len));free(paste);return r;
+static size_t character_length(const unsigned char *s,size_t n,bool *invalid) {
+    *invalid=false;if(!n)return 0;
+    size_t need=s[0]<0x80?1:s[0]>=0xc2 && s[0]<=0xdf?2:s[0]>=0xe0 && s[0]<=0xef?3:s[0]>=0xf0 && s[0]<=0xf4?4:0;
+    if(!need){*invalid=true;return 1;}
+    for(size_t i=1;i<need && i<n;i++) {
+        if((s[i]&0xc0)!=0x80 || (i==1 && ((s[0]==0xe0 && s[i]<0xa0)||(s[0]==0xed && s[i]>=0xa0)||(s[0]==0xf0 && s[i]<0x90)||(s[0]==0xf4 && s[i]>=0x90)))){*invalid=true;return i;}
+    }
+    return n<need?0:need;
+}
+static bool append_paste(Input *input,const unsigned char *s,size_t n) {
+    if(input->paste_rejected)return true;
+    size_t encoded=0;
+    for(size_t i=0;i<n;i++)encoded+=s[i]<32?6:(s[i]=='"'||s[i]=='\\'||s[i]=='/'?2:1);
+    if(encoded>CP_MAX_FRAME-4096-input->paste_encoded){input->paste_rejected=true;return true;}
+    input->paste_encoded+=encoded;
+    size_t needed=input->paste_length+n+1;
+    if(needed>input->paste_capacity) {
+        size_t capacity=input->paste_capacity?input->paste_capacity:4096;
+        while(capacity<needed)capacity*=2;
+        char *p=realloc(input->paste_text,capacity);if(!p)return false;
+        input->paste_text=p;input->paste_capacity=capacity;
+    }
+    memcpy(input->paste_text+input->paste_length,s,n);input->paste_length+=n;
+    input->paste_text[input->paste_length]=0;return true;
+}
+static void sequence_key(const char *seq,char *key) {
+    const char *mapped=NULL;
+    if(!strcmp(seq,"A"))mapped="<up>";else if(!strcmp(seq,"B"))mapped="<down>";
+    else if(!strcmp(seq,"C"))mapped="<right>";else if(!strcmp(seq,"D"))mapped="<left>";
+    else if(!strcmp(seq,"H"))mapped="<home>";else if(!strcmp(seq,"F"))mapped="<end>";
+    else if(!strcmp(seq,"P")||!strcmp(seq,"[A"))mapped="<f1>";
+    else if(!strcmp(seq,"Q")||!strcmp(seq,"[B"))mapped="<f2>";
+    else if(!strcmp(seq,"R")||!strcmp(seq,"[C"))mapped="<f3>";
+    else if(!strcmp(seq,"S")||!strcmp(seq,"[D"))mapped="<f4>";
+    else if(!strcmp(seq,"[E"))mapped="<f5>";
+    else if(!strcmp(seq,"Z"))mapped="<backtab>";
+    unsigned code=0,modifier=1;char final=0;int end=0;
+    if(!mapped) {
+        if(sscanf(seq,"%u;%u%c%n",&code,&modifier,&final,&end)!=3 || seq[end]) {
+            modifier=1;end=0;
+            if(sscanf(seq,"%u%c%n",&code,&final,&end)!=2 || seq[end])final=0;
+        }
+        if(final=='~') {
+            switch(code) {
+            case 1:case 7:mapped="<home>";break;case 4:case 8:mapped="<end>";break;
+            case 2:mapped=modifier==2?"C-y":"<insert>";break;
+            case 3:mapped=modifier==5?"M-d":modifier==2?"C-w":"<delete>";break;
+            case 5:mapped="<prior>";break;case 6:mapped="<next>";break;
+            case 11:mapped="<f1>";break;case 12:mapped="<f2>";break;
+            case 13:mapped="<f3>";break;case 14:mapped="<f4>";break;
+            case 15:mapped="<f5>";break;case 17:mapped="<f6>";break;
+            case 18:mapped="<f7>";break;case 19:mapped="<f8>";break;
+            case 20:mapped="<f9>";break;case 21:mapped="<f10>";break;
+            case 23:mapped="<f11>";break;case 24:mapped="<f12>";break;
+            default:break;
             }
-            const char *mapped=NULL;
-            if(!strcmp(seq,"A"))mapped="<up>";else if(!strcmp(seq,"B"))mapped="<down>";else if(!strcmp(seq,"C"))mapped="<right>";else if(!strcmp(seq,"D"))mapped="<left>";
-            else if(!strcmp(seq,"H")||!strcmp(seq,"1~")||!strcmp(seq,"7~"))mapped="<home>";else if(!strcmp(seq,"F")||!strcmp(seq,"4~")||!strcmp(seq,"8~"))mapped="<end>";
-            else if(!strcmp(seq,"3~"))mapped="<delete>";else if(!strcmp(seq,"5~"))mapped="<prior>";else if(!strcmp(seq,"6~"))mapped="<next>";
-            else if(!strcmp(seq,"1;5D"))mapped="M-b";else if(!strcmp(seq,"1;5C"))mapped="M-f";
-            else if(!strcmp(seq,"P"))mapped="<f1>";else if(!strcmp(seq,"Q"))mapped="<f2>";else if(!strcmp(seq,"R"))mapped="<f3>";else if(!strcmp(seq,"S"))mapped="<f4>";
-            else if(!strcmp(seq,"15~"))mapped="<f5>";else if(!strcmp(seq,"17~"))mapped="<f6>";else if(!strcmp(seq,"18~"))mapped="<f7>";else if(!strcmp(seq,"19~"))mapped="<f8>";else if(!strcmp(seq,"20~"))mapped="<f9>";else if(!strcmp(seq,"21~"))mapped="<f10>";else if(!strcmp(seq,"23~"))mapped="<f11>";else if(!strcmp(seq,"24~"))mapped="<f12>";
-            snprintf(key,sizeof key,"%s",mapped?mapped:"<unknown>");
-        }else{char base[80];base_key(next,base);snprintf(key,sizeof key,"M-%.70s",base);}
-    }else if(c>=0xc2 && c<=0xf4) {
-        size_t n=c<0xe0?2:c<0xf0?3:4;key[0]=(char)c;
-        for(size_t i=1;i<n;i++){int b=get_byte(100);if(b<0){key[i]=0;break;}key[i]=(char)b;}
-    }else base_key(c,key);
-    json_object *r=request_new("key");json_set_string(r,"key",key);return r;
+        } else if(code==1) {
+            bool word=modifier==3 || modifier==5 || modifier==7;
+            switch(final) {
+            case 'A':mapped="<up>";break;case 'B':mapped="<down>";break;
+            case 'C':mapped=word?"M-f":"<right>";break;
+            case 'D':mapped=word?"M-b":"<left>";break;
+            case 'H':mapped=word?"M-<":"<home>";break;
+            case 'F':mapped=word?"M->":"<end>";break;
+            default:break;
+            }
+        }
+    }
+    snprintf(key,80,"%s",mapped?mapped:"<unknown>");
 }
-int tui_run(Connection *connection, const char *color_policy, const char *cursor_policy) {
+static bool next_event(Input *input,InputEvent *event) {
+    memset(event,0,sizeof *event);
+    for(;;) {
+        if(!input->length)return false;
+        const unsigned char *s=input->bytes+input->start;size_t n=input->length;
+        if(input->paste) {
+            const unsigned char *end=memmem(s,n,"\033[201~",6);
+            size_t take=end?(size_t)(end-s):n>5?n-5:0;
+            if(!take && !end)return false;
+            if(!append_paste(input,s,take)){input->paste_rejected=true;}
+            consume(input,take+(end?6:0));
+            if(!end)continue;
+            input->paste=false;
+            if(input->paste_rejected) {
+                event->type=EVENT_NOTICE;event->notice="Paste cancelled: payload exceeds the protocol limit or memory is exhausted";
+            } else if(!utf8_valid(input->paste_text?input->paste_text:"",input->paste_length)) {
+                event->type=EVENT_NOTICE;event->notice="Paste cancelled: clipboard text must be UTF-8 without NUL bytes";
+            } else {
+                event->type=EVENT_REQUEST;event->request=request_new("insert");
+                json_object_object_add(event->request,"text",json_object_new_string_len(input->paste_text?input->paste_text:"",(int)input->paste_length));
+            }
+            input->paste_length=input->paste_encoded=0;input->paste_rejected=false;return true;
+        }
+        event->type=EVENT_KEY;
+        if(s[0]==27) {
+            if(n==1) {
+                int64_t now=milliseconds();if(!input->escape_since)input->escape_since=now;
+                if(now-input->escape_since<input->escape_timeout)return false;
+                consume(input,1);strcpy(event->key,"ESC");return true;
+            }
+            if(s[1]=='[' || s[1]=='O') {
+                size_t end=2;
+                if(n>2 && s[1]=='[' && s[2]=='[')end++;
+                while(end<n && end<64 && !(s[end]>=0x40 && s[end]<=0x7e))end++;
+                if(end==n)return false;
+                if(end==64){consume(input,end);strcpy(event->key,"<unknown>");return true;}
+                if(s[1]=='[' && s[2]=='M' && end==2) {
+                    if(n<6)return false;
+                    if(s[3]<32 || s[4]<33 || s[5]<33){consume(input,6);strcpy(event->key,"<unknown>");return true;}
+                    event->type=EVENT_MOUSE;event->button=(unsigned)s[3]-32;
+                    event->x=(int)s[4]-33;event->y=(int)s[5]-33;
+                    event->release=(event->button&3)==3;consume(input,6);return true;
+                }
+                char seq[65];size_t length=end-1;memcpy(seq,s+2,length);seq[length]=0;consume(input,end+1);
+                if(!strcmp(seq,"200~")) {
+                    input->paste=true;input->paste_length=input->paste_encoded=0;input->paste_rejected=false;continue;
+                }
+                if(s[1]=='[' && seq[0]=='<') {
+                    unsigned button,x,y;char final;int consumed=0;
+                    if(sscanf(seq,"<%u;%u;%u%c%n",&button,&x,&y,&final,&consumed)==4 && !seq[consumed] && (final=='M'||final=='m') && x && y && x<=INT_MAX && y<=INT_MAX) {
+                        event->type=EVENT_MOUSE;event->button=button;event->x=(int)x-1;event->y=(int)y-1;event->release=final=='m';return true;
+                    }
+                }
+                /* Focus reports and a stray paste closer are not key presses. */
+                if(!strcmp(seq,"I")||!strcmp(seq,"O")||!strcmp(seq,"201~"))continue;
+                sequence_key(seq,event->key);return true;
+            }
+            if(s[1]==27){consume(input,1);strcpy(event->key,"ESC");return true;}
+            bool invalid=false;size_t length=character_length(s+1,n-1,&invalid);
+            if(!length)return false;
+            if(invalid){consume(input,length+1);event->type=EVENT_NOTICE;event->notice="Invalid UTF-8 input discarded; select UTF-8 in the terminal";return true;}
+            char base[80];if(length==1)base_key(s[1],base);else{memcpy(base,s+1,length);base[length]=0;}
+            snprintf(event->key,sizeof event->key,"M-%.70s",base);consume(input,length+1);return true;
+        }
+        bool invalid=false;size_t length=character_length(s,n,&invalid);if(!length)return false;
+        if(invalid){consume(input,length);event->type=EVENT_NOTICE;event->notice="Invalid UTF-8 input discarded; select UTF-8 in the terminal";return true;}
+        if(length==1)base_key(s[0],event->key);else{memcpy(event->key,s,length);event->key[length]=0;}
+        consume(input,length);return true;
+    }
+}
+static json_object *send_request(Terminal *terminal,json_object *request) {
+    json_set_int(request,"rows",terminal->rows);json_set_int(request,"cols",terminal->cols);
+    json_object *response=connection_request(terminal->connection,request);json_object_put(request);
+    if(!response){terminal->failed=terminal->done=true;return NULL;}
+    json_object *state=json_field(response,"state");
+    if(state) {
+        if(terminal->state)json_object_put(terminal->state);
+        terminal->state=json_object_get(state);terminal->changed=true;
+        if(jbool(state,"quit",false)||jbool(state,"detach",false))terminal->done=true;
+    }
+    if(!jbool(response,"ok",false)) {
+        snprintf(terminal->notice,sizeof terminal->notice,"%s",json_string(response,"error","Request failed"));terminal->changed=true;
+    }
+    return response;
+}
+static void issue(Terminal *terminal,json_object *request) {
+    if(terminal->notice_presented){terminal->notice[0]=0;terminal->notice_presented=false;}
+    json_object *response=send_request(terminal,request);if(response)json_object_put(response);
+}
+static bool coordinates(Terminal *terminal,int x,int y,int *index,int64_t *line,int64_t *column) {
+    json_object *panes=json_field(terminal->state,"panes");
+    for(size_t i=0;i<json_object_array_length(panes);i++) {
+        json_object *p=json_object_array_get_idx(panes,i);int px=(int)json_int(p,"x",0),py=(int)json_int(p,"y",0);
+        int w=(int)json_int(p,"width",0),h=(int)json_int(p,"height",0),gutter=(int)json_int(p,"gutter",0);
+        if(x<px || x>=px+w || y<py || y>=py+h-1)continue;
+        *index=(int)json_int(p,"index",0);*line=json_int(p,"top",0)+y-py;
+        int col=x-px-gutter;if(col<0)col=0;*column=json_int(p,"left",0)+col;return true;
+    }
+    return false;
+}
+static json_object *position_request(const char *op,int pane,int64_t line,int64_t column) {
+    json_object *r=request_new(op);json_set_int(r,"pane",pane);json_set_int(r,"line",line);json_set_int(r,"column",column);return r;
+}
+static void menu_action(Terminal *terminal,int index) {
+    terminal->menu=false;terminal->changed=true;
+    if(index==3) {
+        snprintf(terminal->notice,sizeof terminal->notice,"System clipboard: Shift-Insert, or Shift+right-click for PuTTY's paste/menu");return;
+    }
+    if(index<0 || index>=MENU_ROWS)return;
+    json_object *r=request_new("command");json_set_string(r,"name",index==0?"copy-region-as-kill":index==1?"kill-region":"yank");issue(terminal,r);
+}
+static void mouse_event(Terminal *terminal,const InputEvent *event) {
+    unsigned button=event->button&3;bool motion=(event->button&32)!=0;
+    bool shift=(event->button&4)!=0,copy=(event->button&16)!=0;
+    int pane=0;int64_t line=0,column=0;
+    bool inside=coordinates(terminal,event->x,event->y,&pane,&line,&column);
+    if(event->button&64) {
+        if(event->release)return;
+        json_object *r=request_new("command");json_set_string(r,"name",button==0?"scroll-down-command":"scroll-up-command");json_set_int(r,"count",3);issue(terminal,r);return;
+    }
+    if(terminal->menu && !event->release && !motion) {
+        int index=event->x>=terminal->menu_x && event->x<terminal->menu_x+MENU_WIDTH ? event->y-terminal->menu_y : -1;
+        terminal->menu=false;terminal->changed=true;
+        if(button==0 && index>=0 && index<MENU_ROWS){menu_action(terminal,index);return;}
+    }
+    if(event->release) {
+        if(terminal->drag_pending) {
+            terminal->notice[0]=0;
+            if(inside) {
+                json_object *r=position_request(terminal->dragging?"drag":"click",pane,line,column);
+                if(terminal->dragging) {
+                    json_set_int(r,"source_pane",terminal->source_pane);json_set_int(r,"start",terminal->drag_start);json_set_int(r,"end",terminal->drag_end);json_set_int(r,"revision",terminal->drag_revision);
+                    json_object_object_add(r,"copy",json_object_new_boolean(copy));
+                }
+                issue(terminal,r);
+            }
+            terminal->changed=true;
+        } else if(terminal->selecting && inside && (event->x!=terminal->mouse_x || event->y!=terminal->mouse_y)) {
+            json_object *r=position_request("click",pane,line,column);json_object_object_add(r,"extend",json_object_new_boolean(true));issue(terminal,r);
+        }
+        terminal->selecting=terminal->drag_pending=terminal->dragging=false;return;
+    }
+    if(motion) {
+        if(event->x==terminal->mouse_x && event->y==terminal->mouse_y)return;
+        terminal->mouse_x=event->x;terminal->mouse_y=event->y;
+        if(terminal->drag_pending) {
+            terminal->dragging=true;terminal->changed=true;
+            snprintf(terminal->notice,sizeof terminal->notice,"Drag selection: release to move, hold Ctrl to copy");
+        } else if(terminal->selecting && inside) {
+            json_object *r=position_request("click",pane,line,column);json_object_object_add(r,"extend",json_object_new_boolean(true));issue(terminal,r);
+        }
+        return;
+    }
+    if(button==2) {
+        terminal->menu=true;terminal->menu_x=event->x;terminal->menu_y=event->y;
+        if(terminal->menu_x>terminal->cols-MENU_WIDTH)terminal->menu_x=terminal->cols-MENU_WIDTH;
+        if(terminal->menu_x<0)terminal->menu_x=0;
+        if(terminal->menu_y>terminal->rows-MENU_ROWS)terminal->menu_y=terminal->rows-MENU_ROWS;
+        if(terminal->menu_y<0)terminal->menu_y=0;
+        terminal->changed=true;return;
+    }
+    if(button==1){menu_action(terminal,2);return;}
+    if(button!=0 || !inside)return;
+    terminal->start_x=terminal->mouse_x=event->x;terminal->start_y=terminal->mouse_y=event->y;
+    if(!shift) {
+        json_object *r=position_request("hit_test",pane,line,column);json_object_object_add(r,"no_snapshot",json_object_new_boolean(true));
+        json_object *answer=send_request(terminal,r),*hit=json_field(answer,"result");
+        if(answer && jbool(answer,"ok",false) && jbool(hit,"selected",false)) {
+            terminal->drag_pending=true;terminal->dragging=false;terminal->source_pane=pane;
+            terminal->drag_start=json_int(hit,"start",0);terminal->drag_end=json_int(hit,"end",0);terminal->drag_revision=json_int(hit,"revision",0);
+            json_object_put(answer);return;
+        }
+        if(answer)json_object_put(answer);if(terminal->done)return;
+    }
+    json_object *r=position_request("click",pane,line,column);json_object_object_add(r,"extend",json_object_new_boolean(shift));issue(terminal,r);terminal->selecting=true;
+}
+static void flush_keys(Terminal *terminal,json_object **keys) {
+    if(!*keys)return;
+    json_object *request=request_new("keys");json_object_object_add(request,"keys",*keys);*keys=NULL;issue(terminal,request);
+}
+static void dispatch(Terminal *terminal,InputEvent *event,json_object **keys) {
+    if(event->type==EVENT_KEY && terminal->drag_pending &&
+       (!strcmp(event->key,"ESC") || !strcmp(event->key,"C-g"))) {
+        flush_keys(terminal,keys);terminal->drag_pending=terminal->dragging=terminal->selecting=false;
+        terminal->notice[0]=0;terminal->changed=true;
+        if(!strcmp(event->key,"ESC"))return;
+    }
+    if(event->type==EVENT_KEY && !terminal->menu) {
+        if(!*keys)*keys=json_object_new_array();json_object_array_add(*keys,json_object_new_string(event->key));return;
+    }
+    flush_keys(terminal,keys);if(terminal->done){if(event->request)json_object_put(event->request);return;}
+    if(event->type==EVENT_REQUEST){terminal->menu=false;terminal->selecting=terminal->drag_pending=terminal->dragging=false;issue(terminal,event->request);}
+    else if(event->type==EVENT_MOUSE)mouse_event(terminal,event);
+    else if(event->type==EVENT_NOTICE){terminal->notice_presented=false;snprintf(terminal->notice,sizeof terminal->notice,"%s",event->notice);terminal->changed=true;}
+    else {
+        terminal->menu=false;terminal->changed=true;
+        if(!strcmp(event->key,"c"))menu_action(terminal,0);
+        else if(!strcmp(event->key,"x"))menu_action(terminal,1);
+        else if(!strcmp(event->key,"y"))menu_action(terminal,2);
+        else if(!strcmp(event->key,"p"))menu_action(terminal,3);
+        else if(strcmp(event->key,"ESC") && strcmp(event->key,"C-g")) {
+            json_object *r=request_new("key");json_set_string(r,"key",event->key);issue(terminal,r);
+        }
+    }
+}
+int tui_run(Connection *connection,const char *color_policy,const char *cursor_policy) {
     TermColors requested;
-    if (!term_colors_parse(color_policy, &requested)) {
-        fputs("cpymacs: --tui-colors must be auto, truecolor, 256, or mono\n", stderr); return 2;
+    if(!term_colors_parse(color_policy,&requested)) {
+        fputs("cpymacs: --tui-colors must be auto, truecolor, 256, or mono\n",stderr);return 2;
     }
-    if (cursor_policy && strcmp(cursor_policy,"block") && strcmp(cursor_policy,"terminal")) {
-        fputs("cpymacs: --tui-cursor must be block or terminal\n", stderr); return 2;
+    if(cursor_policy && strcmp(cursor_policy,"block") && strcmp(cursor_policy,"terminal")) {
+        fputs("cpymacs: --tui-cursor must be block or terminal\n",stderr);return 2;
     }
-    terminal_colors = term_colors_resolve(requested, getenv("TERM"), getenv("COLORTERM"));
-    software_cursor = !cursor_policy || !strcmp(cursor_policy,"block");
+    terminal_colors=term_colors_resolve(requested,getenv("TERM"),getenv("COLORTERM"));
+    software_cursor=!cursor_policy || !strcmp(cursor_policy,"block");
     if(!isatty(STDIN_FILENO)||!isatty(STDOUT_FILENO)){fputs("cpymacs: terminal frontend needs a TTY; use --batch for JSON Lines\n",stderr);return 2;}
-    setlocale(LC_ALL,"");if(tcgetattr(STDIN_FILENO,&saved_terminal)!=0)return 1;struct termios raw=saved_terminal;cfmakeraw(&raw);raw.c_cc[VMIN]=1;raw.c_cc[VTIME]=0;
-    if(tcsetattr(STDIN_FILENO,TCSAFLUSH,&raw)!=0)return 1;terminal_active=true;atexit(restore);signal(SIGTERM,stop);signal(SIGINT,stop);signal(SIGHUP,stop);
-    fputs("\033[?1049h\033[?2004h\033[?25l",stdout);fflush(stdout);char *cache[200]={0};int oldrows=0,oldcols=0,result=0;
-    while(!stopping) {
-        struct winsize size={0};ioctl(STDOUT_FILENO,TIOCGWINSZ,&size);int rows=size.ws_row?size.ws_row:24,cols=size.ws_col?size.ws_col:80;
-        json_object *req=NULL;struct pollfd p={STDIN_FILENO,POLLIN,0};int ready=poll(&p,1,oldrows?200:0);
-        if(ready>0){if(p.revents&(POLLHUP|POLLERR)){break;}req=read_event();}
-        if(!req)req=request_new("snapshot");json_set_int(req,"rows",rows);json_set_int(req,"cols",cols);
-        json_object *response=connection_request(connection,req);json_object_put(req);
-        if(!response){result=1;break;}json_object *state=json_field(response,"state");
-        if(state){draw_state(state,cache,&oldrows,&oldcols);if(jbool(state,"quit",false)||jbool(state,"detach",false)){json_object_put(response);break;}}
-        json_object_put(response);
+    setlocale(LC_ALL,"");if(tcgetattr(STDIN_FILENO,&saved_terminal)!=0)return 1;
+    struct termios raw=saved_terminal;cfmakeraw(&raw);raw.c_cc[VMIN]=1;raw.c_cc[VTIME]=0;
+    if(tcsetattr(STDIN_FILENO,TCSAFLUSH,&raw)!=0)return 1;
+    terminal_active=true;stopping=0;resized=1;atexit(restore);
+    signal(SIGTERM,stop);signal(SIGINT,stop);signal(SIGHUP,stop);signal(SIGWINCH,resize_terminal);
+    fputs("\033[?1049h\033[?2004h\033[?1002h\033[?1006h\033[?25l",stdout);fflush(stdout);
+    Input input={.escape_timeout=250};const char *delay=getenv("CPYMACS_ESC_TIMEOUT_MS");
+    if(delay){char *end=NULL;long value=strtol(delay,&end,10);if(end!=delay && !*end && value>=25 && value<=2000)input.escape_timeout=(int)value;}
+    Terminal terminal={.connection=connection};char *cache[200]={0};int oldrows=0,oldcols=0;
+    int64_t next_poll=milliseconds()+250;
+    InputEvent held={0};bool have_held=false;
+    while(!stopping && !terminal.done) {
+        /* A PTY can resize without delivering SIGWINCH (for example when the
+           launcher did not make us its foreground process group). The cheap
+           ioctl also covers that case; unchanged sizes do not contact backend. */
+        struct winsize size={0};ioctl(STDOUT_FILENO,TIOCGWINSZ,&size);
+        int rows=size.ws_row?size.ws_row:24,cols=size.ws_col?size.ws_col:80;
+        if(rows<4)rows=4;if(rows>200)rows=200;if(cols<12)cols=12;if(cols>500)cols=500;
+        if(resized || !terminal.state || rows!=terminal.rows || cols!=terminal.cols) {
+            resized=0;terminal.rows=rows;terminal.cols=cols;
+            terminal.menu=false;issue(&terminal,request_new("snapshot"));
+        }
+        json_object *keys=NULL;InputEvent event;unsigned processed=0;
+        while(processed<256 && !terminal.done) {
+            if(have_held){event=held;have_held=false;}
+            else if(!next_event(&input,&event))break;
+            if(event.type==EVENT_MOUSE && (event.button&32)) {
+                InputEvent next;unsigned coalesced=0;
+                while(coalesced<256 && next_event(&input,&next)) {
+                    if(next.type!=EVENT_MOUSE || !(next.button&32)) {held=next;have_held=true;break;}
+                    event=next;coalesced++;
+                }
+            }
+            dispatch(&terminal,&event,&keys);processed++;
+        }
+        flush_keys(&terminal,&keys);
+        if(terminal.changed && terminal.state && !terminal.done) {
+            draw_state(&terminal,cache,&oldrows,&oldcols);terminal.changed=false;terminal.notice_presented=*terminal.notice!=0;
+        }
+        if(terminal.done || stopping)break;
+        if(processed==256)continue;
+        int64_t now=milliseconds();int timeout=250;
+        if(connection->child<=0) {
+            if(now>=next_poll) {
+                json_object *request=request_new("poll");json_set_int(request,"since",json_int(terminal.state,"state_id",-1));
+                json_object *r=send_request(&terminal,request);if(r)json_object_put(r);next_poll=now+250;
+                if(terminal.changed)continue;
+            }
+            timeout=(int)(next_poll-now);
+        }
+        if(input.escape_since) {
+            int remaining=input.escape_timeout-(int)(now-input.escape_since);if(remaining<0)remaining=0;
+            if(timeout<0 || remaining<timeout)timeout=remaining;
+        }
+        struct pollfd p={STDIN_FILENO,POLLIN,0};int ready=poll(&p,1,timeout);
+        if(ready<0){if(errno==EINTR)continue;terminal.failed=true;break;}
+        if(ready>0) {
+            if(p.revents&POLLIN){if(!read_input(&input))break;}
+            else if(p.revents&(POLLHUP|POLLERR|POLLNVAL))break;
+        }
     }
-    restore();for(int i=0;i<200;i++)free(cache[i]);if(result)fputs("cpymacs: backend disconnected\n",stderr);return result;
+    restore();for(int i=0;i<200;i++)free(cache[i]);
+    if(terminal.state)json_object_put(terminal.state);
+    if(have_held && held.request)json_object_put(held.request);
+    free(input.bytes);free(input.paste_text);
+    if(terminal.failed)fputs("cpymacs: backend disconnected\n",stderr);
+    return terminal.failed?1:0;
 }

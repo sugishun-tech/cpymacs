@@ -24,6 +24,18 @@ DRIVER = str(Path(sys.argv.pop(1)).resolve()) if len(sys.argv)>1 else None
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def unix_sockets_available():
+    try:
+        probe=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+        probe.close()
+        return True
+    except OSError:
+        return False
+
+
+HAS_X11_TEST_ENV=bool(DRIVER and shutil.which('Xvfb') and unix_sockets_available())
+
+
 def until(predicate, timeout=8):
     end=time.monotonic()+timeout
     while time.monotonic()<end:
@@ -108,7 +120,7 @@ class FrontendTests(unittest.TestCase):
         finally:
             stop.set();reader.join(timeout=2);os.close(master);os.close(slave)
 
-    @unittest.skipUnless(DRIVER and shutil.which('Xvfb'),'Xvfb and native driver are required')
+    @unittest.skipUnless(HAS_X11_TEST_ENV,'Xvfb, native driver and permitted Unix sockets are required')
     def test_gui_real_keys_clipboard_resize_mouse_detach_and_reattach(self):
         readfd,writefd=os.pipe()
         xvfb=self.launch(['Xvfb','-displayfd',str(writefd),'-screen','0','1200x800x24','-nolisten','tcp'],
@@ -176,6 +188,107 @@ class FrontendTests(unittest.TestCase):
             self.assertEqual(text(),'external paste')
             request('quit',force=True)
             self.assertEqual(server.wait(timeout=8),0)
+        finally:
+            stream.close();client.close()
+
+    @unittest.skipUnless(HAS_X11_TEST_ENV,'Xvfb, native driver and permitted Unix sockets are required')
+    def test_gui_context_menu_text_drag_xdnd_and_exact_clipboard(self):
+        readfd,writefd=os.pipe()
+        self.launch(['Xvfb','-displayfd',str(writefd),'-screen','0','1200x800x24','-nolisten','tcp'],
+                    pass_fds=(writefd,),stdout=subprocess.DEVNULL)
+        os.close(writefd)
+        with os.fdopen(readfd) as stream:
+            display=':'+stream.readline().strip()
+        self.assertNotEqual(display,':')
+        env=dict(os.environ,DISPLAY=display,LC_ALL='C.UTF-8')
+        sockpath=self.directory/'mouse.sock'
+        target=self.directory/'mouse.py'
+        server=self.launch([BINARY,'--server',sockpath,'--no-user-config',target])
+        until(sockpath.exists)
+        client=socket.socket(socket.AF_UNIX);client.settimeout(10);client.connect(str(sockpath));stream=client.makefile('rwb')
+        def request(op,**kw):
+            stream.write(json.dumps({'op':op,'no_snapshot':True,**kw}).encode()+b'\n');stream.flush()
+            answer=json.loads(stream.readline());self.assertTrue(answer['ok'],answer);return answer
+        def text():return request('get_text')['result']
+        def drive(*args):return subprocess.run([DRIVER,*map(str,args)],env=env,check=True,capture_output=True,timeout=10).stdout
+        def reset(value):
+            request('set_text',text=value);request('key',key='C-g');request('point',byte=0)
+        def clipboard(payload,mode='normal'):
+            path=self.directory/'clipboard-data';path.write_bytes(payload)
+            owner=self.launch([DRIVER,'serve-clipboard-file',path,mode],env=env,stdout=subprocess.PIPE)
+            self.assertEqual(owner.stdout.readline(),b'ready\n');return owner
+        try:
+            gui=self.launch([str(Path(BINARY).with_name('cpymacs-gui')),'--connect',sockpath],env=env)
+            drive('wait');time.sleep(0.25)
+            _,_,cw,lh=map(int,drive('geometry').split())
+            self.assertGreater(cw,0);self.assertGreater(lh,0)
+            def select(start,end):drive('drag',start*cw+1,lh//2,end*cw+1,lh//2)
+            def menu(row):
+                drive('button',3,20,3*lh)
+                drive('button',1,20+cw,3*lh+row*(lh+6)+(lh+6)//2)
+            reset('alpha beta gamma')
+            select(0,5)
+            drive('drag',2*cw+1,lh//2,16*cw+1,lh//2)
+            until(lambda:text()==' beta gammaalpha')
+            request('command',name='undo')
+            self.assertEqual(text(),'alpha beta gamma')
+            request('key',key='C-g');request('point',byte=0)
+            select(0,5)
+            drive('drag',2*cw+1,lh//2,16*cw+1,lh//2,'ctrl')
+            until(lambda:text()=='alpha beta gammaalpha')
+            request('command',name='undo')
+            self.assertEqual(text(),'alpha beta gamma')
+
+            reset('one two');select(0,3);menu(0)
+            until(lambda:drive('read-clipboard')==b'one')
+            # Copying preserves the bytes; right-click paste at EOL uses the OS clipboard.
+            drive('click',7*cw+1,lh//2);menu(2)
+            until(lambda:text()=='one twoone')
+            reset('one two');select(0,3);menu(1)
+            until(lambda:text()==' two')
+            self.assertEqual(drive('read-clipboard'),b'one')
+
+            reset('    anchor')
+            drive('click',7*cw+1,lh//2)
+            payload='  alpha\t  \n\n日本語é\n\t omega  \n'
+            owner=clipboard(payload.encode());menu(2)
+            until(lambda:text()=='    anc'+payload+'hor');self.assertEqual(owner.wait(timeout=5),0)
+            request('command',name='undo');self.assertEqual(text(),'    anchor')
+            # The incoming INCR path must preserve all bytes over several properties.
+            reset('')
+            large=('  é\t  \n\n'*16000).encode()
+            owner=clipboard(large,'incr');drive('keys','C-y')
+            until(lambda:text().encode()==large);self.assertEqual(owner.wait(timeout=5),0)
+            reset('')
+            owner=clipboard(b'caf\xe9\n','latin1');drive('keys','C-y')
+            until(lambda:text()=='café\n');self.assertEqual(owner.wait(timeout=5),0)
+            # A delayed conversion must not paste at a newly moved caret.
+            reset('destination')
+            owner=clipboard(b'late payload','delayed');drive('keys','C-y')
+            request('point',byte=3)
+            self.assertEqual(owner.wait(timeout=5),0);time.sleep(0.15)
+            self.assertEqual(text(),'destination')
+            # An empty clipboard is literal empty content, not a kill-ring fallback.
+            owner=clipboard(b'');menu(2)
+            self.assertEqual(owner.wait(timeout=5),0)
+            self.assertEqual(text(),'destination')
+            # Unsupported clipboard targets must never substitute the old kill ring.
+            reset('unchanged');owner=clipboard(b'not text','unsupported');menu(2)
+            self.assertEqual(owner.wait(timeout=5),0);time.sleep(0.1)
+            self.assertEqual(text(),'unchanged')
+
+            reset('before after')
+            dropped='\t日本語\n  next\n'
+            drive('xdnd','UTF8_STRING',dropped,7*cw+1,lh//2)
+            until(lambda:text()=='before '+dropped+'after')
+            request('command',name='undo');self.assertEqual(text(),'before after')
+            other=self.directory/'drop space.py';other.write_text('file drop content\n')
+            drive('xdnd','text/uri-list',other.as_uri()+'\r\n',1,lh//2)
+            until(lambda:text()=='file drop content\n')
+            state=request('snapshot',no_snapshot=False)['state']
+            self.assertEqual(next(p for p in state['panes'] if p['active'])['path'],str(other))
+            request('quit',force=True);self.assertEqual(server.wait(timeout=8),0)
+            gui.wait(timeout=8)
         finally:
             stream.close();client.close()
 

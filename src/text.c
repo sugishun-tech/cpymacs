@@ -10,6 +10,7 @@ struct Piece {
     size_t offset, length, newlines, chars, bytes_sum, lines_sum, chars_sum;
     uint32_t priority;
     unsigned source;
+    bool begins_lf, ends_cr, first_lf, last_cr, has_cr;
 };
 void *xmalloc(size_t n) {
     void *p = malloc(n ? n : 1);
@@ -29,8 +30,12 @@ static const char *data(const Text *t, const Piece *p) { return (p->source ? t->
 static void update(Piece *p) {
     if (p) {
         p->bytes_sum=nb(p->left)+p->length+nb(p->right);
-        p->lines_sum=nl(p->left)+p->newlines+nl(p->right);
+        p->lines_sum=nl(p->left)+p->newlines+nl(p->right)
+            -(size_t)(p->left && p->left->last_cr && p->begins_lf)
+            -(size_t)(p->right && p->ends_cr && p->right->first_lf);
         p->chars_sum=nc(p->left)+p->chars+nc(p->right);
+        p->first_lf=p->left?p->left->first_lf:p->begins_lf;
+        p->last_cr=p->right?p->right->last_cr:p->ends_cr;
     }
 }
 static uint32_t random_next(Text *t) {
@@ -40,7 +45,11 @@ static Piece *node(Text *t, unsigned source, size_t off, size_t n) {
     Piece *p=xmalloc(sizeof(*p)); memset(p,0,sizeof(*p));
     p->source=source; p->offset=off; p->length=n; p->priority=random_next(t);
     const char *s=data(t,p);
-    for(size_t i=0;i<n;i++) { p->newlines+=s[i]=='\n'; p->chars+=((unsigned char)s[i]&0xc0)!=0x80; }
+    p->begins_lf=s[0]=='\n';p->ends_cr=s[n-1]=='\r';
+    for(size_t i=0;i<n;i++) {
+        p->newlines+=s[i]=='\r' || (s[i]=='\n' && (!i || s[i-1]!='\r'));
+        p->has_cr|=s[i]=='\r';p->chars+=((unsigned char)s[i]&0xc0)!=0x80;
+    }
     update(p); return p;
 }
 static Piece *merge(Piece *a, Piece *b) {
@@ -58,9 +67,23 @@ static void split(Text *t, Piece *p, size_t at, Piece **a, Piece **b) {
     else if(at==left+p->length) { *b=p->right; p->right=NULL; update(p); *a=p; }
     else {
         size_t k=at-left;
-        Piece *x=node(t,p->source,p->offset,k), *y=node(t,p->source,p->offset+k,p->length-k);
-        x->priority=p->priority; y->priority=p->priority;
-        *a=merge(p->left,x); *b=merge(y,p->right); free(p);
+        const char *s=data(t,p);bool crlf=s[k-1]=='\r' && s[k]=='\n';
+        /* Only count the shorter side. Reuse the other node and subtract its
+           metrics, avoiding two allocations and a whole-piece rescan on each
+           insertion into an existing piece. */
+        if(k<=p->length/2) {
+            Piece *x=node(t,p->source,p->offset,k);x->priority=p->priority;
+            p->offset+=k;p->length-=k;p->newlines=p->newlines-x->newlines+(size_t)crlf;p->chars-=x->chars;
+            p->begins_lf=data(t,p)[0]=='\n';
+            if(x->has_cr)p->has_cr=memchr(data(t,p),'\r',p->length)!=NULL;
+            *a=merge(p->left,x);p->left=NULL;update(p);*b=p;
+        } else {
+            Piece *y=node(t,p->source,p->offset+k,p->length-k);y->priority=p->priority;
+            p->length=k;p->newlines=p->newlines-y->newlines+(size_t)crlf;p->chars-=y->chars;
+            p->ends_cr=s[k-1]=='\r';
+            if(y->has_cr)p->has_cr=memchr(data(t,p),'\r',p->length)!=NULL;
+            *b=merge(y,p->right);p->right=NULL;update(p);*a=p;
+        }
     }
 }
 static void destroy(Piece *p) { if(p) { destroy(p->left); destroy(p->right); free(p); } }
@@ -88,7 +111,12 @@ static bool append_right(Text *t,Piece *p,size_t offset,const char *s,size_t n) 
     if(!p)return false;
     if(p->right) {bool ok=append_right(t,p->right,offset,s,n);if(ok)update(p);return ok;}
     if(!p->source || p->offset+p->length!=offset || p->length+n>4096)return false;
-    p->length+=n;for(size_t i=0;i<n;i++){p->newlines+=s[i]=='\n';p->chars+=((unsigned char)s[i]&0xc0)!=0x80;}update(p);return true;
+    p->length+=n;
+    for(size_t i=0;i<n;i++) {
+        p->newlines+=s[i]=='\r' || (s[i]=='\n' && (i?s[i-1]!='\r':!p->ends_cr));
+        p->has_cr|=s[i]=='\r';p->chars+=((unsigned char)s[i]&0xc0)!=0x80;
+    }
+    p->ends_cr=s[n-1]=='\r';update(p);return true;
 }
 bool text_insert(Text *t,size_t at,const char *s,size_t n) {
     if(!text_boundary(t,at) || !utf8_valid(s,n) || n>SIZE_MAX-t->added_len-1) return false;
@@ -108,6 +136,7 @@ bool text_insert(Text *t,size_t at,const char *s,size_t n) {
 }
 bool text_delete(Text *t,size_t at,size_t n) {
     if(at>text_size(t) || n>text_size(t)-at || !text_boundary(t,at) || !text_boundary(t,at+n)) return false;
+    if(!n)return true;
     Piece *a,*b,*c; split(t,t->root,at,&a,&b); split(t,b,n,&b,&c); destroy(b); t->root=merge(a,c); return true;
 }
 static void copy_range(const Text *t,const Piece *p,size_t at,size_t n,char **out) {
@@ -136,33 +165,101 @@ size_t text_prev(const Text *t,size_t at) { if(at>text_size(t)) at=text_size(t);
 size_t text_line_start(const Text *t,size_t line) {
     if(!line) return 0;
     if(line>=text_lines(t)) return text_size(t);
-    const Piece *p=t->root; size_t off=0;
+    const Piece *p=t->root; size_t off=0;bool previous_cr=false;
     while(p) {
-        size_t l=nl(p->left);
+        size_t l=nl(p->left)-(size_t)(p->left && previous_cr && p->left->first_lf);
         if(line<=l) p=p->left;
         else {
             line-=l; off+=nb(p->left);
-            if(line<=p->newlines) { const char *s=data(t,p); for(size_t i=0;i<p->length;i++) if(s[i]=='\n' && --line==0) return off+i+1; }
-            line-=p->newlines; off+=p->length; p=p->right;
+            if(p->left)previous_cr=p->left->last_cr;
+            size_t own=p->newlines-(size_t)(previous_cr && p->begins_lf);
+            if(line<=own) {
+                const char *s=data(t,p);
+                if(!p->has_cr) {
+                    const char *end=s+p->length,*next=s+(previous_cr && p->begins_lf?1:0);
+                    while(line--)next=(const char *)memchr(next,'\n',(size_t)(end-next))+1;
+                    return off+(size_t)(next-s);
+                }
+                for(size_t i=0;i<p->length;i++) {
+                    if((s[i]=='\r' || (s[i]=='\n' && !previous_cr)) && --line==0) {
+                        size_t at=off+i+1;
+                        return at+(size_t)(s[i]=='\r' && text_byte(t,at)=='\n');
+                    }
+                    previous_cr=s[i]=='\r';
+                }
+            }
+            line-=own;off+=p->length;previous_cr=p->ends_cr;p=p->right;
         }
     }
     return text_size(t);
 }
-static size_t prefix_metric(const Text *t,size_t at,bool chars) {
+size_t text_line_end(const Text *t,size_t line) {
+    size_t start=text_line_start(t,line),end=text_line_start(t,line+1);
+    if(end<=start)return start;
+    unsigned char last=text_byte(t,end-1);
+    if(last=='\r')return end-1;
+    if(last=='\n') {
+        end--;if(end>start && text_byte(t,end-1)=='\r')end--;
+    }
+    return end;
+}
+static size_t prefix_chars(const Text *t,size_t at) {
     const Piece *p=t->root; size_t result=0;
     while(p) {
         size_t l=nb(p->left);
         if(at<l) p=p->left;
         else {
-            result+=chars ? nc(p->left) : nl(p->left); at-=l;
-            if(at<=p->length) { const char *s=data(t,p); for(size_t i=0;i<at;i++) result+=chars ? (((unsigned char)s[i]&0xc0)!=0x80) : (s[i]=='\n'); return result; }
-            result+=chars ? p->chars : p->newlines; at-=p->length; p=p->right;
+            result+=nc(p->left); at-=l;
+            if(at<=p->length) {
+                if(at==p->length)return result+p->chars;
+                if(p->chars==p->length)return result+at;
+                const char *s=data(t,p);
+                for(size_t i=0;i<at;i++)result+=((unsigned char)s[i]&0xc0)!=0x80;
+                return result;
+            }
+            result+=p->chars; at-=p->length; p=p->right;
         }
     }
     return result;
 }
-size_t text_line_of(const Text *t,size_t at) { return prefix_metric(t,at,false); }
-size_t text_byte_to_char(const Text *t,size_t at) { return prefix_metric(t,at,true); }
+static size_t prefix_lines(const Text *t,size_t at) {
+    const Piece *p=t->root;size_t result=0;bool previous_cr=false;
+    while(p) {
+        size_t l=nb(p->left);
+        if(at<l){p=p->left;continue;}
+        if(p->left) {
+            result+=nl(p->left)-(size_t)(previous_cr && p->left->first_lf);
+            previous_cr=p->left->last_cr;
+        }
+        at-=l;
+        if(at>=p->length)result+=p->newlines-(size_t)(previous_cr && p->begins_lf);
+        else {
+            const char *s=data(t,p);
+            if(!p->has_cr) {
+                const char *end=s+at,*next;
+                if(at && previous_cr && p->begins_lf)s++;
+                while((next=memchr(s,'\n',(size_t)(end-s)))!=NULL){result++;s=next+1;}
+            } else {
+                for(size_t i=0;i<at;i++) {
+                    result+=s[i]=='\r' || (s[i]=='\n' && !previous_cr);previous_cr=s[i]=='\r';
+                }
+            }
+            return result;
+        }
+        if(at==p->length)return result;
+        at-=p->length;previous_cr=p->ends_cr;p=p->right;
+    }
+    return result;
+}
+size_t text_line_of(const Text *t,size_t at) {
+    if(at>text_size(t))at=text_size(t);
+    size_t result=prefix_lines(t,at);
+    /* An offset between CR and LF still belongs to the preceding physical
+       line; the next line starts only after the complete separator. */
+    if(at && text_byte(t,at-1)=='\r' && text_byte(t,at)=='\n')result--;
+    return result;
+}
+size_t text_byte_to_char(const Text *t,size_t at) { return prefix_chars(t,at); }
 size_t text_char_to_byte(const Text *t,size_t ch) {
     const Piece *p=t->root; size_t off=0;
     while(p) {
@@ -171,6 +268,7 @@ size_t text_char_to_byte(const Text *t,size_t ch) {
         else {
             ch-=l; off+=nb(p->left);
             if(ch<=p->chars) {
+                if(p->chars==p->length)return off+ch;
                 const char *s=data(t,p);
                 for(size_t i=0;i<p->length;i++) if(((unsigned char)s[i]&0xc0)!=0x80) { if(!ch) return off+i; ch--; }
                 return off+p->length;
@@ -180,15 +278,35 @@ size_t text_char_to_byte(const Text *t,size_t ch) {
     }
     return off;
 }
-static bool write_piece(const Text *t,const Piece *p,FILE *f,bool crlf) {
+typedef struct {
+    FILE *file;
+    bool crlf,previous_cr;
+    char converted[16384];
+    size_t used;
+} TextWriter;
+static bool write_piece(const Text *t,const Piece *p,TextWriter *writer) {
     if(!p) return true;
-    if(!write_piece(t,p->left,f,crlf)) return false;
+    if(!write_piece(t,p->left,writer)) return false;
     const char *s=data(t,p);
-    if(!crlf) { if(fwrite(s,1,p->length,f)!=p->length) return false; }
-    else for(size_t i=0;i<p->length;i++) { if(s[i]=='\n' && fputc('\r',f)==EOF) return false; if(fputc((unsigned char)s[i],f)==EOF) return false; }
-    return write_piece(t,p->right,f,crlf);
+    if(!writer->crlf) { if(fwrite(s,1,p->length,writer->file)!=p->length) return false; }
+    else {
+        /* Clipboard text may already contain CRLF, including a pair split
+           between pieces. Convert only bare LF and stream in bounded chunks. */
+        for(size_t i=0;i<p->length;i++) {
+            if(writer->used+2>sizeof writer->converted) {
+                if(fwrite(writer->converted,1,writer->used,writer->file)!=writer->used)return false;
+                writer->used=0;
+            }
+            if(s[i]=='\n' && !writer->previous_cr)writer->converted[writer->used++]='\r';
+            writer->converted[writer->used++]=s[i];writer->previous_cr=s[i]=='\r';
+        }
+    }
+    return write_piece(t,p->right,writer);
 }
-bool text_write(const Text *t,FILE *f,bool crlf) { return write_piece(t,t->root,f,crlf); }
+bool text_write(const Text *t,FILE *f,bool crlf) {
+    TextWriter writer={.file=f,.crlf=crlf};
+    return write_piece(t,t->root,&writer) && (!writer.used || fwrite(writer.converted,1,writer.used,f)==writer.used);
+}
 uint32_t utf8_decode(const char *s,size_t n,size_t *used) {
     *used=1; if(!n) return 0;
     const unsigned char *p=(const unsigned char *)s; uint32_t c=p[0]; size_t k;
@@ -209,7 +327,17 @@ bool utf8_valid(const char *s,size_t n) {
 static int check_node(const Text *t,const Piece *p) {
     if(!p) return 1;
     size_t nn=0,cc=0; const char *s=data(t,p);
-    for(size_t i=0;i<p->length;i++) { nn+=s[i]=='\n'; cc+=((unsigned char)s[i]&0xc0)!=0x80; }
-    return (!p->left || p->left->priority<=p->priority) && (!p->right || p->right->priority<=p->priority) && nn==p->newlines && cc==p->chars && p->bytes_sum==nb(p->left)+p->length+nb(p->right) && p->lines_sum==nl(p->left)+nn+nl(p->right) && p->chars_sum==nc(p->left)+cc+nc(p->right) && check_node(t,p->left) && check_node(t,p->right);
+    for(size_t i=0;i<p->length;i++) { nn+=s[i]=='\r' || (s[i]=='\n' && (!i || s[i-1]!='\r')); cc+=((unsigned char)s[i]&0xc0)!=0x80; }
+    size_t lines=nl(p->left)+nn+nl(p->right)
+        -(size_t)(p->left && p->left->last_cr && s[0]=='\n')
+        -(size_t)(p->right && s[p->length-1]=='\r' && p->right->first_lf);
+    return (!p->left || p->left->priority<=p->priority) && (!p->right || p->right->priority<=p->priority)
+        && nn==p->newlines && cc==p->chars && p->bytes_sum==nb(p->left)+p->length+nb(p->right)
+        && p->lines_sum==lines && p->chars_sum==nc(p->left)+cc+nc(p->right)
+        && p->begins_lf==(s[0]=='\n') && p->ends_cr==(s[p->length-1]=='\r')
+        && p->has_cr==(memchr(s,'\r',p->length)!=NULL)
+        && p->first_lf==(p->left?p->left->first_lf:p->begins_lf)
+        && p->last_cr==(p->right?p->right->last_cr:p->ends_cr)
+        && check_node(t,p->left) && check_node(t,p->right);
 }
 int text_check(const Text *t) { return check_node(t,t->root); }

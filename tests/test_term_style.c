@@ -5,16 +5,13 @@
 #include <string.h>
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr,"FAIL %s:%d: %s\n",__FILE__,__LINE__,#x); exit(1); } } while (0)
-static const uint32_t cyberpunk[] = {
-    0xe4e4ef,0x181818,0x878787,0xffaf00,0xd7ff87,
-    0xff5faf,0x5fd7ff,0xffaf5f,0x4e3a65,0x303030
-};
+static const uint32_t cyberpunk[CP_COLOR_COUNT] = CP_CYBERPUNK_COLORS;
 static uint32_t random32(void) {
     static uint32_t state = 0x134892;
     state ^= state << 13; state ^= state >> 17; state ^= state << 5;
     return state;
 }
-static double check_palette(const uint32_t source[10]) {
+static double check_palette(const uint32_t source[CP_COLOR_COUNT]) {
     TermPalette palette = {0};
     term_palette_update(&palette, source);
     CHECK(palette.initialized);
@@ -24,7 +21,14 @@ static double check_palette(const uint32_t source[10]) {
         TermFace *f = &palette.face[i];
         double rgb = term_contrast(f->fg, f->bg);
         double indexed = term_contrast(term_index_rgb(f->fg256), term_index_rgb(f->bg256));
-        CHECK(rgb >= 7.0); CHECK(indexed >= 7.0);
+        int base = i >= CP_FACE_SELECTED ? i - CP_FACE_SELECTED : i;
+        if (base >= CP_COLOR_COUNT) base = 0;
+        if (base == CP_FACE_COMMENT) CHECK(f->fg == source[CP_FACE_COMMENT]);
+        if (i == CP_FACE_DEFAULT) { CHECK(f->fg == source[0]); CHECK(f->bg == source[1]); }
+        if (i == CP_FACE_CURSOR) { CHECK(f->bg == source[10]); CHECK(f->fg == source[1]); }
+        if (i == CP_FACE_MODELINE) { CHECK(f->fg == source[17]); CHECK(f->bg == source[9]); }
+        if (i == CP_FACE_MODELINE_INACTIVE) { CHECK(f->fg == source[16]); CHECK(f->bg == source[15]); }
+        if (i == CP_FACE_SELECTED + CP_FACE_KEYWORD) { CHECK(f->fg == source[5]); CHECK(f->bg == source[8]); }
         CHECK(f->fg256 >= 16 && f->fg256 <= 255);
         CHECK(f->bg256 >= 16 && f->bg256 <= 255);
         if (rgb < minimum) minimum = rgb;
@@ -69,16 +73,13 @@ int main(void) {
     CHECK(term_colors_resolve(TERM_COLORS_AUTO,"xterm-direct",NULL)==TERM_COLORS_256);
     CHECK(term_colors_resolve(TERM_COLORS_RGB,"putty",NULL)==TERM_COLORS_RGB);
     CHECK(term_colors_resolve(TERM_COLORS_AUTO,"vt100","truecolor")==TERM_COLORS_MONO);
-    const uint32_t defaults[] = {0xd9e1eb,0x15191f,0x748292,0xffca85,0xb6dc86,
-                                0xe699e6,0x86c9ed,0xe89d8b,0x365070,0x222a35};
-    check_palette(defaults);
     double minimum=check_palette(cyberpunk);
     for (unsigned n=0;n<256;++n) {
-        uint32_t colors[10];
-        for (int i=0;i<10;++i) colors[i]=n<32?0x777777:random32()&0xffffff;
+        uint32_t colors[CP_COLOR_COUNT];
+        for (int i=0;i<CP_COLOR_COUNT;++i) colors[i]=n<32?0x777777:random32()&0xffffff;
         check_palette(colors);
     }
-    printf("PASS: 258 palettes; 7:1 RGB and indexed contrast; no ANSI slots 0-15; cached palette; exclusive colour modes; no underline\n");
-    printf("Cyberpunk minimum foreground/background contrast (RGB and 256-colour): %.4f:1\n",minimum);
+    printf("PASS: 257 palettes; exact RGB theme faces; no ANSI slots 0-15; cached palette; exclusive colour modes; no underline\n");
+    printf("Unmodified Cyberpunk minimum foreground/background contrast (RGB and 256-colour): %.4f:1\n",minimum);
     return 0;
 }

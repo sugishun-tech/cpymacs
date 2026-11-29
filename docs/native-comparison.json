@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "measurement_scope": "Native piece-table storage only; not editor, UI, Python plugin, network or durable disk latency.",
+  "evidence_status": "medians_only",
+  "raw_runs_retained": false,
+  "evidence_note": "These exact medians were printed by the completed native comparison. The per-run dictionaries were held in the benchmark driver process and were not saved; raw samples are therefore intentionally absent.",
+  "repetitions_per_version": 3,
+  "run_order": [
+    ["baseline", "current"],
+    ["current", "baseline"],
+    ["baseline", "current"]
+  ],
+  "command_arguments": ["64", "20000"],
+  "workload": {
+    "input_bytes": 67108864,
+    "edit_pairs": 20000,
+    "seek_pairs": 20000,
+    "typed_characters": 100000,
+    "input_description": "ASCII input with an LF every 80 bytes; randomized insert/delete pairs, line-position seeks, contiguous typing in the middle, and streaming to /dev/null."
+  },
+  "build_description": "Both versions built with the same toolchain, CMake Release and LTO enabled; baseline is the supplied original source and current includes raw CR/LF/CRLF line metrics.",
+  "medians": {
+    "baseline": {
+      "load_seconds": 0.086300607,
+      "edit_pair_microseconds": 2.840337,
+      "seek_pair_microseconds": 1.503409,
+      "typing_microseconds_per_character": 0.227122,
+      "stream_to_dev_null_seconds": 0.010223533,
+      "peak_rss_kib": 132992
+    },
+    "current": {
+      "load_seconds": 0.093325285,
+      "edit_pair_microseconds": 2.71888,
+      "seek_pair_microseconds": 1.187062,
+      "typing_microseconds_per_character": 0.310256,
+      "stream_to_dev_null_seconds": 0.00950638,
+      "peak_rss_kib": 132992
+    }
+  },
+  "interpretation": "CR-aware line metrics add bookkeeping to storage primitives. This check showed slightly slower loading and contiguous native insertion, while randomized edits and line seeks improved. The separate core-comparison.json measures the much larger end-to-end improvements for previously slow interactive workloads.",
+  "limitations": [
+    "Only three runs per version; individual samples were not retained.",
+    "Warm local container; results are specific to this machine and workload.",
+    "No blanket claim that every operation is faster.",
+    "Native timings exclude undo history, editor snapshots, actual GUI or terminal painting, IPC and Python plugins.",
+    "Peak RSS includes transient input duplication during loading.",
+    "Streaming is to /dev/null, not a durable filesystem write.",
+    "No controlled comparison with GNU Emacs or other editors."
+  ]
+}

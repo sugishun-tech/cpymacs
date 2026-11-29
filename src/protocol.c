@@ -21,13 +21,65 @@ static bool safe_strings(json_object *value) {
     }
     return true;
 }
+static bool coordinates(Editor *e,json_object *req,const char *pane_key,int *pane,Buffer **buffer,size_t *at) {
+    if(!field_type(req,pane_key,json_type_int,false) || !field_type(req,"line",json_type_int,true) || !field_type(req,"column",json_type_int,true))return false;
+    int64_t p=json_int(req,pane_key,e->active_pane),row=json_int(req,"line",-1),col=json_int(req,"column",-1);
+    if(p<0 || p>=e->pane_count || row<0 || col<0)return false;
+    *pane=(int)p;*buffer=editor_by_id(e,e->panes[*pane].buffer);
+    if(!*buffer)return false;
+    *at=editor_at_column(*buffer,(size_t)row,(size_t)col);return true;
+}
+static bool drag_selection(Editor *e,json_object *req) {
+    int target;Buffer *b;size_t at;
+    if(!coordinates(e,req,"pane",&target,&b,&at) ||
+       !field_type(req,"source_pane",json_type_int,true) ||
+       !field_type(req,"start",json_type_int,true) || !field_type(req,"end",json_type_int,true) ||
+       !field_type(req,"revision",json_type_int,true) || !field_type(req,"copy",json_type_boolean,false)){
+        editor_message(e,"Invalid drag coordinates or source range");return false;
+    }
+    int64_t source=json_int(req,"source_pane",-1),a=json_int(req,"start",-1),z=json_int(req,"end",-1),revision=json_int(req,"revision",-1);
+    if(source<0 || source>=e->pane_count || e->panes[source].buffer!=b->id){editor_message(e,"Drag between different buffers is not supported; use copy/paste");return false;}
+    if(a<0 || z<=a || (uint64_t)z>text_size(&b->text) || revision<0 || (uint64_t)revision!=b->revision ||
+       !text_boundary(&b->text,(size_t)a) || !text_boundary(&b->text,(size_t)z)){
+        editor_message(e,"Drag cancelled: the source changed or is invalid");return false;
+    }
+    if(b->readonly){editor_message(e,"Buffer is read-only");return false;}
+    bool copy=jbool(req,"copy",false);size_t start=(size_t)a,end=(size_t)z,n=end-start;
+    if(!copy && at>=start && at<=end)return true;
+    if(n>2u*1024u*1024u){editor_message(e,"Drag selection exceeds 2 MiB");return false;}
+    /* One replacement makes the move atomic even for Python text_changed hooks,
+       and records one undo entry. Adjacent untouched text is included exactly. */
+    size_t from=at<start?at:start,to=at>end?at:end;
+    char *text;size_t length,destination;
+    if(copy){from=at;to=at;length=n;text=text_slice(&b->text,start,n);destination=at;}
+    else{
+        length=to-from;text=xmalloc(length+1);
+        if(at<start){text_copy(&b->text,start,n,text);text_copy(&b->text,at,start-at,text+n);destination=at;}
+        else{text_copy(&b->text,end,at-end,text);text_copy(&b->text,start,n,text+at-end);destination=at-n;}
+        text[length]=0;
+    }
+    e->panes[e->active_pane].point=editor_buffer(e)->point;e->active_pane=target;editor_switch(e,b);e->group++;e->last_kind=0;
+    bool ok=editor_replace(e,from,to-from,text,length);free(text);
+    if(ok){b->point=destination+n;b->mark=destination;b->has_mark=b->mark_active=true;b->goal_valid=false;
+        if(b->history_pos){Edit *d=&b->history[b->history_pos-1];d->after_point=b->point;d->after_mark=b->mark;}}
+    return ok;
+}
 json_object *editor_request(Editor *e,json_object *req) {
     if(!req || !json_object_is_type(req,json_type_object) || !field_type(req,"op",json_type_string,true))return failure("Request must be an object with a string op");
     if(!safe_strings(req))return failure("NUL bytes are not permitted in protocol strings");
     const char *op=json_string(req,"op","");bool ok=true;json_object *result=NULL;e->detach=false;
     int64_t r64=json_int(req,"rows",e->rows),c64=json_int(req,"cols",e->cols);
     int rows=(int)(r64<4?4:r64>200?200:r64),cols=(int)(c64<12?12:c64>500?500:c64);
-    if(!strcmp(op,"snapshot") || !strcmp(op,"hello")){}
+    if(!field_type(req,"expected_state_id",json_type_int,false))return failure("expected_state_id must be an integer");
+    if(json_field(req,"expected_state_id") && (uint64_t)json_int(req,"expected_state_id",-1)!=editor_state_id(e,rows,cols))
+        return failure("Paste cancelled: destination changed while reading clipboard");
+    if(!strcmp(op,"poll")) {
+        if(!field_type(req,"since",json_type_int,true))return failure("poll requires an integer since token");
+        if((uint64_t)json_int(req,"since",-1)==editor_state_id(e,rows,cols)){
+            json_object *r=json_object_new_object();json_object_object_add(r,"ok",json_object_new_boolean(true));
+            json_object_object_add(r,"unchanged",json_object_new_boolean(true));json_object *id=json_field(req,"id");if(id)json_object_object_add(r,"id",json_object_get(id));return r;
+        }
+    }else if(!strcmp(op,"snapshot") || !strcmp(op,"hello")){}
     else if(!strcmp(op,"key")) {
         if(!field_type(req,"key",json_type_string,true))return failure("key must be a string");ok=editor_key(e,json_string(req,"key",""));
     }else if(!strcmp(op,"keys")) {
@@ -57,12 +109,21 @@ json_object *editor_request(Editor *e,json_object *req) {
     }else if(!strcmp(op,"point")) {
         Buffer *b=editor_buffer(e);int64_t at=json_int(req,"byte",-1);
         if(at<0 || !text_boundary(&b->text,(size_t)at))return failure("Point must be a valid UTF-8 byte boundary");b->point=(size_t)at;b->goal_valid=false;
-    }else if(!strcmp(op,"click")) {
-        int pane=(int)json_int(req,"pane",e->active_pane);int64_t row=json_int(req,"line",0),col=json_int(req,"column",0);
-        if(pane<0 || pane>=e->pane_count || row<0 || col<0)return failure("Invalid click coordinates");
-        e->panes[e->active_pane].point=editor_buffer(e)->point;e->active_pane=pane;Buffer *b=editor_by_id(e,e->panes[pane].buffer);editor_switch(e,b);
+    }else if(!strcmp(op,"hit_test")) {
+        int pane;Buffer *b;size_t at;if(!coordinates(e,req,"pane",&pane,&b,&at))return failure("Invalid hit-test coordinates");
+        size_t point=pane==e->active_pane?b->point:e->panes[pane].point;
+        size_t a=point<b->mark?point:b->mark,z=point>b->mark?point:b->mark;
+        result=json_object_new_object();json_set_int(result,"byte",(int64_t)at);json_set_int(result,"start",(int64_t)a);json_set_int(result,"end",(int64_t)z);
+        json_set_int(result,"revision",(int64_t)b->revision);json_set_int(result,"buffer_id",b->id);
+        json_object_object_add(result,"selected",json_object_new_boolean(b->mark_active && at>=a && at<z));
+    }else if(!strcmp(op,"drag"))ok=drag_selection(e,req);
+    else if(!strcmp(op,"click")) {
+        int pane;Buffer *b;size_t at;if(!coordinates(e,req,"pane",&pane,&b,&at))return failure("Invalid click coordinates");
+        e->panes[e->active_pane].point=editor_buffer(e)->point;
+        if(pane!=e->active_pane)b->point=e->panes[pane].point;
+        e->active_pane=pane;editor_switch(e,b);
         if(jbool(req,"extend",false)){if(!b->mark_active){b->mark=b->point;b->has_mark=b->mark_active=true;}}
-        else b->mark_active=false;b->point=editor_at_column(b,(size_t)row,(size_t)col);b->goal_valid=false;
+        else b->mark_active=false;b->point=at;b->goal_valid=false;
     }else if(!strcmp(op,"commands"))result=editor_command_names(e);
     else if(!strcmp(op,"selection")) {
         Buffer *b=editor_buffer(e);if(!b->mark_active)result=json_object_new_string("");else{size_t a=b->point<b->mark?b->point:b->mark,z=b->point>b->mark?b->point:b->mark;if(z-a>2u*1024u*1024u)return failure("Selection exceeds 2 MiB");char *s=text_slice(&b->text,a,z-a);result=json_object_new_string_len(s,(int)(z-a));free(s);}
@@ -73,6 +134,14 @@ json_object *editor_request(Editor *e,json_object *req) {
     }else if(!strcmp(op,"yank_external")) {
         if(!field_type(req,"text",json_type_string,true))return failure("text must be a string");
         const char *s=json_string(req,"text","");
+        if(json_field(req,"pane") || json_field(req,"line") || json_field(req,"column")){
+            int pane;Buffer *b;size_t at;
+            if(!coordinates(e,req,"pane",&pane,&b,&at))return failure("Invalid drop coordinates");
+            if(*e->prompt_command)return failure("Finish or cancel the minibuffer before dropping text");
+            if(b->readonly)return failure("Buffer is read-only");
+            e->panes[e->active_pane].point=editor_buffer(e)->point;e->active_pane=pane;editor_switch(e,b);
+            b->point=at;b->mark_active=false;b->goal_valid=false;
+        }
         ok=*e->prompt_command?editor_paste(e,s):editor_external_yank(e,s);
     }else if(!strcmp(op,"quit"))ok=editor_command(e,jbool(req,"force",false)?"kill-emacs":"save-buffers-kill-terminal",NULL,1,false);
     else return failure("Unknown operation");

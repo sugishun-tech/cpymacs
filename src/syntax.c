@@ -7,6 +7,19 @@
  * Each cached entry is the lexical state at the beginning of a physical line. */
 enum { NORMAL, SINGLE, DOUBLE, TRIPLE_SINGLE, TRIPLE_DOUBLE, BLOCK_COMMENT,
        HTML_COMMENT, JINJA_COMMENT, BACKTICK };
+enum { LEX_CACHE_LINES=128, LEX_CACHE_LINE_BYTES=8192 };
+typedef struct {
+    size_t row,length;
+    unsigned state,end;
+    char *text;
+    json_object *spans;
+} CachedLine;
+typedef struct { CachedLine line[LEX_CACHE_LINES]; } LexCache;
+void editor_lex_destroy(Buffer *b) {
+    LexCache *cache=b->lex_cache;if(!cache)return;
+    for(size_t i=0;i<LEX_CACHE_LINES;i++){free(cache->line[i].text);if(cache->line[i].spans)json_object_put(cache->line[i].spans);}
+    free(cache);b->lex_cache=NULL;
+}
 static bool has_word(const char *list,const char *word,size_t n) {
     if(!list)return false;const char *p=list;
     while(*p){while(*p==' ')p++;const char *a=p;while(*p && *p!=' ')p++;if((size_t)(p-a)==n && !memcmp(a,word,n))return true;}return false;
@@ -17,7 +30,7 @@ static void span(json_object *a,size_t start,size_t end,int style) {
 }
 static unsigned scan(Buffer *b,const char *s,size_t n,unsigned state,json_object *out) {
     int kind=b->syntax.kind;if(!kind)return NORMAL;
-    size_t i=0;
+    size_t i=0;int declaration=0;
     while(i<n) {
         size_t start=i;
         if(state!=NORMAL) {
@@ -49,9 +62,15 @@ static unsigned scan(Buffer *b,const char *s,size_t n,unsigned state,json_object
         if((kind==3 || kind==5) && i+2<=n && ((!memcmp(s+i,"{{",2))||(!memcmp(s+i,"}}",2))||(!memcmp(s+i,"{%",2))||(!memcmp(s+i,"%}",2)))){span(out,i,i+2,5);i+=2;continue;}
         if(isalpha((unsigned char)s[i]) || s[i]=='_' || (unsigned char)s[i]>=128) {
             i++;while(i<n && (isalnum((unsigned char)s[i])||s[i]=='_'||(unsigned char)s[i]>=128))i++;
-            int style=has_word(b->syntax.keywords,s+start,i-start)?5:has_word(b->syntax.builtins,s+start,i-start)?6:0;
+            int style=has_word(b->syntax.keywords,s+start,i-start)?CP_FACE_KEYWORD:has_word(b->syntax.builtins,s+start,i-start)?CP_FACE_BUILTIN:0;
+            if(declaration){style=declaration;declaration=0;}
+            else if(kind==1){
+                if(i-start==3 && !memcmp(s+start,"def",3))declaration=CP_FACE_FUNCTION;
+                else if(i-start==5 && !memcmp(s+start,"class",5))declaration=CP_FACE_TYPE;
+                if((i-start==4 && (!memcmp(s+start,"True",4)||!memcmp(s+start,"None",4))) || (i-start==5 && !memcmp(s+start,"False",5)))style=CP_FACE_CONSTANT;
+            }
             size_t after=i;while(after<n && (s[after]==' '||s[after]=='\t'))after++;
-            if(!style && after<n && s[after]=='(')style=6;
+            if(kind!=1 && !style && after<n && s[after]=='(')style=CP_FACE_FUNCTION;
             if(style)span(out,start,i,style);continue;
         }
         if(kind==1 && s[i]=='@') {i++;while(i<n && (isalnum((unsigned char)s[i])||s[i]=='_'||s[i]=='.'))i++;span(out,start,i,3);continue;}
@@ -70,16 +89,29 @@ static unsigned state_at(Buffer *b,size_t row) {
     if(row+2>b->lex_capacity){size_t cap=b->lex_capacity?b->lex_capacity:256;while(cap<row+2)cap*=2;b->lex_states=xrealloc(b->lex_states,cap);b->lex_capacity=cap;}
     if(!b->lex_valid){b->lex_states[0]=NORMAL;b->lex_valid=1;}
     while(b->lex_valid<=row) {
-        size_t line=b->lex_valid-1,a=text_line_start(&b->text,line),z=text_line_start(&b->text,line+1);
-        if(z>a && text_byte(&b->text,z-1)=='\n')z--;
+        size_t line=b->lex_valid-1,a=text_line_start(&b->text,line),z=text_line_end(&b->text,line);
         char *s=text_slice(&b->text,a,z-a);b->lex_states[b->lex_valid]=(unsigned char)scan(b,s,z-a,b->lex_states[line],NULL);free(s);b->lex_valid++;
     }
     return b->lex_states[row];
 }
 json_object *editor_line_spans(Buffer *b,size_t row,const char *line,size_t n) {
-    json_object *a=json_object_new_array();
-    if(!b->syntax.kind)return a;
-    unsigned state=state_at(b,row);unsigned end=scan(b,line,n,state,a);
+    if(!b->syntax.kind)return json_object_new_array();
+    unsigned state=state_at(b,row),end;json_object *a;
+    CachedLine *cached=NULL;
+    if(n<=LEX_CACHE_LINE_BYTES){
+        if(!b->lex_cache){b->lex_cache=xmalloc(sizeof(LexCache));memset(b->lex_cache,0,sizeof(LexCache));}
+        cached=&((LexCache *)b->lex_cache)->line[row%LEX_CACHE_LINES];
+    }
+    if(cached && cached->spans && cached->row==row && cached->state==state && cached->length==n && !memcmp(cached->text,line,n)){
+        a=json_object_get(cached->spans);end=cached->end;
+    }else{
+        a=json_object_new_array();end=scan(b,line,n,state,a);
+        if(cached){
+            free(cached->text);if(cached->spans)json_object_put(cached->spans);
+            cached->text=xmalloc(n+1);memcpy(cached->text,line,n);cached->text[n]=0;
+            cached->row=row;cached->length=n;cached->state=state;cached->end=end;cached->spans=json_object_get(a);
+        }
+    }
     if(row+1<text_lines(&b->text) && row+1==b->lex_valid) {b->lex_states[row+1]=(unsigned char)end;b->lex_valid++;}
     return a;
 }

@@ -1,0 +1,253 @@
+Start testing: Nov 29 13:54 JST
+----------------------------------------------------------
+1/8 Testing: terminal_palette
+1/8 Test: terminal_palette
+Command: "/workspace/scratch/e3e53e29901d/work/cpymacs/build/test_term_style"
+Directory: /workspace/scratch/e3e53e29901d/work/cpymacs/build
+"terminal_palette" start time: Nov 29 13:54 JST
+Output:
+----------------------------------------------------------
+PASS: 257 palettes; exact RGB theme faces; no ANSI slots 0-15; cached palette; exclusive colour modes; no underline
+Unmodified Cyberpunk minimum foreground/background contrast (RGB and 256-colour): 1.1495:1
+<end of output>
+Test time =   0.07 sec
+----------------------------------------------------------
+Test Passed.
+"terminal_palette" end time: Nov 29 13:54 JST
+"terminal_palette" time elapsed: 00:00:00
+----------------------------------------------------------
+
+2/8 Testing: terminal_colors
+2/8 Test: terminal_colors
+Command: "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3" "/workspace/scratch/e3e53e29901d/work/cpymacs/tests/test_terminal_colors.py" "/workspace/scratch/e3e53e29901d/work/cpymacs/build/cpymacs"
+Directory: /workspace/scratch/e3e53e29901d/work/cpymacs/build
+"terminal_colors" start time: Nov 29 13:54 JST
+Output:
+----------------------------------------------------------
+test_auto_paints_same_colors_under_hostile_user_palettes (__main__.TerminalColourTests.test_auto_paints_same_colors_under_hostile_user_palettes) ... ok
+test_auto_remains_indexed_despite_truecolor_environment (__main__.TerminalColourTests.test_auto_remains_indexed_despite_truecolor_environment) ... ok
+test_block_cursor_moves_without_ghost_and_prompt_is_visible (__main__.TerminalColourTests.test_block_cursor_moves_without_ghost_and_prompt_is_visible) ... ok
+test_connected_frontend_does_not_change_backend_theme (__main__.TerminalColourTests.test_connected_frontend_does_not_change_backend_theme) ... skipped 'Runtime forbids AF_UNIX sockets: [Errno 1] Operation not permitted'
+test_existing_underline_state_is_reset (__main__.TerminalColourTests.test_existing_underline_state_is_reset) ... ok
+test_forced_256_and_rgb_only (__main__.TerminalColourTests.test_forced_256_and_rgb_only) ... ok
+test_legacy_parser_no_red_lines_with_both_themes (__main__.TerminalColourTests.test_legacy_parser_no_red_lines_with_both_themes) ... ok
+test_legacy_parser_reproduces_old_red_underlined_default (__main__.TerminalColourTests.test_legacy_parser_reproduces_old_red_underlined_default) ... ok
+test_monochrome_and_unknown_term_do_not_send_color (__main__.TerminalColourTests.test_monochrome_and_unknown_term_do_not_send_color) ... ok
+test_plain_text_and_padding_never_underlined (__main__.TerminalColourTests.test_plain_text_and_padding_never_underlined) ... ok
+test_resize_repaints_background_and_preserves_editing (__main__.TerminalColourTests.test_resize_repaints_background_and_preserves_editing) ... ok
+test_selected_empty_line_paints_region_background (__main__.TerminalColourTests.test_selected_empty_line_paints_region_background) ... ok
+test_selection_and_cursor_survive_all_color_controls_disabled (__main__.TerminalColourTests.test_selection_and_cursor_survive_all_color_controls_disabled) ... ok
+test_terminal_cursor_and_option_precedence (__main__.TerminalColourTests.test_terminal_cursor_and_option_precedence) ... ok
+test_terminal_options_reject_typos_without_backend (__main__.TerminalColourTests.test_terminal_options_reject_typos_without_backend) ... ok
+test_truecolor_matches_upstream_basic_faces_and_selection_keeps_syntax (__main__.TerminalColourTests.test_truecolor_matches_upstream_basic_faces_and_selection_keeps_syntax) ... ok
+test_tui_colors_implies_nox_even_with_display_set (__main__.TerminalColourTests.test_tui_colors_implies_nox_even_with_display_set) ... ok
+test_wide_character_cursor_and_split_panes (__main__.TerminalColourTests.test_wide_character_cursor_and_split_panes) ... ok
+
+----------------------------------------------------------------------
+Ran 18 tests in 11.858s
+
+OK (skipped=1)
+<end of output>
+Test time =  11.91 sec
+----------------------------------------------------------
+Test Passed.
+"terminal_colors" end time: Nov 29 13:55 JST
+"terminal_colors" time elapsed: 00:00:11
+----------------------------------------------------------
+
+3/8 Testing: terminal_input
+3/8 Test: terminal_input
+Command: "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3" "/workspace/scratch/e3e53e29901d/work/cpymacs/tests/test_terminal_input.py" "/workspace/scratch/e3e53e29901d/work/cpymacs/build/cpymacs"
+Directory: /workspace/scratch/e3e53e29901d/work/cpymacs/build
+"terminal_input" start time: Nov 29 13:55 JST
+Output:
+----------------------------------------------------------
+test_fragmented_sequences_and_utf8_survive_slow_ssh_packets (__main__.TerminalInputTests.test_fragmented_sequences_and_utf8_survive_slow_ssh_packets) ... ok
+test_idle_output_stays_quiet_and_resize_restores_screen (__main__.TerminalInputTests.test_idle_output_stays_quiet_and_resize_restores_screen) ... ok
+test_incomplete_paste_is_atomic_across_long_pauses (__main__.TerminalInputTests.test_incomplete_paste_is_atomic_across_long_pauses) ... ok
+test_invalid_paste_is_rejected_without_partial_edits (__main__.TerminalInputTests.test_invalid_paste_is_rejected_without_partial_edits) ... ok
+test_legacy_x10_mouse_and_wide_character_hit_testing (__main__.TerminalInputTests.test_legacy_x10_mouse_and_wide_character_hit_testing) ... ok
+test_literal_paste_keeps_every_supported_byte (__main__.TerminalInputTests.test_literal_paste_keeps_every_supported_byte) ... ok
+test_long_minibuffer_keeps_tail_and_cursor_visible (__main__.TerminalInputTests.test_long_minibuffer_keeps_tail_and_cursor_visible) ... ok
+test_oversized_paste_is_discarded_until_its_end (__main__.TerminalInputTests.test_oversized_paste_is_discarded_until_its_end) ... ok
+test_putty_cr_only_paste_preserves_bytes_and_displays_lines (__main__.TerminalInputTests.test_putty_cr_only_paste_preserves_bytes_and_displays_lines) ... ok
+test_putty_function_key_sequences (__main__.TerminalInputTests.test_putty_function_key_sequences) ... ok
+test_sgr_selection_move_copy_and_context_yank (__main__.TerminalInputTests.test_sgr_selection_move_copy_and_context_yank) ... ok
+
+----------------------------------------------------------------------
+Ran 11 tests in 6.443s
+
+OK
+<end of output>
+Test time =   6.49 sec
+----------------------------------------------------------
+Test Passed.
+"terminal_input" end time: Nov 29 13:55 JST
+"terminal_input" time elapsed: 00:00:06
+----------------------------------------------------------
+
+4/8 Testing: render_protocol
+4/8 Test: render_protocol
+Command: "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3" "/workspace/scratch/e3e53e29901d/work/cpymacs/tests/test_render_protocol.py" "/workspace/scratch/e3e53e29901d/work/cpymacs/build/cpymacs"
+Directory: /workspace/scratch/e3e53e29901d/work/cpymacs/build
+"render_protocol" start time: Nov 29 13:55 JST
+Output:
+----------------------------------------------------------
+test_async_paste_guard_rejects_changed_destination (__main__.RenderProtocolTests.test_async_paste_guard_rejects_changed_destination) ... ok
+test_basic_cyberpunk_palette_is_exact_without_profile (__main__.RenderProtocolTests.test_basic_cyberpunk_palette_is_exact_without_profile) ... ok
+test_conditional_poll_tracks_edits_cursor_theme_and_resize (__main__.RenderProtocolTests.test_conditional_poll_tracks_edits_cursor_theme_and_resize) ... ok
+test_drag_move_copy_noop_and_undo_redo (__main__.RenderProtocolTests.test_drag_move_copy_noop_and_undo_redo) ... ok
+test_drag_stale_revision_and_invalid_utf8_boundary_do_not_edit (__main__.RenderProtocolTests.test_drag_stale_revision_and_invalid_utf8_boundary_do_not_edit) ... ok
+test_final_empty_line_and_crlf_have_no_phantom_characters (__main__.RenderProtocolTests.test_final_empty_line_and_crlf_have_no_phantom_characters) ... ok
+test_hit_test_is_read_only_and_counts_tabs_and_utf8 (__main__.RenderProtocolTests.test_hit_test_is_read_only_and_counts_tabs_and_utf8) ... ok
+test_partial_wide_character_preserves_horizontal_columns (__main__.RenderProtocolTests.test_partial_wide_character_preserves_horizontal_columns) ... ok
+test_right_edge_combining_mark_is_retained (__main__.RenderProtocolTests.test_right_edge_combining_mark_is_retained) ... ok
+test_selected_newlines_and_empty_lines_have_visible_region (__main__.RenderProtocolTests.test_selected_newlines_and_empty_lines_have_visible_region) ... ok
+test_syntax_cache_invalidates_cross_line_strings (__main__.RenderProtocolTests.test_syntax_cache_invalidates_cross_line_strings) ... ok
+
+----------------------------------------------------------------------
+Ran 11 tests in 0.298s
+
+OK
+<end of output>
+Test time =   0.34 sec
+----------------------------------------------------------
+Test Passed.
+"render_protocol" end time: Nov 29 13:55 JST
+"render_protocol" time elapsed: 00:00:00
+----------------------------------------------------------
+
+5/8 Testing: gui_helpers
+5/8 Test: gui_helpers
+Command: "/workspace/scratch/e3e53e29901d/work/cpymacs/build/test_gui_helpers"
+Directory: /workspace/scratch/e3e53e29901d/work/cpymacs/build
+"gui_helpers" start time: Nov 29 13:55 JST
+Output:
+----------------------------------------------------------
+GUI clipboard encoding, URI validation and display-cell helpers: passed
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"gui_helpers" end time: Nov 29 13:55 JST
+"gui_helpers" time elapsed: 00:00:00
+----------------------------------------------------------
+
+6/8 Testing: frontends
+6/8 Test: frontends
+Command: "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3" "/workspace/scratch/e3e53e29901d/work/cpymacs/tests/test_frontends.py" "/workspace/scratch/e3e53e29901d/work/cpymacs/build/cpymacs" "/workspace/scratch/e3e53e29901d/work/cpymacs/build/gui_driver"
+Directory: /workspace/scratch/e3e53e29901d/work/cpymacs/build
+"frontends" start time: Nov 29 13:55 JST
+Output:
+----------------------------------------------------------
+test_gui_context_menu_text_drag_xdnd_and_exact_clipboard (__main__.FrontendTests.test_gui_context_menu_text_drag_xdnd_and_exact_clipboard) ... skipped 'Xvfb, native driver and permitted Unix sockets are required'
+test_gui_real_keys_clipboard_resize_mouse_detach_and_reattach (__main__.FrontendTests.test_gui_real_keys_clipboard_resize_mouse_detach_and_reattach) ... skipped 'Xvfb, native driver and permitted Unix sockets are required'
+test_terminal_keys_unicode_paste_save_and_restore (__main__.FrontendTests.test_terminal_keys_unicode_paste_save_and_restore) ... ok
+test_terminal_signal_restores_terminal (__main__.FrontendTests.test_terminal_signal_restores_terminal) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.244s
+
+OK (skipped=2)
+<end of output>
+Test time =   0.29 sec
+----------------------------------------------------------
+Test Passed.
+"frontends" end time: Nov 29 13:55 JST
+"frontends" time elapsed: 00:00:00
+----------------------------------------------------------
+
+7/8 Testing: text_properties
+7/8 Test: text_properties
+Command: "/workspace/scratch/e3e53e29901d/work/cpymacs/build/test_text"
+Directory: /workspace/scratch/e3e53e29901d/work/cpymacs/build
+"text_properties" start time: Nov 29 13:55 JST
+Output:
+----------------------------------------------------------
+PASS: 60000 randomized UTF-8/CR/LF edits, 660000 property checks, 50000 contiguous inserts, raw EOL/seam checks
+<end of output>
+Test time =   0.05 sec
+----------------------------------------------------------
+Test Passed.
+"text_properties" end time: Nov 29 13:55 JST
+"text_properties" time elapsed: 00:00:00
+----------------------------------------------------------
+
+8/8 Testing: integration
+8/8 Test: integration
+Command: "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python3" "/workspace/scratch/e3e53e29901d/work/cpymacs/tests/test_integration.py" "/workspace/scratch/e3e53e29901d/work/cpymacs/build/cpymacs"
+Directory: /workspace/scratch/e3e53e29901d/work/cpymacs/build
+"integration" start time: Nov 29 13:55 JST
+Output:
+----------------------------------------------------------
+test_atomic_save_and_clean_undo (__main__.EditorTests.test_atomic_save_and_clean_undo) ... ok
+test_backward_search_chunk_seams_and_unicode (__main__.EditorTests.test_backward_search_chunk_seams_and_unicode) ... ok
+test_before_save_hook_aborts_save (__main__.EditorTests.test_before_save_hook_aborts_save) ... ok
+test_buffer_switch_and_kill_confirmation (__main__.EditorTests.test_buffer_switch_and_kill_confirmation) ... ok
+test_command_and_filename_completion (__main__.EditorTests.test_command_and_filename_completion) ... ok
+test_config_print_and_exception_isolation (__main__.EditorTests.test_config_print_and_exception_isolation) ... ok
+test_conflicting_external_edit_not_overwritten (__main__.EditorTests.test_conflicting_external_edit_not_overwritten) ... ok
+test_consecutive_kills_append (__main__.EditorTests.test_consecutive_kills_append) ... ok
+test_cr_crlf_has_two_line_breaks_without_losing_bytes (__main__.EditorTests.test_cr_crlf_has_two_line_breaks_without_losing_bytes) ... ok
+test_cr_only_file_uses_cr_for_typed_newlines (__main__.EditorTests.test_cr_only_file_uses_cr_for_typed_newlines) ... ok
+test_cr_only_paste_is_multiline_and_byte_preserving (__main__.EditorTests.test_cr_only_paste_is_multiline_and_byte_preserving) ... ok
+test_crlf_bom_and_unicode_roundtrip (__main__.EditorTests.test_crlf_bom_and_unicode_roundtrip) ... ok
+test_crlf_file_paste_never_writes_double_cr (__main__.EditorTests.test_crlf_file_paste_never_writes_double_cr) ... ok
+test_crlf_newline_and_kill_yank_are_byte_preserving (__main__.EditorTests.test_crlf_newline_and_kill_yank_are_byte_preserving) ... ok
+test_custom_python_command_and_utf8_api (__main__.EditorTests.test_custom_python_command_and_utf8_api) ... ok
+test_default_four_spaces (__main__.EditorTests.test_default_four_spaces) ... ok
+test_emacs_char_and_line_motion (__main__.EditorTests.test_emacs_char_and_line_motion) ... ok
+test_end_of_line_and_kill_at_final_empty_line (__main__.EditorTests.test_end_of_line_and_kill_at_final_empty_line) ... ok
+test_exit_requires_confirmation (__main__.EditorTests.test_exit_requires_confirmation) ... ok
+test_external_yank_joins_ring (__main__.EditorTests.test_external_yank_joins_ring) ... ok
+test_formatter_failure_rolls_back_and_cleans_up (__main__.EditorTests.test_formatter_failure_rolls_back_and_cleans_up) ... ok
+test_formatter_invalid_output_is_rejected (__main__.EditorTests.test_formatter_invalid_output_is_rejected) ... ok
+test_formatter_success_exact_flags_and_single_undo (__main__.EditorTests.test_formatter_success_exact_flags_and_single_undo) ... ok
+test_formatter_timeout_preserves_buffer (__main__.EditorTests.test_formatter_timeout_preserves_buffer) ... ok
+test_goal_column_recovers_after_short_line (__main__.EditorTests.test_goal_column_recovers_after_short_line) ... ok
+test_incremental_search_and_paste (__main__.EditorTests.test_incremental_search_and_paste) ... ok
+test_incremental_search_cancel (__main__.EditorTests.test_incremental_search_cancel) ... ok
+test_invalid_utf8_binary_and_directory_rejected (__main__.EditorTests.test_invalid_utf8_binary_and_directory_rejected) ... ok
+test_keyboard_macro (__main__.EditorTests.test_keyboard_macro) ... ok
+test_line_endings_and_final_whitespace_roundtrip (__main__.EditorTests.test_line_endings_and_final_whitespace_roundtrip) ... ok
+test_literal_crlf_motion_deletion_and_mouse_column (__main__.EditorTests.test_literal_crlf_motion_deletion_and_mouse_column) ... ok
+test_long_line_backward_columns_and_tab_fallback (__main__.EditorTests.test_long_line_backward_columns_and_tab_fallback) ... ok
+test_long_line_navigation_and_edits (__main__.EditorTests.test_long_line_navigation_and_edits) ... ok
+test_malformed_protocol_and_control_character_rendering (__main__.EditorTests.test_malformed_protocol_and_control_character_rendering) ... ok
+test_mark_kill_yank (__main__.EditorTests.test_mark_kill_yank) ... ok
+test_missing_formatters_are_silently_skipped (__main__.EditorTests.test_missing_formatters_are_silently_skipped) ... ok
+test_mixed_line_endings_keep_literal_paste_on_save (__main__.EditorTests.test_mixed_line_endings_keep_literal_paste_on_save) ... ok
+test_mode_detection_and_profile_precedence (__main__.EditorTests.test_mode_detection_and_profile_precedence) ... ok
+test_multiline_lexical_state_and_edit_invalidation (__main__.EditorTests.test_multiline_lexical_state_and_edit_invalidation) ... ok
+test_numeric_prefix_and_cancel (__main__.EditorTests.test_numeric_prefix_and_cancel) ... ok
+test_paste_is_literal_in_python_and_one_undo (__main__.EditorTests.test_paste_is_literal_in_python_and_one_undo) ... ok
+test_paste_replaces_selection_without_indentation (__main__.EditorTests.test_paste_replaces_selection_without_indentation) ... ok
+test_private_server_shared_session_and_detach (__main__.EditorTests.test_private_server_shared_session_and_detach) ... skipped 'This execution environment forbids AF_UNIX sockets'
+test_profile_web_literal_tab_and_raw_return (__main__.EditorTests.test_profile_web_literal_tab_and_raw_return) ... ok
+test_python_indent_and_highlight_plugin (__main__.EditorTests.test_python_indent_and_highlight_plugin) ... ok
+test_query_replace (__main__.EditorTests.test_query_replace) ... ok
+test_readonly_rejects_edits (__main__.EditorTests.test_readonly_rejects_edits) ... ok
+test_refuse_unconfirmed_overwrite (__main__.EditorTests.test_refuse_unconfirmed_overwrite) ... ok
+test_repeated_newline_is_one_undo_operation (__main__.EditorTests.test_repeated_newline_is_one_undo_operation) ... ok
+test_symlink_save_keeps_link (__main__.EditorTests.test_symlink_save_keeps_link) ... ok
+test_transpose_and_open_line (__main__.EditorTests.test_transpose_and_open_line) ... ok
+test_undo_redo_and_history_branch (__main__.EditorTests.test_undo_redo_and_history_branch) ... ok
+test_unicode_codepoints_and_byte_boundaries (__main__.EditorTests.test_unicode_codepoints_and_byte_boundaries) ... ok
+test_window_split_switch_and_delete (__main__.EditorTests.test_window_split_switch_and_delete) ... ok
+test_without_python (__main__.EditorTests.test_without_python) ... ok
+test_word_motion_and_case (__main__.EditorTests.test_word_motion_and_case) ... ok
+test_yank_pop (__main__.EditorTests.test_yank_pop) ... ok
+
+----------------------------------------------------------------------
+Ran 57 tests in 2.141s
+
+OK (skipped=1)
+<end of output>
+Test time =   2.19 sec
+----------------------------------------------------------
+Test Passed.
+"integration" end time: Nov 29 13:55 JST
+"integration" time elapsed: 00:00:02
+----------------------------------------------------------
+
+End testing: Nov 29 13:55 JST

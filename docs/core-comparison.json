@@ -1,0 +1,187 @@
+{
+  "schema": 1,
+  "environment": "Linux-6.18.57-x86_64-with-glibc2.41",
+  "repetitions": 3,
+  "results": {
+    "long_line_left": {
+      "runs": {
+        "baseline": [
+          {
+            "median_ms": 20.3358455,
+            "total_ms": 2473.648145,
+            "operations": 120
+          },
+          {
+            "median_ms": 20.333543499999998,
+            "total_ms": 2479.885044,
+            "operations": 120
+          },
+          {
+            "median_ms": 20.371831999999998,
+            "total_ms": 2485.14977,
+            "operations": 120
+          }
+        ],
+        "current": [
+          {
+            "median_ms": 0.0746675,
+            "total_ms": 9.630279,
+            "operations": 120
+          },
+          {
+            "median_ms": 0.0749085,
+            "total_ms": 9.657605,
+            "operations": 120
+          },
+          {
+            "median_ms": 0.0696655,
+            "total_ms": 8.619387,
+            "operations": 120
+          }
+        ]
+      },
+      "median_ms": {
+        "baseline": 20.3358455,
+        "current": 0.0746675
+      },
+      "speedup": 272.35203401747754
+    },
+    "long_line_backspace": {
+      "runs": {
+        "baseline": [
+          {
+            "median_ms": 20.4599245,
+            "total_ms": 2502.277326,
+            "operations": 120
+          },
+          {
+            "median_ms": 20.179133,
+            "total_ms": 2448.960983,
+            "operations": 120
+          },
+          {
+            "median_ms": 19.219518,
+            "total_ms": 2368.120596,
+            "operations": 120
+          }
+        ],
+        "current": [
+          {
+            "median_ms": 0.072179,
+            "total_ms": 8.670449,
+            "operations": 120
+          },
+          {
+            "median_ms": 0.073,
+            "total_ms": 8.711755,
+            "operations": 120
+          },
+          {
+            "median_ms": 0.07293,
+            "total_ms": 9.27347,
+            "operations": 120
+          }
+        ]
+      },
+      "median_ms": {
+        "baseline": 20.179133,
+        "current": 0.07293
+      },
+      "speedup": 276.69180035650623
+    },
+    "backward_search": {
+      "runs": {
+        "baseline": [
+          {
+            "median_ms": 13.82525,
+            "total_ms": 560.286131,
+            "operations": 40
+          },
+          {
+            "median_ms": 13.684267,
+            "total_ms": 547.228987,
+            "operations": 40
+          },
+          {
+            "median_ms": 13.826086,
+            "total_ms": 563.519948,
+            "operations": 40
+          }
+        ],
+        "current": [
+          {
+            "median_ms": 0.30351399999999995,
+            "total_ms": 12.506533,
+            "operations": 40
+          },
+          {
+            "median_ms": 0.30791,
+            "total_ms": 13.044586,
+            "operations": 40
+          },
+          {
+            "median_ms": 0.2891475,
+            "total_ms": 11.913706,
+            "operations": 40
+          }
+        ]
+      },
+      "median_ms": {
+        "baseline": 13.82525,
+        "current": 0.30351399999999995
+      },
+      "speedup": 45.55061710497704
+    },
+    "repeated_newline": {
+      "runs": {
+        "baseline": [
+          {
+            "median_ms": 7.425172,
+            "total_ms": 7.425172,
+            "operations": 1
+          },
+          {
+            "median_ms": 7.492424,
+            "total_ms": 7.492424,
+            "operations": 1
+          },
+          {
+            "median_ms": 7.588649,
+            "total_ms": 7.588649,
+            "operations": 1
+          }
+        ],
+        "current": [
+          {
+            "median_ms": 0.206042,
+            "total_ms": 0.206042,
+            "operations": 1
+          },
+          {
+            "median_ms": 0.147022,
+            "total_ms": 0.147022,
+            "operations": 1
+          },
+          {
+            "median_ms": 0.151258,
+            "total_ms": 0.151258,
+            "operations": 1
+          }
+        ]
+      },
+      "median_ms": {
+        "baseline": 7.492424,
+        "current": 0.151258
+      },
+      "speedup": 49.53406761956392
+    }
+  },
+  "limitations": [
+    "Warm local process pipes; timings depend on this machine.",
+    "4 MiB long line; 16 MiB backward-search file.",
+    "No Python plugins, network latency or terminal/X11 painting.",
+    "Navigation includes 40x120 snapshots and driver JSON overhead.",
+    "Repeated-newline timing inserts 20,000 LF bytes in one command.",
+    "No comparison with GNU Emacs or other editors."
+  ]
+}
