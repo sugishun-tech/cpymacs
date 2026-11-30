@@ -26,7 +26,7 @@ static const char *builtin_names[]={
  "toggle-read-only","transpose-chars","undo","undo-only","undo-redo","universal-argument",
  "upcase-word","write-file","yank","yank-pop","start-kbd-macro","end-kbd-macro",
  "call-last-kbd-macro","describe-bindings","describe-mode","detach-client",
- "capitalize-word",NULL
+ "capitalize-word","set-line-ending",NULL
 };
 json_object *editor_command_names(Editor *e) {
     json_object *a=json_object_new_array(); for(int i=0;builtin_names[i];i++) json_object_array_add(a,json_object_new_string(builtin_names[i]));
@@ -168,6 +168,49 @@ static void prompt(Editor *e,const char *label,const char *cmd,const char *initi
 }
 static void prompt_clear(Editor *e) { e->prompt[0]=e->prompt_command[0]=e->input[0]=0; e->input_point=0; }
 static void search_update(Editor *e,bool repeat);
+static char *normalize_eols(const char *s,size_t length,bool crlf,bool cr_only);
+static size_t normalized_point(const char *s,size_t at,size_t newline_width) {
+    size_t result=0;
+    for(size_t i=0;i<at;i++) {
+        if(s[i]=='\r' || s[i]=='\n') {
+            if(s[i]=='\r' && i+1<at && s[i+1]=='\n')i++;
+            result+=newline_width;
+        } else result++;
+    }
+    return result;
+}
+static bool set_line_ending(Editor *e,const char *argument) {
+    Buffer *b=editor_buffer(e);
+    if(!argument){prompt(e,"Line ending (lf/crlf/cr): ","set-line-ending","");return true;}
+    bool crlf=!strcmp(argument,"crlf") || !strcmp(argument,"CRLF");
+    bool cr_only=!strcmp(argument,"cr") || !strcmp(argument,"CR");
+    if(!crlf && !cr_only && strcmp(argument,"lf") && strcmp(argument,"LF")) {
+        editor_message(e,"Expected lf, crlf, or cr");return false;
+    }
+    if(b->readonly){editor_message(e,"Buffer is read-only");return false;}
+    size_t length=text_size(&b->text);char *original=text_slice(&b->text,0,length);
+    char *converted=normalize_eols(original,length,crlf,cr_only);
+    bool changed=converted!=NULL;
+    if(converted) {
+        size_t point=normalized_point(original,b->point,crlf?2:1);
+        size_t mark=normalized_point(original,b->mark,crlf?2:1);
+        size_t pane_points[CP_MAX_PANES];
+        for(int i=0;i<e->pane_count;i++)if(e->panes[i].buffer==b->id)
+            pane_points[i]=normalized_point(original,e->panes[i].point,crlf?2:1);
+        unsigned char before=b->crlf?2:b->cr_only?3:1;
+        bool ok=editor_set_text_deferred(e,converted,strlen(converted));free(converted);
+        if(!ok){free(original);return false;}
+        b->point=point;b->mark=mark;
+        for(int i=0;i<e->pane_count;i++)if(e->panes[i].buffer==b->id)e->panes[i].point=pane_points[i];
+        Edit *d=&b->history[b->history_pos-1];
+        d->after_point=point;d->after_mark=mark;d->before_eol=before;d->after_eol=crlf?2:cr_only?3:1;
+    }
+    free(original);b->crlf=crlf;b->cr_only=cr_only;
+    editor_message(e,"Line endings: %s",crlf?"CRLF":cr_only?"CR":"LF");
+    /* Hooks can edit or undo. Publish only after all cursor/history/EOL
+       metadata is complete, and never overwrite their resulting state. */
+    if(changed)plugins_event(e,"text_changed");return true;
+}
 void editor_finish_search(Editor *e,bool cancel) {
     if(strncmp(e->prompt_command,"isearch-",8))return;
     Buffer *b=editor_by_id(e,e->search_buffer);
@@ -190,12 +233,28 @@ static bool undo(Editor *e,bool redo,long n) {
         if((!redo && !b->history_pos)||(redo && b->history_pos==b->history_len)) { failure=redo?"No further redo information":"No further undo information";break; }
         uint64_t group=b->history[redo?b->history_pos:b->history_pos-1].group;
         do {
-            Edit *d=&b->history[redo?b->history_pos:b->history_pos-1]; editor_lex_invalidate(b,d->at);
+            Edit *d=&b->history[redo?b->history_pos:b->history_pos-1];
+            size_t pane_rows[CP_MAX_PANES],pane_offsets[CP_MAX_PANES];
+            /* EOL conversion replaces a large span without changing line
+               contents. Preserve live pane markers by line and in-line byte
+               offset, including panes created or moved since the edit. */
+            if(d->before_eol)for(int i=0;i<e->pane_count;i++)if(e->panes[i].buffer==b->id) {
+                size_t point=e->panes[i].point;
+                pane_rows[i]=text_line_of(&b->text,point);
+                pane_offsets[i]=point-text_line_start(&b->text,pane_rows[i]);
+            }
+            editor_lex_invalidate(b,d->at);
             text_delete(&b->text,d->at,redo?d->removed_len:d->added_len);
             text_insert(&b->text,d->at,redo?d->added:d->removed,redo?d->added_len:d->removed_len);
-            editor_relocate_panes(e,b,d->at,redo?d->removed_len:d->added_len,redo?d->added_len:d->removed_len);
+            if(d->before_eol) {
+                for(int i=0;i<e->pane_count;i++)if(e->panes[i].buffer==b->id) {
+                    size_t start=text_line_start(&b->text,pane_rows[i]),end=text_line_end(&b->text,pane_rows[i]);
+                    e->panes[i].point=start+(pane_offsets[i]>end-start?end-start:pane_offsets[i]);
+                }
+            } else editor_relocate_panes(e,b,d->at,redo?d->removed_len:d->added_len,redo?d->added_len:d->removed_len);
             b->point=redo?d->after_point:d->before_point; b->mark=redo?d->after_mark:d->before_mark;
             b->state=redo?d->after_state:d->before_state;
+            if(d->before_eol){unsigned char ending=redo?d->after_eol:d->before_eol;b->crlf=ending==2;b->cr_only=ending==3;}
             if(redo) b->history_pos++; else b->history_pos--;
             b->revision++;changed=true;
         } while((redo?b->history_pos<b->history_len:b->history_pos>0) && b->history[redo?b->history_pos:b->history_pos-1].group==group);
@@ -236,6 +295,7 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
         prompt_clear(e); e->key_prefix[0]=0; e->prefix_set=false; b->mark_active=false; e->macro_recording=false;
         editor_message(e,"Quit"); return true;
     }
+    if(CMD("set-line-ending"))return set_line_ending(e,arg);
     bool mouse_selection=b->selection_origin==CP_SELECTION_MOUSE && b->has_mark && b->mark_active && b->point!=b->mark;
     if(mouse_selection && (CMD("forward-char") || CMD("backward-char") || CMD("forward-word") || CMD("backward-word") ||
        CMD("beginning-of-line") || CMD("end-of-line") || CMD("beginning-of-buffer") || CMD("end-of-buffer") ||
@@ -278,17 +338,28 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
     }
     if(CMD("newline") || CMD("newline-and-indent") || CMD("open-line")) {
         if(count<0 || count>100000) { editor_message(e,"Invalid newline count"); return false; }
-        size_t old=mouse_selection?(b->point<b->mark?b->point:b->mark):b->point,indent=0;
+        size_t old=mouse_selection?(b->point<b->mark?b->point:b->mark):b->point,indent=0,extra=0;
+        size_t start=text_line_start(&b->text,text_line_of(&b->text,old));
         if(CMD("newline-and-indent") || (CMD("newline") && b->auto_indent)) {
-            size_t start=text_line_start(&b->text,text_line_of(&b->text,old));
-            while(start+indent<old && text_byte(&b->text,start+indent)==' ') indent++;
+            /* Carry the actual indentation bytes. A leading tab must not be
+               dropped or changed into spaces when a line is split. */
+            while(start+indent<old) {
+                unsigned char c=text_byte(&b->text,start+indent);
+                if(c!=' ' && c!='\t')break;
+                indent++;
+            }
             size_t p=old; while(p>start && (text_byte(&b->text,p-1)==' ' || text_byte(&b->text,p-1)=='\t')) p--;
-            if(b->syntax.kind==1 && p>start && text_byte(&b->text,p-1)==':') indent+=(size_t)b->indent_width;
+            if(b->syntax.kind==1 && p>start && text_byte(&b->text,p-1)==':') extra=(size_t)b->indent_width;
         }
-        size_t newline_width=b->crlf?2:1,step=indent+newline_width;
+        size_t newline_width=b->crlf?2:1,step=indent+extra+newline_width;
         if((size_t)count>SIZE_MAX/step){editor_message(e,"Newline insertion is too large");return false;}
         size_t length=step*(size_t)count;char *s=xmalloc(length);
-        memset(s,' ',length);for(size_t i=0;i<length;i+=step)memcpy(s+i,b->crlf?"\r\n":b->cr_only?"\r":"\n",newline_width);
+        if(length) {
+            memcpy(s,b->crlf?"\r\n":b->cr_only?"\r":"\n",newline_width);
+            text_copy(&b->text,start,indent,s+newline_width);
+            memset(s+newline_width+indent,' ',extra);
+            for(size_t i=step;i<length;i+=step)memcpy(s+i,s,step);
+        }
         bool ok=editor_insert(e,s,length);free(s);if(!ok)return false;
         if(CMD("open-line")) {
             b->point=old;
@@ -690,9 +761,11 @@ bool editor_external_yank(Editor *e,const char *s) {
     return editor_command(e,"yank",NULL,1,false);
 }
 
-/* Bracketed paste and IME commits are literal input, even in the minibuffer. */
+/* Programmatic insertion and the internal clipboard preserve raw bytes. */
 bool editor_paste(Editor *e,const char *s) {
-    if(!utf8_valid(s,strlen(s)))return false;
+    size_t length=strlen(s);
+    if(!utf8_valid(s,length)){editor_message(e,"Paste requires UTF-8 text without NUL bytes");return false;}
+    if(!length)return true;
     if(*e->prompt_command) {
         e->message[0]=0;
         if(strstr(e->prompt_command,"confirm") || !strcmp(e->prompt_command,"query-step")){
@@ -700,13 +773,49 @@ bool editor_paste(Editor *e,const char *s) {
         }
         if(!input_insert(e,s))return false;
         if(!strncmp(e->prompt_command,"isearch-",8))search_update(e,false);
+        e->key_prefix[0]=0;e->prefix_set=e->prefix_digits=e->prefix_negative=false;
         return true;
     }
-    if(!*s)return true;
     Buffer *b=editor_buffer(e);size_t at=b->point,count=0;
     if(b->mark_active && b->has_mark) {
         at=b->point<b->mark?b->point:b->mark;
         count=(b->point>b->mark?b->point:b->mark)-at;
     }
-    return editor_replace(e,at,count,s,strlen(s));
+    bool ok=editor_replace(e,at,count,s,length);
+    if(ok){e->key_prefix[0]=0;e->prefix_set=e->prefix_digits=e->prefix_negative=false;}
+    return ok;
+}
+
+static char *normalize_eols(const char *s,size_t length,bool crlf,bool cr_only) {
+    size_t extra=0;
+    bool convert=false;
+    /* PuTTY and other terminals may encode clipboard newlines as CR. Files
+       keep their raw bytes; only this explicitly identified input path is
+       normalized. Avoid allocating/copying when its EOLs already match. */
+    for(size_t i=0;i<length;i++) {
+        if(s[i]!='\r' && s[i]!='\n')continue;
+        bool pair=s[i]=='\r' && i+1<length && s[i+1]=='\n';
+        if(crlf) { if(!pair){convert=true;extra++;} }
+        else if(cr_only) { if(s[i]!='\r' || pair)convert=true; }
+        else if(s[i]=='\r')convert=true;
+        if(pair)i++;
+    }
+    if(!convert)return NULL;
+    /* A real allocation cannot approach this bound, but keep arithmetic
+       explicit rather than allowing a wrapped allocation size. */
+    if(extra>SIZE_MAX-length-1){fputs("cpymacs: text is too large\n",stderr);exit(1);}
+    char *text=xmalloc(length+extra+1);size_t used=0;
+    for(size_t i=0;i<length;i++) {
+        if(s[i]=='\r' || s[i]=='\n') {
+            if(s[i]=='\r' && i+1<length && s[i+1]=='\n')i++;
+            if(crlf || cr_only)text[used++]='\r';
+            if(!cr_only)text[used++]='\n';
+        } else text[used++]=s[i];
+    }
+    text[used]=0;return text;
+}
+bool editor_terminal_paste(Editor *e,const char *s) {
+    Buffer *b=editor_buffer(e);
+    char *text=normalize_eols(s,strlen(s),b->crlf,b->cr_only);
+    bool ok=editor_paste(e,text?text:s);free(text);return ok;
 }

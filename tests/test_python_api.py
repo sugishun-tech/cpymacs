@@ -184,6 +184,70 @@ class PythonAPITests(unittest.TestCase):
             assert api.get_text() == ""
         ''')
 
+    def test_log_name_collision_cannot_discard_a_file_or_its_undo_history(self):
+        self.check_config('''
+            from pathlib import Path
+            import tempfile
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "*Python formatter*"
+                path.write_bytes(b"saved\\n")
+                api.open_file(path)
+                api.point = api.buffer["size"]
+                api.insert("unsaved\\n")
+                info = api.buffer
+                try:
+                    api.log("*Python formatter*", "formatter diagnostics")
+                except RuntimeError as exc:
+                    assert "editing buffer" in str(exc)
+                else:
+                    raise AssertionError("a log must not replace an open file")
+                assert api.buffer == info
+                assert api.get_text() == "saved\\nunsaved\\n"
+                assert path.read_bytes() == b"saved\\n"
+                api.run_command("undo")
+                assert api.get_text() == "saved\\n"
+                api.run_command("redo")
+                assert api.get_text() == "saved\\nunsaved\\n"
+        ''')
+
+    def test_log_name_collision_cannot_discard_an_unsaved_named_buffer(self):
+        self.check_config('''
+            api.run_command("switch-to-buffer", "*diagnostic*")
+            api.insert("important notes")
+            api.run_command("switch-to-buffer", "*scratch*")
+            try:
+                api.log("*diagnostic*", "background log")
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("a log must not replace an editing buffer")
+            api.run_command("switch-to-buffer", "*diagnostic*")
+            assert api.get_text() == "important notes"
+            assert api.buffer["modified"]
+            api.run_command("undo")
+            assert api.get_text() == ""
+        ''')
+
+    def test_saving_a_diagnostic_buffer_protects_it_from_future_log_replacement(self):
+        self.check_config('''
+            from pathlib import Path
+            import tempfile
+            api.log("*diagnostic*", "retained log")
+            api.run_command("switch-to-buffer", "*diagnostic*")
+            api.set_option("read_only", False)
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "*diagnostic*"
+                api.save_file(path)
+                try:
+                    api.log("*diagnostic*", "new log")
+                except RuntimeError:
+                    pass
+                else:
+                    raise AssertionError("a file-backed log must be protected")
+                assert api.get_text() == "retained log"
+                assert path.read_text() == "retained log"
+        ''')
+
     def test_unicode_theme_name_is_truncated_at_boundary(self):
         state = self.check_config('''
             api.set_theme("xy" + "🙂" * 20, [0x123456] * 21)
@@ -237,6 +301,44 @@ class PythonAPITests(unittest.TestCase):
             self.assertFalse(responses[0]["ok"])
             self.assertTrue(responses[1]["ok"])
             self.assertEqual(responses[2]["result"], "still usable")
+
+    def test_custom_syntax_keyword_precedence_and_mode_invalidation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "syntax.py"
+            keywords = "  alpha  shared écho " + " ".join(f"item{i}" for i in range(1000))
+            config.write_text(
+                'from cpymacs import api\n'
+                f'api.add_command("first-mode", lambda api: api.set_mode("first", "custom", 2, {keywords!r}, "beta shared"))\n'
+                'api.add_command("second-mode", lambda api: api.set_mode("second", "custom", 2, "beta", "alpha shared écho"))\n', encoding="utf-8")
+            text = "alpha beta shared item267 écho missing"
+            requests = [
+                {"op": "set_text", "text": text, "no_snapshot": True},
+                {"op": "point", "byte": 0, "no_snapshot": True},
+                {"op": "command", "name": "first-mode"},
+                {"op": "snapshot"},
+                {"op": "command", "name": "second-mode"},
+                {"op": "command", "name": "first-mode"},
+            ]
+            result = subprocess.run(
+                [BINARY, "--batch", "--no-user-config", "--config", str(config)],
+                input="".join(json.dumps(item)+"\n" for item in requests).encode(),
+                capture_output=True, timeout=15, env=dict(os.environ, LC_ALL="C.UTF-8"))
+            self.assertEqual(result.returncode, 0, result.stderr.decode())
+            responses = [json.loads(line) for line in result.stdout.splitlines()]
+            self.assertTrue(all(item["ok"] for item in responses), responses)
+            raw = text.encode()
+            def word_faces(response):
+                line = response["state"]["panes"][0]["lines"][0]
+                self.assertEqual(line["text"], text)
+                faces = [0] * len(raw)
+                for start, end, face in line["spans"]:
+                    faces[start:end] = [face] * (end-start)
+                return [faces[raw.index(word.encode())] for word in text.split()]
+            expected = [5, 11, 5, 5, 5, 0]
+            self.assertEqual(word_faces(responses[2]), expected)
+            self.assertEqual(word_faces(responses[3]), expected)
+            self.assertEqual(word_faces(responses[4]), [11, 5, 11, 0, 11, 0])
+            self.assertEqual(word_faces(responses[5]), expected)
 
 
 class FormatterPositionTests(unittest.TestCase):

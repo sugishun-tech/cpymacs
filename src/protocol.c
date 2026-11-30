@@ -75,7 +75,7 @@ static bool drag_selection(Editor *e,json_object *req) {
 }
 json_object *editor_request(Editor *e,json_object *req) {
     if(!req || !json_object_is_type(req,json_type_object) || !field_type(req,"op",json_type_string,true))return failure("Request must be an object with a string op");
-    if(!safe_strings(req))return failure("NUL bytes are not permitted in protocol strings");
+    if(!safe_strings(req))return failure("Protocol strings must be valid UTF-8 without NUL bytes");
     const char *op=json_string(req,"op","");bool ok=true;json_object *result=NULL;e->detach=false;
     if(!field_type(req,"rows",json_type_int,false) || !field_type(req,"cols",json_type_int,false) ||
        !field_type(req,"no_snapshot",json_type_boolean,false) || !field_type(req,"force",json_type_boolean,false))
@@ -104,10 +104,11 @@ json_object *editor_request(Editor *e,json_object *req) {
             int length=json_object_get_string_len(key);if(length<1 || length>80)return failure("Every key must contain 1 to 80 UTF-8 bytes");
         }
         for(size_t i=0;i<json_object_array_length(keys) && !e->quit && !e->detach;i++)if(!editor_key(e,json_object_get_string(json_object_array_get_idx(keys,i))))ok=false;
-    }else if(!strcmp(op,"insert")) {
+    }else if(!strcmp(op,"insert") || !strcmp(op,"terminal_paste")) {
         if(!field_type(req,"text",json_type_string,true))return failure("text must be a string");
-        json_object *text=json_field(req,"text");const char *s=json_object_get_string(text);size_t n=(size_t)json_object_get_string_len(text);e->group++;e->last_kind=0;
-        ok=utf8_valid(s,n) && editor_paste(e,s);
+        const char *s=json_string(req,"text","");e->group++;e->last_kind=0;
+        /* safe_strings already validated this complete JSON string. */
+        ok=!strcmp(op,"terminal_paste")?editor_terminal_paste(e,s):editor_paste(e,s);
     }else if(!strcmp(op,"command")) {
         if(!field_type(req,"name",json_type_string,true) || !field_type(req,"argument",json_type_string,false) || !field_type(req,"count",json_type_int,false))return failure("command requires name; argument must be string and count integer");
         int64_t count=json_int(req,"count",1);if(count<LONG_MIN || count>LONG_MAX)return failure("count is out of range");

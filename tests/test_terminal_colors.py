@@ -522,10 +522,12 @@ class TerminalColourTests(unittest.TestCase):
                 s=self.session(env={'TERM':term})
                 for mode in (1000,1002,1003,1006):
                     self.assertNotIn(f'\x1b[?{mode}h'.encode(),s.output)
-                # A native terminal paste is still received literally.
+                # Preserve all indentation while decoding terminal CR/CRLF
+                # into the new file's Linux LF line-ending convention.
                 payload='\t日本語  \r\nline\rfinal'.encode()
+                expected=payload.replace(b'\r\n',b'\n').replace(b'\r',b'\n')
                 s.keys(b'\x1b[200~'+payload+b'\x1b[201~\x18\x13')
-                s.drain_until(lambda:self.target.read_bytes()==payload)
+                s.drain_until(lambda:self.target.read_bytes()==expected)
 
     def test_mouse_cli_overrides_environment_and_editor_is_opt_in(self):
         cases=(((),{},False), ((),{'CPYMACS_TUI_MOUSE':'editor'},True),
@@ -620,6 +622,42 @@ class TerminalColourTests(unittest.TestCase):
                 self.assertIn(b'38;5;',s.output)
                 self.assertEqual(s.close(),0); self.sessions.remove(s)
                 self.assertEqual(snapshot()['colors'],before['colors'])
+        finally:
+            client.close(); server.terminate(); server.wait(timeout=5); server.stderr.close()
+
+    def test_paste_cancels_when_shared_backend_destination_changes(self):
+        try:
+            probe=socket.socket(socket.AF_UNIX); probe.close()
+        except PermissionError as error:
+            self.skipTest(f'Runtime forbids AF_UNIX sockets: {error}')
+        sockpath=self.directory/'paste.sock'
+        server=subprocess.Popen([BINARY,'--server',str(sockpath),'--no-python',str(self.target)],
+                                stderr=subprocess.PIPE)
+        client=socket.socket(socket.AF_UNIX); client.settimeout(5)
+        try:
+            end=time.monotonic()+5
+            while not sockpath.exists():
+                if time.monotonic()>end:raise AssertionError('Socket not ready')
+                time.sleep(0.02)
+            client.connect(str(sockpath))
+            with client.makefile('rwb') as stream:
+                def request(op,**kwargs):
+                    stream.write(json.dumps(dict(op=op,rows=24,cols=80,**kwargs)).encode()+b'\n')
+                    stream.flush(); reply=json.loads(stream.readline())
+                    self.assertTrue(reply['ok'],reply); return reply
+                s=self.session(('--connect',str(sockpath)),target=False)
+                for start,finish in ((b'\x1b[200~',b'\x1b[201~'),(b'\x1b[19~',b'\x1b[19~')):
+                    with self.subTest(start=start):
+                        request('set_text',text='original')
+                        s.pump(0.4)  # Let the shared frontend observe this state.
+                        s.keys(start+b'uncommitted\r\ttext')
+                        self.assertEqual(request('get_text')['result'],'original')
+                        request('set_text',text='remote edit')
+                        s.keys(finish)
+                        s.drain_until(lambda:b'destination changed' in s.output)
+                        self.assertEqual(request('get_text')['result'],'remote edit')
+                        s.output.clear()
+                self.assertEqual(s.close(),0); self.sessions.remove(s)
         finally:
             client.close(); server.terminate(); server.wait(timeout=5); server.stderr.close()
 

@@ -142,6 +142,34 @@ static void search_skipped_piece_tails(void) {
     CHECK(t.original==raw);CHECK(text_lines(&t)==2);CHECK(text_chars(&t)==3);
     CHECK(text_insert(&t,3,"x",1));CHECK(text_check(&t));text_free(&t);
 }
+/* Exercise the dense/sparse counting paths and CRLF offsets on both sides of
+   the immutable 4 KiB boundaries. Keep the independent scalar parser as the
+   oracle rather than checking one tree lookup against another. */
+static void dense_line_maps(void) {
+    const size_t widths[]={1,2,7,8,15,16,17,63,64,65,80,1024,4096};
+    const size_t n=3*4096+67;
+    char *reference=malloc(n+2);CHECK(reference);
+    for(size_t w=0;w<sizeof widths/sizeof widths[0];w++)for(unsigned mode=0;mode<3;mode++) {
+        memset(reference,'x',n);size_t width=widths[w];if(mode==1 && width==1)width=2;
+        for(size_t at=width-1;at<n;at+=width) {
+            reference[at]=mode==2?'\r':'\n';if(mode==1)reference[at-1]='\r';
+        }
+        /* Create a CRLF whose halves are in different original pieces. */
+        for(size_t seam=4096;seam<n;seam+=4096){reference[seam-1]='\r';reference[seam]='\n';}
+        reference[n]=0;Text t;text_init(&t,reference,n);
+        for(size_t seam=4096;seam<n;seam+=4096) {
+            CHECK(text_insert(&t,seam,"!",1));CHECK(text_delete(&t,seam,1));
+        }
+        CHECK(text_lines(&t)==reference_lines(reference,n,n,NULL,NULL)+1);CHECK(text_check(&t));
+        for(size_t probe=0;probe<160;probe++) {
+            size_t at=probe<20?4092+probe:probe<40?8188+probe-20:probe==40?0:probe==41?n:rnd()%(n+1);
+            size_t start,end,row=reference_lines(reference,n,at,&start,&end);
+            CHECK(text_line_of(&t,at)==row);CHECK(text_line_start(&t,row)==start);CHECK(text_line_end(&t,row)==end);
+        }
+        check_write(&t,false,reference,n);text_free(&t);
+    }
+    free(reference);
+}
 int main(void) {
     Text t;text_init(&t,"",0);char *reference=malloc(1);reference[0]=0;size_t n=0;
     const char *samples[]={"a","\n"," ","123","\xce\xbb","\xe6\x97\xa5","\xf0\x9f\x98\x80","\t","\xe3\x81\x82\nxyz","\r","\r\n"};
@@ -196,6 +224,6 @@ int main(void) {
         text_free(&t);
     }
     text_init(&t,"A\rX\nB",5);CHECK(text_delete(&t,2,1));check_line_map(&t,"A\r\nB",4);text_free(&t);
-    large_mixed_edits();dense_fragmentation();validator_boundaries();search_piece_boundaries();search_skipped_piece_tails();
-    printf("PASS: 60000 randomized UTF-8/CR/LF edits, %zu property checks, 6000 large-buffer edits, 50000 contiguous inserts, dense fragmentation, raw EOL/seam/UTF-8 checks\n",checks);return 0;
+    large_mixed_edits();dense_fragmentation();validator_boundaries();search_piece_boundaries();search_skipped_piece_tails();dense_line_maps();
+    printf("PASS: 60000 randomized UTF-8/CR/LF edits, %zu property checks, 6000 large-buffer edits, 50000 contiguous inserts, dense fragmentation, 39 dense/sparse EOL maps, raw EOL/seam/UTF-8 checks\n",checks);return 0;
 }

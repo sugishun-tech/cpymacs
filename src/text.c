@@ -28,6 +28,18 @@ static size_t nb(const Piece *p) { return p ? p->bytes_sum : 0; }
 static size_t nl(const Piece *p) { return p ? p->lines_sum : 0; }
 static size_t nc(const Piece *p) { return p ? p->chars_sum : 0; }
 static const char *data(const Text *t, const Piece *p) { return (p->source ? t->added : t->original) + p->offset; }
+/* Pieces are at most 4096 bytes, so a narrow count can be vectorized without
+   widening every input byte to size_t. */
+static unsigned count_lf(const char *s,size_t n) {
+    unsigned count=0;
+    for(size_t i=0;i<n;i++)count+=s[i]=='\n';
+    return count;
+}
+static unsigned count_separators(const char *s,size_t n,bool previous_cr) {
+    unsigned count=n && (s[0]=='\r' || (s[0]=='\n' && !previous_cr));
+    for(size_t i=1;i<n;i++)count+=(unsigned)(s[i]=='\r')+(unsigned)((s[i]=='\n') & (s[i-1]!='\r'));
+    return count;
+}
 static void update(Piece *p) {
     if (p) {
         p->bytes_sum=nb(p->left)+p->length+nb(p->right);
@@ -232,10 +244,26 @@ size_t text_line_start(const Text *t,size_t line) {
                 const char *s=data(t,p);
                 if(!p->has_cr) {
                     const char *end=s+p->length,*next=s+(previous_cr && p->begins_lf?1:0);
+                    /* memchr is excellent for ordinary lines, but calling it
+                       once for every empty/short line makes dense line maps
+                       needlessly slow. Skip blocks using vectorizable counts. */
+                    if(p->newlines>p->length/16) {
+                        while((size_t)(end-next)>=64) {
+                            unsigned count=count_lf(next,64);
+                            if(line<=count)break;
+                            line-=count;next+=64;
+                        }
+                    }
                     while(line--)next=(const char *)memchr(next,'\n',(size_t)(end-next))+1;
                     return off+(size_t)(next-s);
                 }
-                for(size_t i=0;i<p->length;i++) {
+                size_t i=0;
+                while(p->length-i>=64) {
+                    unsigned count=count_separators(s+i,64,previous_cr);
+                    if(line<=count)break;
+                    line-=count;previous_cr=s[i+63]=='\r';i+=64;
+                }
+                for(;i<p->length;i++) {
                     if((s[i]=='\r' || (s[i]=='\n' && !previous_cr)) && --line==0) {
                         size_t at=off+i+1;
                         return at+(size_t)(s[i]=='\r' && text_byte(t,at)=='\n');
@@ -278,10 +306,10 @@ static size_t prefix_chars(const Text *t,size_t at) {
     return result;
 }
 static size_t prefix_lines(const Text *t,size_t at) {
-    const Piece *p=t->root;size_t result=0;bool previous_cr=false;
+    const Piece *p=t->root;size_t result=0;bool previous_cr=false,following_lf=false;
     while(p) {
         size_t l=nb(p->left);
-        if(at<l){p=p->left;continue;}
+        if(at<l){following_lf=p->begins_lf;p=p->left;continue;}
         if(p->left) {
             result+=nl(p->left)-(size_t)(previous_cr && p->left->first_lf);
             previous_cr=p->left->last_cr;
@@ -289,30 +317,34 @@ static size_t prefix_lines(const Text *t,size_t at) {
         at-=l;
         if(at>=p->length)result+=p->newlines-(size_t)(previous_cr && p->begins_lf);
         else {
+            if(!p->newlines)return result;
             const char *s=data(t,p);
+            bool between_crlf=s[at]=='\n' && (at?s[at-1]=='\r':previous_cr);
             if(!p->has_cr) {
-                const char *end=s+at,*next;
-                if(at && previous_cr && p->begins_lf)s++;
-                while((next=memchr(s,'\n',(size_t)(end-s)))!=NULL){result++;s=next+1;}
+                /* Each piece is bounded by 4096 bytes. A narrow reduction
+                   vectorizes and avoids one memchr call per empty line. */
+                if(p->newlines<8) {
+                    const char *end=s+at,*next;
+                    if(at && previous_cr && p->begins_lf)s++;
+                    while((next=memchr(s,'\n',(size_t)(end-s)))!=NULL){result++;s=next+1;}
+                } else result+=count_lf(s,at)-(size_t)(at && previous_cr && p->begins_lf);
             } else {
-                for(size_t i=0;i<at;i++) {
-                    result+=s[i]=='\r' || (s[i]=='\n' && !previous_cr);previous_cr=s[i]=='\r';
-                }
+                result+=count_separators(s,at,previous_cr);
             }
+            /* A position between CR and LF belongs to the preceding line.
+               Check it while this piece and its predecessor are in hand,
+               without performing extra root-to-leaf byte lookups. */
+            if(between_crlf)result--;
             return result;
         }
-        if(at==p->length)return result;
+        if(at==p->length)return result-(size_t)(p->ends_cr && (p->right?p->right->first_lf:following_lf));
         at-=p->length;previous_cr=p->ends_cr;p=p->right;
     }
     return result;
 }
 size_t text_line_of(const Text *t,size_t at) {
     if(at>text_size(t))at=text_size(t);
-    size_t result=prefix_lines(t,at);
-    /* An offset between CR and LF still belongs to the preceding physical
-       line; the next line starts only after the complete separator. */
-    if(at && text_byte(t,at-1)=='\r' && text_byte(t,at)=='\n')result--;
-    return result;
+    return prefix_lines(t,at);
 }
 size_t text_byte_to_char(const Text *t,size_t at) { return prefix_chars(t,at); }
 size_t text_char_to_byte(const Text *t,size_t ch) {

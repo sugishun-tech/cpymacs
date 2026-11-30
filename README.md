@@ -33,11 +33,15 @@ cmake --install build --prefix "$HOME/.local"
 | キーボードで範囲選択 | `C-SPC`の後に移動 |
 | 選択をコピー / 切り取り / 貼り付け | `M-w` / `C-w` / `C-y` |
 | コマンドを実行 | `M-x` |
+| 端末が貼り付けを識別しない場合 | `F8` → 貼り付け → `F8`（`C-g`で取り消し） |
 
 
 マウス操作は端末側の選択・クリップボードを使う。
 エディタ内の選択・コピー・切り取り・貼り付けは `--tui-mouse=editor` で使える。
 このモードのクリップボードは端末やOSのクリップボードとは独立している。
+
+外部貼り付けは自動インデントせず、タブ・空白・空行を保持し、改行だけ編集先の形式にそろえる。
+既存ファイルの改行をLFに直す操作は `M-x set-line-ending` → Enter → `lf` → Enter → `C-x C-s`。
 
 Python設定は `~/.config/cpymacs/init.py` に置く。
 付属設定を試す場合は `~/.local/bin/cpymacs --config examples/dotemacs.py file.py`。

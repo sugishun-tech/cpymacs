@@ -1,0 +1,823 @@
+{
+  "version": "0.2.5",
+  "baseline": "0.2.4",
+  "date": "2026-11-30",
+  "line_map": {
+    "harness": "bench/bench_line_map.c (identical current harness against both source trees)",
+    "compiler": "cc (Debian 14.2.0-19) 14.2.0",
+    "flags": "-O3 -DNDEBUG -std=c11",
+    "platform": "Linux-6.18.57-x86_64-with-glibc2.41",
+    "input_bytes": 33554432,
+    "operations_per_kind": 200000,
+    "repetitions": 3,
+    "conditions": "Sequential before/after pairs in shared execution environment; native lookup only, no terminal/render/disk latency",
+    "scenarios": [
+      {
+        "bytes_per_line": 80,
+        "eol": "lf",
+        "medians": {
+          "before": {
+            "line_of_ms": 175.840855,
+            "line_start_ms": 122.602583
+          },
+          "after": {
+            "line_of_ms": 124.932861,
+            "line_start_ms": 123.279115
+          }
+        },
+        "speedup": {
+          "line_of_ms": 1.4074828159102193,
+          "line_start_ms": 0.9945121929209176
+        },
+        "runs": {
+          "before": [
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 80,
+              "eol": "lf",
+              "line_of_ms": 216.494124,
+              "line_start_ms": 138.113946,
+              "checksum": 3401085714754
+            },
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 80,
+              "eol": "lf",
+              "line_of_ms": 175.840855,
+              "line_start_ms": 122.602583,
+              "checksum": 3401085714754
+            },
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 80,
+              "eol": "lf",
+              "line_of_ms": 150.08873,
+              "line_start_ms": 118.071165,
+              "checksum": 3401085714754
+            }
+          ],
+          "after": [
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 80,
+              "eol": "lf",
+              "line_of_ms": 114.628719,
+              "line_start_ms": 115.332016,
+              "checksum": 3401085714754
+            },
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 80,
+              "eol": "lf",
+              "line_of_ms": 124.932861,
+              "line_start_ms": 132.329752,
+              "checksum": 3401085714754
+            },
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 80,
+              "eol": "lf",
+              "line_of_ms": 126.592877,
+              "line_start_ms": 123.279115,
+              "checksum": 3401085714754
+            }
+          ]
+        }
+      },
+      {
+        "bytes_per_line": 8,
+        "eol": "lf",
+        "medians": {
+          "before": {
+            "line_of_ms": 474.366136,
+            "line_start_ms": 403.774629
+          },
+          "after": {
+            "line_of_ms": 128.293239,
+            "line_start_ms": 127.877222
+          }
+        },
+        "speedup": {
+          "line_of_ms": 3.697514691323679,
+          "line_start_ms": 3.15751799018593
+        },
+        "runs": {
+          "before": [
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 8,
+              "eol": "lf",
+              "line_of_ms": 519.504967,
+              "line_start_ms": 396.769383,
+              "checksum": 3775844780431
+            },
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 8,
+              "eol": "lf",
+              "line_of_ms": 474.366136,
+              "line_start_ms": 403.774629,
+              "checksum": 3775844780431
+            },
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 8,
+              "eol": "lf",
+              "line_of_ms": 434.137833,
+              "line_start_ms": 407.255547,
+              "checksum": 3775844780431
+            }
+          ],
+          "after": [
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 8,
+              "eol": "lf",
+              "line_of_ms": 135.883111,
+              "line_start_ms": 127.877222,
+              "checksum": 3775844780431
+            },
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 8,
+              "eol": "lf",
+              "line_of_ms": 128.293239,
+              "line_start_ms": 120.478409,
+              "checksum": 3775844780431
+            },
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 8,
+              "eol": "lf",
+              "line_of_ms": 124.636838,
+              "line_start_ms": 128.563485,
+              "checksum": 3775844780431
+            }
+          ]
+        }
+      },
+      {
+        "bytes_per_line": 1,
+        "eol": "lf",
+        "medians": {
+          "before": {
+            "line_of_ms": 3411.398282,
+            "line_start_ms": 2950.91295
+          },
+          "after": {
+            "line_of_ms": 135.757415,
+            "line_start_ms": 189.041302
+          }
+        },
+        "speedup": {
+          "line_of_ms": 25.1286331726337,
+          "line_start_ms": 15.609884817657466
+        },
+        "runs": {
+          "before": [
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 1,
+              "eol": "lf",
+              "line_of_ms": 2954.227316,
+              "line_start_ms": 2950.91295,
+              "checksum": 6713422014786
+            },
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 1,
+              "eol": "lf",
+              "line_of_ms": 3411.398282,
+              "line_start_ms": 3378.063151,
+              "checksum": 6713422014786
+            },
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 1,
+              "eol": "lf",
+              "line_of_ms": 4141.089354,
+              "line_start_ms": 2942.044318,
+              "checksum": 6713422014786
+            }
+          ],
+          "after": [
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 1,
+              "eol": "lf",
+              "line_of_ms": 123.46775,
+              "line_start_ms": 190.814376,
+              "checksum": 6713422014786
+            },
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 1,
+              "eol": "lf",
+              "line_of_ms": 156.453915,
+              "line_start_ms": 184.359116,
+              "checksum": 6713422014786
+            },
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 1,
+              "eol": "lf",
+              "line_of_ms": 135.757415,
+              "line_start_ms": 189.041302,
+              "checksum": 6713422014786
+            }
+          ]
+        }
+      },
+      {
+        "bytes_per_line": 4096,
+        "eol": "lf",
+        "medians": {
+          "before": {
+            "line_of_ms": 85.2298,
+            "line_start_ms": 85.88263
+          },
+          "after": {
+            "line_of_ms": 72.574959,
+            "line_start_ms": 94.729118
+          }
+        },
+        "speedup": {
+          "line_of_ms": 1.1743692476629575,
+          "line_start_ms": 0.9066127903777169
+        },
+        "runs": {
+          "before": [
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 4096,
+              "eol": "lf",
+              "line_of_ms": 85.2298,
+              "line_start_ms": 81.317646,
+              "checksum": 3356310283672
+            },
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 4096,
+              "eol": "lf",
+              "line_of_ms": 90.363066,
+              "line_start_ms": 85.88263,
+              "checksum": 3356310283672
+            },
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 4096,
+              "eol": "lf",
+              "line_of_ms": 82.594277,
+              "line_start_ms": 115.347552,
+              "checksum": 3356310283672
+            }
+          ],
+          "after": [
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 4096,
+              "eol": "lf",
+              "line_of_ms": 74.525114,
+              "line_start_ms": 95.088591,
+              "checksum": 3356310283672
+            },
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 4096,
+              "eol": "lf",
+              "line_of_ms": 72.574959,
+              "line_start_ms": 94.729118,
+              "checksum": 3356310283672
+            },
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 4096,
+              "eol": "lf",
+              "line_of_ms": 72.309665,
+              "line_start_ms": 83.023913,
+              "checksum": 3356310283672
+            }
+          ]
+        }
+      },
+      {
+        "bytes_per_line": 80,
+        "eol": "crlf",
+        "medians": {
+          "before": {
+            "line_of_ms": 444.308688,
+            "line_start_ms": 465.952348
+          },
+          "after": {
+            "line_of_ms": 162.403927,
+            "line_start_ms": 234.826925
+          }
+        },
+        "speedup": {
+          "line_of_ms": 2.7358247808872256,
+          "line_start_ms": 1.9842373186124207
+        },
+        "runs": {
+          "before": [
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 80,
+              "eol": "crlf",
+              "line_of_ms": 445.783268,
+              "line_start_ms": 489.763124,
+              "checksum": 3401085714754
+            },
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 80,
+              "eol": "crlf",
+              "line_of_ms": 435.572451,
+              "line_start_ms": 400.776204,
+              "checksum": 3401085714754
+            },
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 80,
+              "eol": "crlf",
+              "line_of_ms": 444.308688,
+              "line_start_ms": 465.952348,
+              "checksum": 3401085714754
+            }
+          ],
+          "after": [
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 80,
+              "eol": "crlf",
+              "line_of_ms": 161.599292,
+              "line_start_ms": 234.826925,
+              "checksum": 3401085714754
+            },
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 80,
+              "eol": "crlf",
+              "line_of_ms": 208.370236,
+              "line_start_ms": 318.07577,
+              "checksum": 3401085714754
+            },
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 80,
+              "eol": "crlf",
+              "line_of_ms": 162.403927,
+              "line_start_ms": 216.228046,
+              "checksum": 3401085714754
+            }
+          ]
+        }
+      },
+      {
+        "bytes_per_line": 2,
+        "eol": "crlf",
+        "medians": {
+          "before": {
+            "line_of_ms": 398.172999,
+            "line_start_ms": 519.684978
+          },
+          "after": {
+            "line_of_ms": 172.703326,
+            "line_start_ms": 267.599721
+          }
+        },
+        "speedup": {
+          "line_of_ms": 2.305531735966683,
+          "line_start_ms": 1.9420236166838156
+        },
+        "runs": {
+          "before": [
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 2,
+              "eol": "crlf",
+              "line_of_ms": 386.956413,
+              "line_start_ms": 467.855186,
+              "checksum": 5035431597374
+            },
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 2,
+              "eol": "crlf",
+              "line_of_ms": 398.172999,
+              "line_start_ms": 519.684978,
+              "checksum": 5035431597374
+            },
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 2,
+              "eol": "crlf",
+              "line_of_ms": 416.661015,
+              "line_start_ms": 526.738221,
+              "checksum": 5035431597374
+            }
+          ],
+          "after": [
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 2,
+              "eol": "crlf",
+              "line_of_ms": 172.703326,
+              "line_start_ms": 270.978119,
+              "checksum": 5035431597374
+            },
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 2,
+              "eol": "crlf",
+              "line_of_ms": 166.775545,
+              "line_start_ms": 208.620475,
+              "checksum": 5035431597374
+            },
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 2,
+              "eol": "crlf",
+              "line_of_ms": 196.347431,
+              "line_start_ms": 267.599721,
+              "checksum": 5035431597374
+            }
+          ]
+        }
+      },
+      {
+        "bytes_per_line": 80,
+        "eol": "cr",
+        "medians": {
+          "before": {
+            "line_of_ms": 455.301816,
+            "line_start_ms": 476.514135
+          },
+          "after": {
+            "line_of_ms": 168.992561,
+            "line_start_ms": 269.023132
+          }
+        },
+        "speedup": {
+          "line_of_ms": 2.6942121789609423,
+          "line_start_ms": 1.7712756946120158
+        },
+        "runs": {
+          "before": [
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 80,
+              "eol": "cr",
+              "line_of_ms": 494.288433,
+              "line_start_ms": 539.326742,
+              "checksum": 3401085714754
+            },
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 80,
+              "eol": "cr",
+              "line_of_ms": 455.301816,
+              "line_start_ms": 476.514135,
+              "checksum": 3401085714754
+            },
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 80,
+              "eol": "cr",
+              "line_of_ms": 450.980318,
+              "line_start_ms": 459.262894,
+              "checksum": 3401085714754
+            }
+          ],
+          "after": [
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 80,
+              "eol": "cr",
+              "line_of_ms": 168.992561,
+              "line_start_ms": 269.023132,
+              "checksum": 3401085714754
+            },
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 80,
+              "eol": "cr",
+              "line_of_ms": 213.438419,
+              "line_start_ms": 293.323547,
+              "checksum": 3401085714754
+            },
+            {
+              "input_bytes": 33554432,
+              "operations_per_kind": 200000,
+              "bytes_per_line": 80,
+              "eol": "cr",
+              "line_of_ms": 168.388944,
+              "line_start_ms": 243.449342,
+              "checksum": 3401085714754
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "syntax": {
+    "benchmark": "Python lexical spans over 20000 lines, 3 sequential passes, keyword and builtin policy from bundled Python mode",
+    "scope": "native lexical scanning and span allocation; excludes startup, IPC, rendering, and file IO",
+    "compiler": "GCC 14.2.0 -O3 -DNDEBUG -std=c11 -flto=auto",
+    "rows": 20000,
+    "passes": 3,
+    "bytes": 1440000,
+    "spans_per_run": 600000,
+    "runs": {
+      "baseline": [
+        557.721675,
+        558.347043,
+        654.736964,
+        523.557917,
+        529.513432,
+        572.750998,
+        542.28407
+      ],
+      "current": [
+        120.919964,
+        122.24873,
+        120.797142,
+        124.227043,
+        147.263076,
+        121.332036,
+        130.860489
+      ]
+    },
+    "median_ms": {
+      "baseline": 557.721675,
+      "current": 122.24873
+    },
+    "speedup": 4.562187885305639
+  },
+  "native_edit_cpu": {
+    "harness": "bench/bench_text.c with CLOCK_PROCESS_CPUTIME_ID, identical harness against both text.c files",
+    "repetitions": 5,
+    "operations": 100000,
+    "medians": {
+      "before": {
+        "load_seconds": 0.032852738,
+        "edit_pair_microseconds": 2.378022,
+        "seek_pair_microseconds": 1.299985,
+        "typing_microseconds_per_character": 0.161807,
+        "stream_to_dev_null_seconds": 0.004092277,
+        "dense_insert_4095_seconds": 0.00100802,
+        "dense_read_seconds": 0.001843602
+      },
+      "after": {
+        "load_seconds": 0.053644267,
+        "edit_pair_microseconds": 2.40971,
+        "seek_pair_microseconds": 1.183226,
+        "typing_microseconds_per_character": 0.163925,
+        "stream_to_dev_null_seconds": 0.003824614,
+        "dense_insert_4095_seconds": 0.001038727,
+        "dense_read_seconds": 0.001971367
+      }
+    },
+    "speedup": {
+      "load_seconds": 0.612418434200993,
+      "edit_pair_microseconds": 0.9868498699013575,
+      "seek_pair_microseconds": 1.098678528024232,
+      "typing_microseconds_per_character": 0.9870794570687815,
+      "stream_to_dev_null_seconds": 1.0699843173716355,
+      "dense_insert_4095_seconds": 0.9704378532569194,
+      "dense_read_seconds": 0.935189642517096
+    },
+    "runs": {
+      "before": [
+        {
+          "benchmark": "native piece table only; not editor or disk latency",
+          "input_bytes": 33554432,
+          "edit_pairs": 100000,
+          "seek_pairs": 100000,
+          "typed_characters": 500000,
+          "load_seconds": 0.06702258,
+          "edit_pair_microseconds": 2.707357,
+          "seek_pair_microseconds": 1.923574,
+          "typing_microseconds_per_character": 0.16555,
+          "stream_to_dev_null_seconds": 0.004384186,
+          "utf8_validation_seconds": 0.004100344,
+          "dense_insert_4095_seconds": 0.000934074,
+          "dense_read_operations": 48200,
+          "dense_read_seconds": 0.001978457,
+          "peak_rss_kib": 66688,
+          "checksum": 1674288513460
+        },
+        {
+          "benchmark": "native piece table only; not editor or disk latency",
+          "input_bytes": 33554432,
+          "edit_pairs": 100000,
+          "seek_pairs": 100000,
+          "typed_characters": 500000,
+          "load_seconds": 0.039009243,
+          "edit_pair_microseconds": 2.37762,
+          "seek_pair_microseconds": 1.299985,
+          "typing_microseconds_per_character": 0.159299,
+          "stream_to_dev_null_seconds": 0.003258755,
+          "utf8_validation_seconds": 0.004063047,
+          "dense_insert_4095_seconds": 0.000966521,
+          "dense_read_operations": 48200,
+          "dense_read_seconds": 0.002152172,
+          "peak_rss_kib": 66688,
+          "checksum": 1674288513460
+        },
+        {
+          "benchmark": "native piece table only; not editor or disk latency",
+          "input_bytes": 33554432,
+          "edit_pairs": 100000,
+          "seek_pairs": 100000,
+          "typed_characters": 500000,
+          "load_seconds": 0.030267088,
+          "edit_pair_microseconds": 2.378022,
+          "seek_pair_microseconds": 1.241898,
+          "typing_microseconds_per_character": 0.161807,
+          "stream_to_dev_null_seconds": 0.003391401,
+          "utf8_validation_seconds": 0.004400559,
+          "dense_insert_4095_seconds": 0.001133009,
+          "dense_read_operations": 48200,
+          "dense_read_seconds": 0.001676143,
+          "peak_rss_kib": 66688,
+          "checksum": 1674288513460
+        },
+        {
+          "benchmark": "native piece table only; not editor or disk latency",
+          "input_bytes": 33554432,
+          "edit_pairs": 100000,
+          "seek_pairs": 100000,
+          "typed_characters": 500000,
+          "load_seconds": 0.0263603,
+          "edit_pair_microseconds": 2.319222,
+          "seek_pair_microseconds": 1.220987,
+          "typing_microseconds_per_character": 0.157545,
+          "stream_to_dev_null_seconds": 0.004110807,
+          "utf8_validation_seconds": 0.004329888,
+          "dense_insert_4095_seconds": 0.001186491,
+          "dense_read_operations": 48200,
+          "dense_read_seconds": 0.001843602,
+          "peak_rss_kib": 66688,
+          "checksum": 1674288513460
+        },
+        {
+          "benchmark": "native piece table only; not editor or disk latency",
+          "input_bytes": 33554432,
+          "edit_pairs": 100000,
+          "seek_pairs": 100000,
+          "typed_characters": 500000,
+          "load_seconds": 0.032852738,
+          "edit_pair_microseconds": 2.570141,
+          "seek_pair_microseconds": 1.374552,
+          "typing_microseconds_per_character": 0.172154,
+          "stream_to_dev_null_seconds": 0.004092277,
+          "utf8_validation_seconds": 0.005447025,
+          "dense_insert_4095_seconds": 0.00100802,
+          "dense_read_operations": 48200,
+          "dense_read_seconds": 0.001719617,
+          "peak_rss_kib": 66688,
+          "checksum": 1674288513460
+        }
+      ],
+      "after": [
+        {
+          "benchmark": "native piece table only; not editor or disk latency",
+          "input_bytes": 33554432,
+          "edit_pairs": 100000,
+          "seek_pairs": 100000,
+          "typed_characters": 500000,
+          "load_seconds": 0.0665151,
+          "edit_pair_microseconds": 2.317049,
+          "seek_pair_microseconds": 1.179388,
+          "typing_microseconds_per_character": 0.158278,
+          "stream_to_dev_null_seconds": 0.003153202,
+          "utf8_validation_seconds": 0.0042875,
+          "dense_insert_4095_seconds": 0.000942218,
+          "dense_read_operations": 48200,
+          "dense_read_seconds": 0.001998374,
+          "peak_rss_kib": 66816,
+          "checksum": 1674288513460
+        },
+        {
+          "benchmark": "native piece table only; not editor or disk latency",
+          "input_bytes": 33554432,
+          "edit_pairs": 100000,
+          "seek_pairs": 100000,
+          "typed_characters": 500000,
+          "load_seconds": 0.026058579,
+          "edit_pair_microseconds": 2.463097,
+          "seek_pair_microseconds": 1.116405,
+          "typing_microseconds_per_character": 0.163925,
+          "stream_to_dev_null_seconds": 0.004369605,
+          "utf8_validation_seconds": 0.005005749,
+          "dense_insert_4095_seconds": 0.001038727,
+          "dense_read_operations": 48200,
+          "dense_read_seconds": 0.00254217,
+          "peak_rss_kib": 66816,
+          "checksum": 1674288513460
+        },
+        {
+          "benchmark": "native piece table only; not editor or disk latency",
+          "input_bytes": 33554432,
+          "edit_pairs": 100000,
+          "seek_pairs": 100000,
+          "typed_characters": 500000,
+          "load_seconds": 0.107569828,
+          "edit_pair_microseconds": 2.475007,
+          "seek_pair_microseconds": 1.304805,
+          "typing_microseconds_per_character": 0.175479,
+          "stream_to_dev_null_seconds": 0.003748088,
+          "utf8_validation_seconds": 0.004125467,
+          "dense_insert_4095_seconds": 0.001068002,
+          "dense_read_operations": 48200,
+          "dense_read_seconds": 0.001971367,
+          "peak_rss_kib": 66816,
+          "checksum": 1674288513460
+        },
+        {
+          "benchmark": "native piece table only; not editor or disk latency",
+          "input_bytes": 33554432,
+          "edit_pairs": 100000,
+          "seek_pairs": 100000,
+          "typed_characters": 500000,
+          "load_seconds": 0.02708116,
+          "edit_pair_microseconds": 2.40971,
+          "seek_pair_microseconds": 1.187608,
+          "typing_microseconds_per_character": 0.207532,
+          "stream_to_dev_null_seconds": 0.00388308,
+          "utf8_validation_seconds": 0.004132886,
+          "dense_insert_4095_seconds": 0.001066924,
+          "dense_read_operations": 48200,
+          "dense_read_seconds": 0.001898583,
+          "peak_rss_kib": 66816,
+          "checksum": 1674288513460
+        },
+        {
+          "benchmark": "native piece table only; not editor or disk latency",
+          "input_bytes": 33554432,
+          "edit_pairs": 100000,
+          "seek_pairs": 100000,
+          "typed_characters": 500000,
+          "load_seconds": 0.053644267,
+          "edit_pair_microseconds": 2.275081,
+          "seek_pair_microseconds": 1.183226,
+          "typing_microseconds_per_character": 0.159321,
+          "stream_to_dev_null_seconds": 0.003824614,
+          "utf8_validation_seconds": 0.012658474,
+          "dense_insert_4095_seconds": 0.000989617,
+          "dense_read_operations": 48200,
+          "dense_read_seconds": 0.001720741,
+          "peak_rss_kib": 66816,
+          "checksum": 1674288513460
+        }
+      ]
+    }
+  },
+  "limitations": [
+    "Same shared execution environment; timings vary with hardware and concurrent load.",
+    "These are native workloads; they exclude terminal-emulator, SSH/network, and general UI latency.",
+    "Ordinary LF line-start lookup was unchanged; the 4096-byte-line case was about 10% slower in these noisy wall-clock samples.",
+    "No claim of uniform speedup or comparison against another editor."
+  ]
+}

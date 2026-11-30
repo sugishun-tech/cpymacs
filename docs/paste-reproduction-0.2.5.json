@@ -1,0 +1,38 @@
+[
+  {
+    "version": "0.2.4",
+    "terminal_mode": "bracketed",
+    "fallback_used": false,
+    "sent_repr": "b\"if True:\\r\\tprint('ok')\\rprint('done')\\r\"",
+    "saved_repr": "b\"if True:\\r\\tprint('ok')\\rprint('done')\\r\"",
+    "saved_hex": "696620547275653a0d097072696e7428276f6b27290d7072696e742827646f6e6527290d",
+    "matches_linux_expected": false
+  },
+  {
+    "version": "0.2.4",
+    "terminal_mode": "unbracketed",
+    "fallback_used": false,
+    "sent_repr": "b\"if True:\\r\\tprint('ok')\\rprint('done')\\r\"",
+    "saved_repr": "b\"if True:\\n        print('ok')\\n        print('done')\\n        \"",
+    "saved_hex": "696620547275653a0a20202020202020207072696e7428276f6b27290a20202020202020207072696e742827646f6e6527290a2020202020202020",
+    "matches_linux_expected": false
+  },
+  {
+    "version": "working",
+    "terminal_mode": "bracketed",
+    "fallback_used": false,
+    "sent_repr": "b\"if True:\\r\\tprint('ok')\\rprint('done')\\r\"",
+    "saved_repr": "b\"if True:\\n\\tprint('ok')\\nprint('done')\\n\"",
+    "saved_hex": "696620547275653a0a097072696e7428276f6b27290a7072696e742827646f6e6527290a",
+    "matches_linux_expected": true
+  },
+  {
+    "version": "working",
+    "terminal_mode": "unbracketed",
+    "fallback_used": true,
+    "sent_repr": "b\"if True:\\r\\tprint('ok')\\rprint('done')\\r\"",
+    "saved_repr": "b\"if True:\\n\\tprint('ok')\\nprint('done')\\n\"",
+    "saved_hex": "696620547275653a0a097072696e7428276f6b27290a7072696e742827646f6e6527290a",
+    "matches_linux_expected": true
+  }
+]

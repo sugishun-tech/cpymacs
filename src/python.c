@@ -127,7 +127,9 @@ static PyObject *py_log(PyObject *self,PyObject *args) {
     if(!utf8_valid(s,(size_t)n))return error_result("Log must be UTF-8");Buffer *b=NULL;
     for(size_t i=0;i<active->buffer_count;i++)if(!strcmp(active->buffers[i]->name,name))b=active->buffers[i];
     if(in_hook && b==editor_buffer(active))return error_result("A hook cannot replace its active buffer with a diagnostic log");
+    if(b && (!b->diagnostic || b->path))return error_result("Diagnostic log name is already used by an editing buffer");
     if(!b)b=editor_new_buffer(active,name);if(!b)return error_result(active->message);
+    b->diagnostic=true;
     /* Diagnostic buffers are not editing targets and do not invoke change hooks. */
     text_free(&b->text);text_init(&b->text,s,(size_t)n);b->point=0;b->mark=0;b->mark_active=b->has_mark=false;
     for(size_t i=0;i<b->history_len;i++){free(b->history[i].added);free(b->history[i].removed);}b->history_pos=b->history_len=0;

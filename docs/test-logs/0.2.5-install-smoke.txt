@@ -1,0 +1,9 @@
+PASS version: cpymacs 0.2.5
+PASS --help version matches
+PASS installed prefix renamed and launched outside source tree
+PASS Python module resolved from relocated share/cpymacs/python
+PASS non-system libpython loads without LD_LIBRARY_PATH
+PASS installed executable terminal_paste -> save has LF and original TAB/UTF-8
+PASS installation has only cpymacs terminal executable
+PASS no X11/Xft/XCB dynamic dependencies
+stderr: ''

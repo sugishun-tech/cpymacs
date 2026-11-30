@@ -101,6 +101,7 @@ class EditorAPI:
         _native.save_file(str(path) if path is not None else None, force)
 
     def log(self, name: str, text: str) -> None:
+        """Replace a diagnostic buffer; refuse collisions with editing buffers."""
         _native.log(name, text)
 
     def load_plugin(self, module_name: str) -> None:

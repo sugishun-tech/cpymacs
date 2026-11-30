@@ -95,7 +95,7 @@ static void checkpoint_before_edit(Buffer *b,ColumnCache *cache,size_t at,size_t
         cache->point=at;cache->column=column;
     }
 }
-bool editor_replace(Editor *e,size_t at,size_t count,const char *s,size_t n) {
+static bool replace_text(Editor *e,size_t at,size_t count,const char *s,size_t n,bool notify) {
     Buffer *b=editor_buffer(e); size_t size=text_size(&b->text);
     if(b->readonly) { editor_message(e,"Buffer is read-only"); return false; }
     if(at>size || count>size-at || !text_boundary(&b->text,at) || !text_boundary(&b->text,at+count) || !utf8_valid(s,n)) { editor_message(e,"Invalid UTF-8 edit or byte boundary"); return false; }
@@ -117,7 +117,10 @@ bool editor_replace(Editor *e,size_t at,size_t count,const char *s,size_t n) {
     d->after_point=b->point; d->after_mark=b->mark;
     b->state=d->after_state; b->revision++; b->history_pos=b->history_len;
     b->mark_active=false; b->goal_valid=false;
-    plugins_event(e,"text_changed"); return true;
+    if(notify)plugins_event(e,"text_changed"); return true;
+}
+bool editor_replace(Editor *e,size_t at,size_t count,const char *s,size_t n) {
+    return replace_text(e,at,count,s,n,true);
 }
 bool editor_insert(Editor *e,const char *s,size_t n) {
     Buffer *b=editor_buffer(e);size_t at=b->point,removed=0;
@@ -129,7 +132,7 @@ bool editor_insert(Editor *e,const char *s,size_t n) {
     }
     return editor_replace(e,at,removed,s,n);
 }
-bool editor_set_text(Editor *e,const char *s,size_t n) {
+static bool set_text(Editor *e,const char *s,size_t n,bool notify) {
     Buffer *b=editor_buffer(e); size_t size=text_size(&b->text),head=0,tail=0;
     if(!utf8_valid(s,n)) { editor_message(e,"Text must be UTF-8 without NUL bytes"); return false; }
     /* Formatters commonly return almost unchanged large files. Compare in
@@ -150,7 +153,13 @@ bool editor_set_text(Editor *e,const char *s,size_t n) {
     }
     while(tail && ((unsigned char)s[n-tail]&0xc0)==0x80) tail--;
     if(head==size && head==n) return true;
-    return editor_replace(e,head,size-head-tail,s+head,n-head-tail);
+    return replace_text(e,head,size-head-tail,s+head,n-head-tail,notify);
+}
+bool editor_set_text(Editor *e,const char *s,size_t n) {
+    return set_text(e,s,n,true);
+}
+bool editor_set_text_deferred(Editor *e,const char *s,size_t n) {
+    return set_text(e,s,n,false);
 }
 static char *expand_path(const char *path) {
     if(path[0]=='~' && (path[1]=='/' || !path[1])) {

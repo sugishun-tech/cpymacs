@@ -15,6 +15,7 @@ typedef struct {
     size_t before_mark, after_mark;
     char *removed, *added;
     uint64_t group, before_state, after_state;
+    unsigned char before_eol, after_eol; /* 0=unchanged, 1=LF, 2=CRLF, 3=CR */
 } Edit;
 typedef struct {
     char *name, *keywords, *builtins;
@@ -34,6 +35,7 @@ typedef struct {
     Text text;
     size_t point, mark, goal;
     bool has_mark, mark_active, goal_valid, readonly, crlf, cr_only, bom;
+    bool diagnostic;
     SelectionOrigin selection_origin;
     uint64_t revision, state, saved_state;
     Edit *history;
@@ -110,6 +112,9 @@ bool editor_save(Editor *e,const char *path,bool force);
 bool editor_replace(Editor *e,size_t at,size_t count,const char *text,size_t length);
 void editor_relocate_panes(Editor *e,Buffer *b,size_t at,size_t removed,size_t added);
 bool editor_set_text(Editor *e,const char *text,size_t length);
+/* Internal transaction helper: caller finalizes metadata, then emits exactly
+ * one text_changed event when content actually changed. */
+bool editor_set_text_deferred(Editor *e,const char *text,size_t length);
 bool editor_command(Editor *e,const char *command,const char *arg,long count,bool explicit_count);
 bool editor_key(Editor *e,const char *key);
 void editor_finish_search(Editor *e,bool cancel);
@@ -125,6 +130,9 @@ size_t editor_column(Buffer *b,size_t point);
 size_t editor_at_column(Buffer *b,size_t line,size_t column);
 size_t editor_at_column_ex(Buffer *b,size_t line,size_t column,size_t *actual);
 bool editor_paste(Editor *e,const char *s);
+/* Terminal clipboard line endings are transport data: decode CR/LF/CRLF to
+ * the destination's EOL convention without changing indentation or tabs. */
+bool editor_terminal_paste(Editor *e,const char *s);
 size_t editor_find(Buffer *b,const char *needle,size_t start,bool backward);
 void editor_lex_invalidate(Buffer *b,size_t at);
 void editor_lex_destroy(Buffer *b);

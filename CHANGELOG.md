@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.5 - 2026-11-30
+
+- Decode terminal paste CR/LF/CRLF to the destination buffer's EOL convention, preventing CR-only PuTTY-style input from silently corrupting Unix configuration files. Preserve indentation, literal tabs, blank lines and trailing whitespace; raw file I/O and internal clipboard/kill-ring operations remain byte-exact.
+- Add explicit F8 paste capture for terminals without bracketed paste: F8 starts/commits, C-g cancels. Paste is one undoable insertion; stale destinations, invalid UTF-8 and oversized payloads are rejected atomically. Correct JSON-size accounting for newline/tab-heavy pastes.
+- Clear pending key/numeric prefixes after successful paste. Carry actual leading tabs and spaces when typing an indented newline.
+- Add `set-line-ending` to repair existing files explicitly, preserve cursor positions and final-newline presence, and undo/redo both conversion and future EOL preference. Finalize conversion metadata before invoking editing hooks.
+- Protect ordinary editing buffers and saved diagnostic buffers from same-name Python diagnostic logs overwriting their text and undo history.
+- Retain external runtime library search paths on installation so a non-system embedded Python remains loadable after relocating the installation prefix.
+- Speed up dense newline lookup with bounded vectorizable counting and block skipping; fold CRLF seam handling into the tree traversal. Replace repeated keyword/builtin list scans with an invalidated per-mode lookup table.
+- Add native scalar-oracle, PTY, configuration-file, clipboard, hook and diagnostic regressions, plus reproducible line-map and syntax benchmarks. See `REVIEW-ja.md` and the 0.2.5 verification records for measured scope and limitations.
+
 ## 0.2.4 - 2026-11-29
 
 - Make the native terminal frontend unconditional. Remove the X11 frontend, its build/dependency/test targets, GUI launcher routing, frontend-selection flags, font API/settings and text-scale commands. A positional `nox` is now a filename.

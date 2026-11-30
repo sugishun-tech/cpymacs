@@ -15,15 +15,66 @@ typedef struct {
     char *text;
     json_object *spans;
 } CachedLine;
-typedef struct { CachedLine line[LEX_CACHE_LINES]; } LexCache;
+typedef struct {
+    const char *text;
+    size_t length;
+    uint32_t hash;
+    int face;
+} Word;
+typedef struct {
+    CachedLine line[LEX_CACHE_LINES];
+    Word *words;
+    size_t word_capacity;
+} LexCache;
+static LexCache *lex_cache(Buffer *b) {
+    if(!b->lex_cache){b->lex_cache=xmalloc(sizeof(LexCache));memset(b->lex_cache,0,sizeof(LexCache));}
+    return b->lex_cache;
+}
 void editor_lex_destroy(Buffer *b) {
     LexCache *cache=b->lex_cache;if(!cache)return;
     for(size_t i=0;i<LEX_CACHE_LINES;i++){free(cache->line[i].text);if(cache->line[i].spans)json_object_put(cache->line[i].spans);}
-    free(cache);b->lex_cache=NULL;
+    free(cache->words);free(cache);b->lex_cache=NULL;
 }
-static bool has_word(const char *list,const char *word,size_t n) {
-    if(!list)return false;const char *p=list;
-    while(*p){while(*p==' ')p++;const char *a=p;while(*p && *p!=' ')p++;if((size_t)(p-a)==n && !memcmp(a,word,n))return true;}return false;
+static uint32_t word_hash(const char *s,size_t n) {
+    uint32_t hash=UINT32_C(2166136261);
+    for(size_t i=0;i<n;i++){hash^=(unsigned char)s[i];hash*=UINT32_C(16777619);}
+    return hash;
+}
+static size_t word_count(const char *list) {
+    size_t count=0;const char *p=list?list:"";
+    while(*p){while(*p==' ')p++;if(!*p)break;count++;while(*p && *p!=' ')p++;}
+    return count;
+}
+static void add_words(LexCache *cache,const char *list,int face) {
+    const char *p=list?list:"";size_t mask=cache->word_capacity-1;
+    while(*p){
+        while(*p==' ')p++;if(!*p)break;
+        const char *start=p;while(*p && *p!=' ')p++;size_t length=(size_t)(p-start);
+        uint32_t hash=word_hash(start,length);size_t slot=(size_t)hash&mask;
+        while(cache->words[slot].text){
+            Word *word=&cache->words[slot];
+            if(word->hash==hash && word->length==length && !memcmp(word->text,start,length))break;
+            slot=(slot+1)&mask;
+        }
+        /* Keywords are inserted first and retain precedence over builtins. */
+        if(!cache->words[slot].text)cache->words[slot]=(Word){start,length,hash,face};
+    }
+}
+static int word_face(Buffer *b,const char *text,size_t length) {
+    LexCache *cache=lex_cache(b);
+    if(!cache->words){
+        size_t count=word_count(b->syntax.keywords)+word_count(b->syntax.builtins),capacity=4;
+        while(capacity<count*2)capacity*=2;
+        cache->word_capacity=capacity;cache->words=xmalloc(capacity*sizeof(Word));memset(cache->words,0,capacity*sizeof(Word));
+        add_words(cache,b->syntax.keywords,CP_FACE_KEYWORD);add_words(cache,b->syntax.builtins,CP_FACE_BUILTIN);
+    }
+    uint32_t hash=word_hash(text,length);size_t mask=cache->word_capacity-1,slot=(size_t)hash&mask;
+    while(cache->words[slot].text){
+        Word *word=&cache->words[slot];
+        if(word->hash==hash && word->length==length && !memcmp(word->text,text,length))return word->face;
+        slot=(slot+1)&mask;
+    }
+    return 0;
 }
 static void span(json_object *a,size_t start,size_t end,int style) {
     if(!a || end<=start)return;json_object *s=json_object_new_array();
@@ -66,7 +117,7 @@ static unsigned scan(Buffer *b,const char *s,size_t n,unsigned state,json_object
             /* Off-screen lines need only the lexical state. Looking up every
                identifier in both word lists cannot affect that state. */
             if(!out)continue;
-            int style=has_word(b->syntax.keywords,s+start,i-start)?CP_FACE_KEYWORD:has_word(b->syntax.builtins,s+start,i-start)?CP_FACE_BUILTIN:0;
+            int style=word_face(b,s+start,i-start);
             if(declaration){style=declaration;declaration=0;}
             else if(kind==1){
                 if(i-start==3 && !memcmp(s+start,"def",3))declaration=CP_FACE_FUNCTION;
@@ -128,8 +179,7 @@ json_object *editor_line_spans(Buffer *b,size_t row,const char *line,size_t n) {
     unsigned state=state_at(b,row),end;json_object *a;
     CachedLine *cached=NULL;
     if(n<=LEX_CACHE_LINE_BYTES){
-        if(!b->lex_cache){b->lex_cache=xmalloc(sizeof(LexCache));memset(b->lex_cache,0,sizeof(LexCache));}
-        cached=&((LexCache *)b->lex_cache)->line[row%LEX_CACHE_LINES];
+        cached=&lex_cache(b)->line[row%LEX_CACHE_LINES];
     }
     char *owned=NULL;
     bool same=cached && cached->spans && cached->row==row && cached->state==state && cached->length==n;

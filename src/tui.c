@@ -34,11 +34,11 @@ typedef struct {
     Connection *connection;
     json_object *state, *clipboard, *painted_panes;
     int rows, cols;
-    bool done, failed, changed, menu, selecting, drag_pending, dragging, notice_presented, editor_mouse;
+    bool done, failed, changed, menu, selecting, drag_pending, dragging, notice_presented, editor_mouse, paste_active;
     int menu_x, menu_y, menu_hover, start_x, start_y, mouse_x, mouse_y, source_pane;
     int painted_cursor_x, painted_cursor_y, painted_menu_y;
     bool painted_body_cursor, painted_menu;
-    int64_t drag_start, drag_end, drag_revision;
+    int64_t drag_start, drag_end, drag_revision, paste_state;
     char notice[256],painted_hint[2048];
 } Terminal;
 
@@ -342,18 +342,18 @@ typedef struct {
     size_t start, length, capacity;
     char *paste_text;
     size_t paste_length, paste_capacity, paste_encoded;
-    bool paste, paste_rejected;
+    bool paste, capture, paste_rejected;
     int64_t escape_since;
     int escape_timeout;
 } Input;
-typedef enum { EVENT_KEY, EVENT_REQUEST, EVENT_MOUSE, EVENT_NOTICE } EventType;
+typedef enum { EVENT_KEY, EVENT_REQUEST, EVENT_MOUSE, EVENT_NOTICE, EVENT_PASTE_START } EventType;
 typedef struct {
     EventType type;
     char key[80];
     json_object *request;
     unsigned button;
     int x, y;
-    bool release;
+    bool release, paste_manual, paste_end;
     const char *notice;
 } InputEvent;
 static int64_t milliseconds(void) {
@@ -397,7 +397,12 @@ static size_t character_length(const unsigned char *s,size_t n,bool *invalid) {
 static bool append_paste(Input *input,const unsigned char *s,size_t n) {
     if(input->paste_rejected)return true;
     size_t encoded=0;
-    for(size_t i=0;i<n;i++)encoded+=s[i]<32?6:(s[i]=='"'||s[i]=='\\'||s[i]=='/'?2:1);
+    /* json-c uses two-byte escapes for ordinary line endings and tabs. The
+       former six-byte estimate rejected valid newline-dense pastes well below
+       the actual protocol limit. Other control bytes use \\u00xx. */
+    for(size_t i=0;i<n;i++)encoded+=s[i]<32?
+        (s[i]=='\b'||s[i]=='\f'||s[i]=='\n'||s[i]=='\r'||s[i]=='\t'?2:6):
+        (s[i]=='"'||s[i]=='\\'||s[i]=='/'?2:1);
     if(encoded>CP_MAX_FRAME-4096-input->paste_encoded){input->paste_rejected=true;return true;}
     input->paste_encoded+=encoded;
     size_t needed=input->paste_length+n+1;
@@ -409,6 +414,52 @@ static bool append_paste(Input *input,const unsigned char *s,size_t n) {
     }
     memcpy(input->paste_text+input->paste_length,s,n);input->paste_length+=n;
     input->paste_text[input->paste_length]=0;return true;
+}
+static void finish_paste(Input *input,InputEvent *event,bool cancel) {
+    input->paste=input->capture=false;event->paste_end=true;
+    if(cancel){event->type=EVENT_NOTICE;event->notice="Paste cancelled";}
+    else if(input->paste_rejected) {
+        event->type=EVENT_NOTICE;event->notice="Paste cancelled: payload exceeds the protocol limit or memory is exhausted";
+    } else if(!utf8_valid(input->paste_text?input->paste_text:"",input->paste_length)) {
+        event->type=EVENT_NOTICE;event->notice="Paste cancelled: clipboard text must be UTF-8 without NUL bytes";
+    } else {
+        event->type=EVENT_REQUEST;event->request=request_new("terminal_paste");
+        json_object_object_add(event->request,"text",json_object_new_string_len(input->paste_text?input->paste_text:"",(int)input->paste_length));
+    }
+    input->paste_length=input->paste_encoded=0;input->paste_rejected=false;
+}
+/* Literal capture is explicit: a fast typist and an unbracketed paste can send
+ * identical bytes, so timing heuristics cannot safely distinguish them. F8
+ * opens/closes capture and C-g cancels; everything else is collected without
+ * dispatching editor commands. Bracketed sub-pastes remain completely literal.
+ * Only recognized terminal mouse reports are ignored outside their brackets. */
+static bool capture_event(Input *input,InputEvent *event) {
+    const unsigned char *s=input->bytes+input->start;size_t n=input->length;
+    size_t take=0;
+    while(take<n && s[take]!=27 && s[take]!=7)take++;
+    if(take){if(!append_paste(input,s,take))input->paste_rejected=true;consume(input,take);return false;}
+    if(s[0]==7){consume(input,1);finish_paste(input,event,true);return true;}
+    static const char *const markers[]={"\033[19~","\033[200~","\033[201~"};
+    for(size_t i=0;i<sizeof markers/sizeof *markers;i++) {
+        size_t width=strlen(markers[i]),prefix=n<width?n:width;
+        if(memcmp(s,markers[i],prefix))continue;
+        if(n<width)return false;
+        consume(input,width);
+        if(i==0){finish_paste(input,event,false);return true;}
+        if(i==1)input->paste=true;
+        return false;
+    }
+    if(n>=3 && s[1]=='[' && (s[2]=='<' || s[2]=='M')) {
+        if(s[2]=='M') {
+            if(n<6)return false;
+            consume(input,6);return false;
+        }
+        size_t end=3;
+        while(end<n && end<64 && (s[end]==';' || (s[end]>='0' && s[end]<='9')))end++;
+        if(end==n && end<64)return false;
+        if(end<n && (s[end]=='M' || s[end]=='m')){consume(input,end+1);return false;}
+    }
+    if(!append_paste(input,s,1))input->paste_rejected=true;consume(input,1);return false;
 }
 static void sequence_key(const char *seq,char *key) {
     const char *mapped=NULL;
@@ -468,15 +519,14 @@ static bool next_event(Input *input,InputEvent *event) {
             consume(input,take+(end?6:0));
             if(!end)continue;
             input->paste=false;
-            if(input->paste_rejected) {
-                event->type=EVENT_NOTICE;event->notice="Paste cancelled: payload exceeds the protocol limit or memory is exhausted";
-            } else if(!utf8_valid(input->paste_text?input->paste_text:"",input->paste_length)) {
-                event->type=EVENT_NOTICE;event->notice="Paste cancelled: clipboard text must be UTF-8 without NUL bytes";
-            } else {
-                event->type=EVENT_REQUEST;event->request=request_new("insert");
-                json_object_object_add(event->request,"text",json_object_new_string_len(input->paste_text?input->paste_text:"",(int)input->paste_length));
-            }
-            input->paste_length=input->paste_encoded=0;input->paste_rejected=false;return true;
+            if(input->capture)continue;
+            finish_paste(input,event,false);return true;
+        }
+        if(input->capture) {
+            size_t before=input->length;
+            if(capture_event(input,event))return true;
+            if(before==input->length)return false;
+            continue;
         }
         event->type=EVENT_KEY;
         if(s[0]==27) {
@@ -499,8 +549,10 @@ static bool next_event(Input *input,InputEvent *event) {
                     event->release=(event->button&3)==3;consume(input,6);return true;
                 }
                 char seq[65];size_t length=end-1;memcpy(seq,s+2,length);seq[length]=0;consume(input,end+1);
-                if(!strcmp(seq,"200~")) {
-                    input->paste=true;input->paste_length=input->paste_encoded=0;input->paste_rejected=false;continue;
+                if(!strcmp(seq,"200~") || !strcmp(seq,"19~")) {
+                    input->capture=!strcmp(seq,"19~");input->paste=!input->capture;
+                    input->paste_length=input->paste_encoded=0;input->paste_rejected=false;
+                    event->type=EVENT_PASTE_START;event->paste_manual=input->capture;return true;
                 }
                 if(s[1]=='[' && seq[0]=='<') {
                     unsigned button,x,y;char final;int consumed=0;
@@ -680,6 +732,23 @@ static void flush_keys(Terminal *terminal,json_object **keys) {
     json_object *request=request_new("keys");json_object_object_add(request,"keys",*keys);*keys=NULL;issue(terminal,request);
 }
 static void dispatch(Terminal *terminal,InputEvent *event,json_object **keys) {
+    if(event->type==EVENT_PASTE_START) {
+        flush_keys(terminal,keys);if(terminal->done)return;
+        terminal->paste_active=true;terminal->paste_state=json_int(terminal->state,"state_id",-1);
+        terminal->menu=terminal->selecting=terminal->drag_pending=terminal->dragging=false;
+        if(terminal->editor_mouse){fputs("\033[?1002l\033[?1006l",stdout);fflush(stdout);}
+        terminal->notice_presented=false;
+        snprintf(terminal->notice,sizeof terminal->notice,"%s",event->paste_manual?
+            "Paste capture: paste text, then F8 to insert; C-g cancels":"Receiving paste...");
+        terminal->changed=true;return;
+    }
+    if(event->paste_end && terminal->paste_active) {
+        if(event->request)json_set_int(event->request,"expected_state_id",terminal->paste_state);
+        terminal->paste_active=false;
+        if(terminal->editor_mouse){fputs("\033[?1002h\033[?1006h",stdout);fflush(stdout);}
+        /* A short paste can start and finish before its notice was painted. */
+        terminal->notice[0]=0;terminal->notice_presented=false;terminal->changed=true;
+    }
     if(event->type==EVENT_MOUSE && !terminal->editor_mouse)return;
     if(event->type==EVENT_KEY && terminal->drag_pending &&
        (!strcmp(event->key,"ESC") || !strcmp(event->key,"C-g"))) {

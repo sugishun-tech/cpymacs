@@ -1,29 +1,27 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="0.2.4 verification record"><title>Verification record | cpymacs</title><link rel="stylesheet" href="style.css"></head>
-<body><a class="skip" href="#content">Skip to content</a><header><a class="brand" href="index.html">cpymacs</a><span class="version">0.2.4 / experimental</span><p>C editing engine. Python customization. Terminal frontend.</p></header>
-<div class="layout"><nav aria-label="Documentation"><a href="index.html">Overview</a><a href="getting-started.html">Getting started</a><a href="terminal-colors.html">Terminal colours</a><a href="architecture.html">Architecture</a><a href="commands.html">Commands</a><a href="api.html">Python API</a><a href="plugins.html">Plugins and modes</a><a href="migration.html">Emacs configuration port</a><a href="protocol.html">Client protocol</a><a href="compatibility.html">Compatibility</a><a href="performance.html">Performance</a><a href="verification.html" aria-current="page">Verification</a><a href="safety.html">Safety</a></nav><main id="content"><h1>0.2.4 verification record</h1>
-<p>Recorded November 29, 2026. Release and AddressSanitizer/UndefinedBehaviorSanitizer builds pass all 14 CTest groups. Each build runs 211 Python cases: 209 pass and two socket-dependent cases are explicitly skipped. Native text, terminal palette and backend-framing tests also pass, together with documentation validation.</p>
-<p>See <a href="verification-0.2.4.json">the machine-readable record</a>, <a href="test-logs/0.2.4-release-ctest.txt">Release log</a>, <a href="test-logs/0.2.4-sanitized-ctest.txt">ASan/UBSan log</a> and <a href="test-logs/0.2.4-install-smoke.txt">installed-prefix relocation check</a>.</p>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="0.2.5 verification record"><title>Verification record | cpymacs</title><link rel="stylesheet" href="style.css"></head>
+<body><a class="skip" href="#content">Skip to content</a><header><a class="brand" href="index.html">cpymacs</a><span class="version">0.2.5 / experimental</span><p>C editing engine. Python customization. Terminal frontend.</p></header>
+<div class="layout"><nav aria-label="Documentation"><a href="index.html">Overview</a><a href="getting-started.html">Getting started</a><a href="terminal-colors.html">Terminal colours</a><a href="architecture.html">Architecture</a><a href="commands.html">Commands</a><a href="api.html">Python API</a><a href="plugins.html">Plugins and modes</a><a href="migration.html">Emacs configuration port</a><a href="protocol.html">Client protocol</a><a href="compatibility.html">Compatibility</a><a href="performance.html">Performance</a><a href="verification.html" aria-current="page">Verification</a><a href="safety.html">Safety</a></nav><main id="content"><h1>0.2.5 verification record</h1>
+<p>Recorded November 30, 2026. Release/LTO and AddressSanitizer/UndefinedBehaviorSanitizer builds pass all 15 CTest groups. Each runs 243 Python cases: 240 pass and three socket-dependent cases are explicitly skipped. Native text, terminal palette and backend-framing tests also pass, together with documentation validation.</p>
+<p><a href="verification-0.2.5.json">Machine-readable record</a>; <a href="test-logs/0.2.5-release-ctest.txt">Release log</a>; <a href="test-logs/0.2.5-sanitized-ctest.txt">ASan/UBSan log</a>; <a href="test-logs/0.2.5-install-smoke.txt">installation check</a>; <a href="paste-reproduction-0.2.5.json">baseline/current saved-byte paste reproduction</a>.</p>
 <h2>Covered behavior</h2><ul>
-<li>Default terminal startup with display environment variables set; ordinary <code>nox</code> filenames; removed options; non-TTY startup and config isolation; conflicting backend options.</li>
-<li>UTF-8, mixed CR/LF/CRLF, BOM, empty files, zero-stat pseudo-files and byte-exact save roundtrips.</li>
-<li>60,000 randomized text edits, 660,000 text-property checks, 6,000 large-buffer edits, 50,000 continuous inserts and 24,000 randomized forward/backward search comparisons.</li>
-<li>Cross-piece repeated-prefix search, Unicode movement across 4 KiB boundaries, viewport clipping and selection models.</li>
-<li>PTY colour, search, paste, mouse, resize and signal-restoration tests; runtime theme changes with unchanged text and cursor.</li>
-<li>Key-batch validation, macro failure/redefinition, history exhaustion and Python callback behavior.</li>
-<li>Strict parser recovery after malformed Unicode escapes; complete and maximum-size pipelined frames; queued requests after quit; half-closed socketpair clients retaining replies; idle/partial-frame backend signal termination.</li>
+<li>Real PTY bracketed paste and F8 capture, fragmented markers/UTF-8, CR/LF/CRLF decoding, original tabs/whitespace, cancellation and stale-destination rejection.</li>
+<li>Python, INI and Makefile paste/save byte comparisons; invalid and oversized atomic rejection; 3 MiB tab-heavy input.</li>
+<li>Raw internal clipboard/kill-ring and file roundtrips, mixed EOLs, BOM, empty files and missing/final newlines.</li>
+<li>Typed tab indentation, pending key/numeric-prefix reset, explicit EOL conversion and undo/redo with editing hooks and split-pane positions.</li>
+<li>Python diagnostic log collisions and syntax keyword precedence, Unicode, large word sets and mode invalidation.</li>
+<li>60,000 randomized edits, 660,000 existing text-property checks, 6,000 large-buffer edits, 50,000 continuous inserts and 24,000 randomized searches.</li>
+<li>39 additional dense/sparse EOL maps, 6,240 scalar-oracle probes, 4 KiB boundaries and exact raw write-back.</li>
+<li>Existing rendering, search UI, mouse, resize, signals, protocol framing, parser, macro, Python and storage regressions.</li>
 </ul>
-<h2>Installation</h2><p>The installation prefix was renamed, then the installed executable was launched outside the source tree with Python path overrides removed. The Python module loaded from the relocated <code>share/cpymacs/python</code>. The binary reports 0.2.4 and has no X11/Xft/XCB dependencies. The installation contains a single terminal editor executable.</p>
-<h2>Environment limits</h2><p>The host forbids creating AF_UNIX listening sockets. Persistent-server attachment and connected-terminal colour tests are therefore skipped. Standalone socketpair communication and peer framing/drain helpers are exercised. A physical terminal emulator, Windows PuTTY binary and physical Japanese IME integration were not exercised.</p>
-<p>LeakSanitizer cannot operate under this environment’s ptrace restrictions. ASan and UBSan run with <code>ASAN_OPTIONS=detect_leaks=0:halt_on_error=1</code> and <code>UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1</code>. This checks memory accesses and undefined behavior; it does not establish leak freedom or absence of every possible bug.</p>
+<h2>Installation</h2><p>Renamed the installed prefix and launched outside the source tree with Python path and dynamic-library overrides removed. The bundled module resolves from the relocated share directory, non-system libpython remains discoverable, terminal paste saves the expected LF/TAB/UTF-8 bytes, and both --version and --help report 0.2.5. The installation contains only the terminal cpymacs executable, without X11/Xft/XCB dependencies.</p>
+<h2>Environment limits</h2><p>This host forbids AF_UNIX listening sockets. Shared-server attachment, connected-terminal colours and another client's mid-paste destination changes are skipped. Standalone socketpairs, framing and destination-state validation are exercised independently. Windows PuTTY and physical Japanese IME interaction were not run; PTY tests send compatible input sequences.</p>
+<p>ASan and UBSan run with <code>ASAN_OPTIONS=detect_leaks=0:halt_on_error=1</code> and <code>UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1</code>. LeakSanitizer is disabled. The result covers memory-access and undefined-behavior checks in the exercised cases, not a proof of leak freedom or absence of all bugs.</p>
 <h2>Reproduce</h2><pre><code>ctest --test-dir build --output-on-failure
-cmake -S . -B build-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug \
-  -DCPYMACS_SANITIZERS=ON -DCPYMACS_LTO=OFF
+cmake -S . -B build-asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCPYMACS_SANITIZERS=ON
 cmake --build build-asan -j
-ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 \
-UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
-  ctest --test-dir build-asan --output-on-failure
-python tests/check_docs.py</code></pre>
-<p>Earlier version records remain historical evidence: <a href="verification-0.2.3.json">0.2.3</a>, <a href="verification-0.2.2.json">0.2.2</a> and <a href="verification-0.2.1.json">0.2.1</a>.</p>
+ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 ctest --test-dir build-asan --output-on-failure
+python3 tests/check_docs.py</code></pre>
+<p>Historical records: <a href="verification-0.2.4.json">0.2.4</a>, <a href="verification-0.2.3.json">0.2.3</a>, <a href="verification-0.2.2.json">0.2.2</a>.</p>
 </main></div>
-<footer>cpymacs 0.2.4 · MIT-licensed editor implementation · Updated November 29, 2026.<br>GNU Emacs is a separate project. Basic face colors follow cyberpunk-theme 1.22; complete Emacs compatibility is not claimed.</footer></body></html>
+<footer>cpymacs 0.2.5 · MIT-licensed editor implementation · Updated November 30, 2026.<br>GNU Emacs is a separate project. Basic face colors follow cyberpunk-theme 1.22; complete Emacs compatibility is not claimed.</footer></body></html>

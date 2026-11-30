@@ -194,16 +194,17 @@ class TerminalInputTests(unittest.TestCase):
         self.sgr(32, x, y)
         self.sgr(0, x, y, release=True)
 
-    def test_literal_paste_keeps_every_supported_byte(self):
+    def test_terminal_paste_preserves_whitespace_and_normalizes_newlines(self):
         payload = "    if True:\r\n\t日本語  \n\n x\rZ\n\tend  ".encode()
+        expected = payload.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
         self.paste(payload)
-        until(lambda: self.text().encode() == payload)
+        until(lambda: self.text().encode() == expected)
         self.request("save")
-        self.assertEqual((self.directory / "test.py").read_bytes(), payload)
+        self.assertEqual((self.directory / "test.py").read_bytes(), expected)
         self.request("command", name="undo")
         self.assertEqual(self.text(), "")
 
-    def test_putty_cr_only_paste_preserves_bytes_and_displays_lines(self):
+    def test_putty_cr_only_paste_saves_linux_newlines_and_displays_lines(self):
         # PuTTY normalizes clipboard newlines to CR before transmitting paste.
         # Reuse the terminal interpreter already used by the palette tests.
         saved_arguments = sys.argv[:]
@@ -213,10 +214,11 @@ class TerminalInputTests(unittest.TestCase):
         finally:
             sys.argv = saved_arguments
         payload = b"one\r\ttwo\r\rthree"
+        expected = payload.replace(b"\r", b"\n")
         self.paste(payload)
-        until(lambda: self.text().encode() == payload)
+        until(lambda: self.text().encode() == expected)
         self.request("save")
-        self.assertEqual((self.directory / "test.py").read_bytes(), payload)
+        self.assertEqual((self.directory / "test.py").read_bytes(), expected)
         def rendered_as_lines():
             screen = TerminalModel().feed(bytes(self.output))
             return (screen.row_text(0).rstrip() == "one" and
@@ -225,6 +227,98 @@ class TerminalInputTests(unittest.TestCase):
                     screen.row_text(3).rstrip() == "three")
         until(rendered_as_lines)
         self.assertNotIn(b"^M", self.output)
+
+    def test_pasted_python_and_config_keep_tabs_indent_and_blank_lines(self):
+        for name, payload in (
+            ("config.ini", b"\r\n[Service]\rExecStart=/bin/true\r\n\r\n  value = one  \r"),
+            ("code.py", b"if True:\r\n\tprint('ok')\r\n\r\nprint('done')\r\n"),
+            ("Makefile", b"all:\r\n\tprintf 'ok\\n'\r\n\r\n"),
+        ):
+            with self.subTest(name=name):
+                target = self.directory / name
+                self.request("open", path=str(target))
+                self.paste(payload)
+                expected = payload.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+                until(lambda: self.text().encode() == expected)
+                self.request("save")
+                self.assertEqual(target.read_bytes(), expected)
+                if name.endswith(".py"):
+                    compile(expected, name, "exec")
+
+    def test_terminal_paste_uses_existing_file_line_ending(self):
+        for ending in (b"\r\n", b"\r"):
+            with self.subTest(ending=ending):
+                target = self.directory / ("windows.ini" if ending == b"\r\n" else "legacy.ini")
+                original = b"[Section]" + ending
+                target.write_bytes(original)
+                self.request("open", path=str(target))
+                self.request("point", byte=len(original))
+                payload = b"\tfirst=1\n\n  second=2\rthird=3\r\n"
+                expected = original + payload.replace(b"\r\n", b"\n").replace(b"\r", b"\n").replace(b"\n", ending)
+                self.paste(payload)
+                until(lambda: self.text().encode() == expected)
+                self.request("save")
+                self.assertEqual(target.read_bytes(), expected)
+
+    def test_f8_capture_handles_unbracketed_paste_atomically(self):
+        self.seed("    original", point=12)
+        payload = "\r\n\t日本語\r\r  literal\t \r".encode()
+        self.write(b"\x1b[19~" + payload[:10])
+        until(lambda: b"Paste capture:" in self.output)
+        self.assertEqual(self.observed_text(), "    original")
+        self.write(payload[10:] + b"\x1b[19~")
+        expected = "    original" + payload.decode().replace("\r\n", "\n").replace("\r", "\n")
+        until(lambda: self.text() == expected)
+        self.request("save")
+        self.assertEqual((self.directory / "test.py").read_bytes(), expected.encode())
+        self.request("command", name="undo")
+        self.assertEqual(self.text(), "    original")
+
+    def test_f8_capture_cancels_without_applying_partial_text(self):
+        self.seed("original", point=8)
+        self.write(b"\x1b[19~discard\r\tall\x07X")
+        until(lambda: self.text() == "originalX")
+        self.assertIn(b"Paste cancelled", self.output)
+
+    def test_f8_capture_does_not_execute_clipboard_control_keys(self):
+        payload = b"\x18\x03\x18\x13\x7f\x01\x1b[31m\r\tZ"
+        self.write(b"\x1b[19~" + payload + b"\x1b[19~")
+        until(lambda: self.text().encode() == payload.replace(b"\r", b"\n"))
+        self.assertIsNone(self.terminal.poll())
+        self.assertFalse((self.directory / "test.py").exists())
+
+    def test_f8_capture_handles_fragmented_brackets_and_mouse_reports(self):
+        self.seed("before", point=6)
+        self.write(b"\x1b[19~one\r\x1b[<0;1;1M\x1b[<0;1;1m\x1b[")
+        time.sleep(0.08)
+        self.write(b"200~two\r\x07\x1b[19~\x1b[20")
+        time.sleep(0.08)
+        self.write(b"1~three\x1b[19")
+        time.sleep(0.08)
+        self.assertEqual(self.observed_text(), "before")
+        self.write(b"~")
+        expected = "beforeone\ntwo\n\x07\x1b[19~three"
+        until(lambda: self.text() == expected)
+
+    def test_empty_f8_capture_does_not_remove_selection(self):
+        self.seed("unchanged")
+        self.select(1, 4)
+        until(lambda: self.request("selection")["result"] == "nch")
+        self.write(b"\x1b[19~\x1b[19~")
+        self.assertEqual(self.text(), "unchanged")
+
+    def test_paste_guard_cancels_after_destination_state_changes(self):
+        # This exercises the frontend/backend guard even on hosts that forbid
+        # AF_UNIX listening sockets. A resized state is conservatively treated
+        # as changed, just like a concurrent client's edit or cursor move.
+        self.seed("original", point=8)
+        self.write(b"\x1b[19~uncommitted\r\ttext")
+        until(lambda: b"Paste capture:" in self.output)
+        fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
+        until(lambda: b"\x1b[30;1H" in self.output)
+        self.write(b"\x1b[19~")
+        until(lambda: b"destination changed" in self.output)
+        self.assertEqual(self.text(), "original")
 
     def test_fragmented_sequences_and_utf8_survive_slow_ssh_packets(self):
         self.seed("abc", point=2)
@@ -267,6 +361,15 @@ class TerminalInputTests(unittest.TestCase):
         self.write(b"X")
         until(lambda: self.text() == "X", timeout=15)
         self.assertIn(b"Paste cancelled", self.output)
+
+    def test_large_tab_paste_uses_actual_json_escape_size(self):
+        # Tabs occupy two JSON bytes, not six. This fits well below 16 MiB but
+        # the old conservative estimate wrongly discarded the whole paste.
+        payload = b"\t" * (3 * 1024 * 1024)
+        self.paste(payload)
+        self.request("save")
+        self.assertEqual((self.directory / "test.py").read_bytes(), payload)
+        self.assertNotIn(b"Paste cancelled", self.output)
 
     def test_sgr_selection_move_copy_and_context_clipboard(self):
         self.seed("abcdef\nsecond\n")

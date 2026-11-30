@@ -1,0 +1,60 @@
+{
+  "version": "0.2.5",
+  "baseline": "0.2.4",
+  "date": "2026-11-30",
+  "compiler": "cc (Debian 14.2.0-19) 14.2.0",
+  "python": "Python 3.12.14",
+  "json_c": "0.18",
+  "builds": {
+    "release": {
+      "ctest_groups_passed": 15,
+      "python_cases": 243,
+      "python_passed": 240,
+      "python_skipped": 3,
+      "log": "test-logs/0.2.5-release-ctest.txt"
+    },
+    "sanitized": {
+      "ctest_groups_passed": 15,
+      "python_cases": 243,
+      "python_passed": 240,
+      "python_skipped": 3,
+      "log": "test-logs/0.2.5-sanitized-ctest.txt"
+    }
+  },
+  "sanitizer_options": {
+    "ASAN_OPTIONS": "detect_leaks=0:halt_on_error=1",
+    "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1"
+  },
+  "installation": {
+    "result": "pass",
+    "version": "0.2.5",
+    "relocated_prefix": true,
+    "non_system_python_without_ld_library_path": true,
+    "byte_verified_terminal_paste_save": true,
+    "terminal_only": true
+  },
+  "coverage": [
+    "Terminal CR/LF/CRLF normalization and literal internal clipboard roundtrips",
+    "PTY fragmented paste markers/UTF-8, F8 capture, cancellation, control data, invalid/oversized atomic rejection",
+    "Python, INI and Makefile paste saved-byte checks",
+    "Whitespace and missing/final newline, BOM and mixed file EOL preservation",
+    "Typed indentation tabs and whitespace",
+    "Explicit EOL conversion undo/redo, Python editing hooks and split-pane cursor positions",
+    "Diagnostic log collision protects file-backed and unsaved editing buffers",
+    "60,000 randomized text edits; 660,000 existing text property checks",
+    "6,000 large-buffer edits, 50,000 continuous inserts and 24,000 randomized search comparisons",
+    "39 additional dense/sparse line-map cases and 6,240 scalar-oracle probes",
+    "Existing search UI, formatting, protocols, storage, colors, rendering and installation checks"
+  ],
+  "limits": [
+    "Three Python tests require AF_UNIX listening sockets, which this runtime disallows. Socketpair paths and destination-state guards are tested independently.",
+    "Real Windows PuTTY and physical IME interaction were not executed; tests use real PTYs with compatible input sequences.",
+    "LeakSanitizer disabled; AddressSanitizer and UndefinedBehaviorSanitizer enabled.",
+    "Native terminal selection copies rendered cells; internal selection copies stored bytes."
+  ],
+  "documentation": {
+    "pages": 13,
+    "local_links_and_fragments": 232,
+    "log": "test-logs/0.2.5-docs.txt"
+  }
+}

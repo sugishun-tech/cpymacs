@@ -101,6 +101,67 @@ class RenderProtocolTests(unittest.TestCase):
         self.req('yank_external',text='X',pane=0,line=0,column=8,expected_state_id=token,ok=False)
         self.assertEqual(self.text(),'left right');self.assertEqual(self.pane['point'],point)
 
+    def test_paste_finishes_pending_key_and_numeric_prefixes(self):
+        self.req('key',key='C-x')
+        self.req('insert',text='pasted')
+        self.assertEqual(self.state['prefix'],'')
+        self.req('key',key='C-s')
+        self.assertTrue(self.state['search']['active'])
+        self.req('key',key='C-g')
+        self.req('keys',keys=['C-u','9'])
+        self.req('clipboard_paste',text=' text')
+        self.req('key',key='x')
+        self.assertEqual(self.text(),'pasted textx')
+
+    def test_empty_rejected_and_readonly_paste_keep_pending_prefix(self):
+        self.req('key',key='C-x')
+        self.req('insert',text='')
+        self.assertEqual(self.state['prefix'],'C-x')
+        self.req('insert',text='bad\0text',ok=False)
+        self.req('snapshot')
+        self.assertEqual(self.state['prefix'],'C-x')
+        self.assertEqual(self.text(),'')
+        self.req('key',key='C-g')
+        self.req('command',name='toggle-read-only')
+        self.req('key',key='C-x')
+        self.req('insert',text='must fail',ok=False)
+        self.assertEqual(self.state['prefix'],'C-x')
+        self.assertEqual(self.text(),'')
+
+    def test_internal_clipboard_keeps_mixed_eols_and_whitespace_exactly(self):
+        original='\t[section]\r\n  key = 日本  \n\r\n\tvalue\rtail\t'
+        self.set(original)
+        self.req('command',name='mark-whole-buffer')
+        copied=self.req('clipboard_copy')['result']
+        self.assertEqual(copied,original)
+        cut=self.req('clipboard_cut')['result']
+        self.assertEqual(cut,original)
+        self.assertEqual(self.text(),'')
+        self.req('clipboard_paste',text=cut)
+        self.assertEqual(self.text(),original)
+        self.req('command',name='undo')
+        self.assertEqual(self.text(),'')
+        self.req('command',name='redo')
+        self.assertEqual(self.text(),original)
+
+    def test_terminal_paste_uses_line_endings_without_rewriting_internal_copy(self):
+        source='\t[Unit]\r\n  Description=日本\r\n\r\n[Service]\rExecStart=/bin/true\r'
+        expected='\t[Unit]\n  Description=日本\n\n[Service]\nExecStart=/bin/true\n'
+        self.req('terminal_paste',text=source)
+        self.assertEqual(self.text(),expected)
+        self.req('command',name='undo')
+        self.assertEqual(self.text(),'')
+        self.req('insert',text=source)
+        self.assertEqual(self.text(),source)
+        self.req('command',name='mark-whole-buffer')
+        self.assertEqual(self.req('clipboard_copy')['result'],source)
+
+    def test_stale_terminal_paste_cannot_replace_newer_work(self):
+        token=self.state['state_id']
+        self.req('insert',text='newer work',no_snapshot=True)
+        self.req('terminal_paste',text='stale\rclip',expected_state_id=token,ok=False)
+        self.assertEqual(self.text(),'newer work')
+
     def test_final_empty_line_and_crlf_have_no_phantom_characters(self):
         self.set('ab\r\ncd\n')
         self.assertEqual([x['text'] for x in self.pane['lines'][:3]],['ab','cd',''])

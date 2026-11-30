@@ -1,27 +1,26 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="0.2.4 performance measurements"><title>Performance measurements | cpymacs</title><link rel="stylesheet" href="style.css"></head>
-<body><a class="skip" href="#content">Skip to content</a><header><a class="brand" href="index.html">cpymacs</a><span class="version">0.2.4 / experimental</span><p>C editing engine. Python customization. Terminal frontend.</p></header>
-<div class="layout"><nav aria-label="Documentation"><a href="index.html">Overview</a><a href="getting-started.html">Getting started</a><a href="terminal-colors.html">Terminal colours</a><a href="architecture.html">Architecture</a><a href="commands.html">Commands</a><a href="api.html">Python API</a><a href="plugins.html">Plugins and modes</a><a href="migration.html">Emacs configuration port</a><a href="protocol.html">Client protocol</a><a href="compatibility.html">Compatibility</a><a href="performance.html" aria-current="page">Performance</a><a href="verification.html">Verification</a><a href="safety.html">Safety</a></nav><main id="content"><h1>0.2.4 performance measurements</h1>
-<p>Compared with the supplied 0.2.3 source on the same machine. Each workload uses identical harness code, each version’s own headers and implementation, and seven alternating before/after runs. The table shows medians. All individual samples and toolchain details are in <a href="performance-0.2.4.json">performance-0.2.4.json</a>.</p>
-<table><thead><tr><th>Workload</th><th>0.2.3</th><th>0.2.4</th><th>Ratio</th></tr></thead><tbody>
-<tr><td>Repeated-prefix forward misses, 8 MiB × 12</td><td>169.34 ms</td><td>1.36 ms</td><td>124.15×</td></tr>
-<tr><td>Repeated-prefix backward misses, 8 MiB × 12</td><td>183.05 ms</td><td>1.66 ms</td><td>110.01×</td></tr>
-<tr><td>Ordinary backward misses, 8 MiB × 12</td><td>7.76 ms</td><td>1.63 ms</td><td>4.75×</td></tr>
-<tr><td>1 MiB ASCII word, 12 forward/back pairs</td><td>879.09 ms</td><td>61.23 ms</td><td>14.36×</td></tr>
-<tr><td>100,000-character movement, 24 forward/back pairs</td><td>57.87 ms</td><td>7.09 ms</td><td>8.16×</td></tr>
-<tr><td>Plain terminal painting, 3,000 frames, 50×160</td><td>50.03 ms</td><td>34.67 ms</td><td>1.44×</td></tr>
-<tr><td>Syntax-coloured terminal painting, same geometry</td><td>186.31 ms</td><td>153.61 ms</td><td>1.21×</td></tr>
-<tr><td>64 MiB file open through the backend protocol</td><td>115.69 ms</td><td>82.27 ms</td><td>1.41×</td></tr>
-<tr><td>64 MiB native open: process peak RSS</td><td>137,600 KiB</td><td>72,064 KiB</td><td>47.6% lower</td></tr>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="0.2.5 performance measurements"><title>Performance measurements | cpymacs</title><link rel="stylesheet" href="style.css"></head>
+<body><a class="skip" href="#content">Skip to content</a><header><a class="brand" href="index.html">cpymacs</a><span class="version">0.2.5 / experimental</span><p>C editing engine. Python customization. Terminal frontend.</p></header>
+<div class="layout"><nav aria-label="Documentation"><a href="index.html">Overview</a><a href="getting-started.html">Getting started</a><a href="terminal-colors.html">Terminal colours</a><a href="architecture.html">Architecture</a><a href="commands.html">Commands</a><a href="api.html">Python API</a><a href="plugins.html">Plugins and modes</a><a href="migration.html">Emacs configuration port</a><a href="protocol.html">Client protocol</a><a href="compatibility.html">Compatibility</a><a href="performance.html" aria-current="page">Performance</a><a href="verification.html">Verification</a><a href="safety.html">Safety</a></nav><main id="content"><h1>0.2.5 performance measurements</h1>
+<p>Compared with the supplied 0.2.4 source using the same harness against each version's own headers and implementation. Full samples and conditions: <a href="performance-0.2.5.json">performance-0.2.5.json</a>.</p>
+<table><thead><tr><th>Workload</th><th>0.2.4</th><th>0.2.5</th><th>Ratio</th></tr></thead><tbody>
+<tr><td>LF, 80 bytes/line: position to line</td><td>175.84 ms</td><td>124.93 ms</td><td>1.41×</td></tr>
+<tr><td>LF, 8 bytes/line: position to line</td><td>474.37 ms</td><td>128.29 ms</td><td>3.70×</td></tr>
+<tr><td>LF, 8 bytes/line: line to position</td><td>403.77 ms</td><td>127.88 ms</td><td>3.16×</td></tr>
+<tr><td>CRLF, 80 bytes/line: position to line</td><td>444.31 ms</td><td>162.40 ms</td><td>2.74×</td></tr>
+<tr><td>LF-only empty lines: position to line</td><td>3,411.40 ms</td><td>135.76 ms</td><td>25.13×</td></tr>
+<tr><td>LF-only empty lines: line to position</td><td>2,950.91 ms</td><td>189.04 ms</td><td>15.61×</td></tr>
+<tr><td>Python lexical spans: 20,000 lines, 3 passes</td><td>557.72 ms</td><td>122.25 ms</td><td>4.56×</td></tr>
 </tbody></table>
-<h2>What these numbers include</h2><p>Search and movement timings measure native operations, excluding startup, Python callbacks, IPC and painting. Repeated-prefix search is a stress case: the buffer contains repeated <code>a</code> bytes and the query almost matches. The ordinary forward miss stayed essentially unchanged, 1.34 → 1.36 ms. Cold syntax scanning also stayed unchanged, 50.80 → 50.95 ms.</p>
-<p>The terminal test uses a fresh JSON snapshot per frame, excludes the snapshot’s deep-copy/release cost, and writes output to <code>/dev/null</code>. It measures painting work, not terminal emulator latency. Protocol timing includes Python driver serialization/parsing, pipe IPC, editing and viewport construction.</p>
-<p>Ordinary key-plus-snapshot latency remained essentially unchanged: 0.1668 → 0.1625 ms for 1 MiB and 0.1642 → 0.1630 ms for 64 MiB. No overall editor speed multiplier is implied.</p>
-<h2>File-open variance</h2><p>The native open harness reads a 64 MiB ASCII file and builds its indexes with plugins disabled. Its median was 270.81 → 90.41 ms, but the old samples ranged from 115.74 to 406.44 ms and the new samples from 84.03 to 166.38 ms. Host variance makes this timing ratio less stable. The RSS reduction is consistent with removing a second full-file allocation. The protocol open workload uses short Python-like lines and a different measurement boundary.</p>
-<h2>Reproduce</h2><pre><code>python bench/compare_release.py /path/to/0.2.3 /path/to/0.2.4 --runs 7
-python bench/compare_protocol.py /path/to/0.2.3/build /path/to/0.2.4/build --samples 7</code></pre>
-<p>Build both sources as Release under <code>build/</code> first. For the old source only, disable its removed frontend with its old CMake option if required. The scripts use <code>cc</code>, <code>pkg-config</code> and <code>python3-config --embed</code>; use a consistent Python toolchain.</p>
-<h2>Remaining costs</h2><p>Hooks and formatters run synchronously. Undo history and appended storage grow with editing. The first uncached multiline syntax scan can inspect earlier lines. Highlighting stops above 16 MiB per buffer or 256 KiB per displayed physical line.</p>
-<p>Historical results remain available separately: <a href="performance-0.2.3.json">0.2.3</a> and <a href="performance-0.2.2.json">0.2.2</a>.</p>
+<h2>Scope and conditions</h2><p>The line-map workload uses 32 MiB input and 200,000 operations of each kind; figures are medians of three paired runs, GCC 14.2.0, -O3 -DNDEBUG -std=c11. Syntax uses actual bundled Python-mode keywords and builtins, 1,440,000 source bytes and 600,000 generated spans; seven alternating measurements, Release libraries and LTO. Startup, IPC, file I/O and terminal painting are outside the measured regions.</p>
+<p>Empty-line input is a stress case. Ordinary LF line-start lookup was essentially unchanged, 122.60 → 123.28 ms. The 4,096-byte LF-line case had line-start lookup of 85.88 → 94.73 ms, around 10% slower in these shared-host samples. No uniform editor speedup is implied.</p>
+<p>Five paired process-CPU measurements found insertion/deletion pairs at 2.378 → 2.410 µs and contiguous typing at 0.1618 → 0.1639 µs per character, about a 1.3% difference. Load/write samples were noisy and are not used as evidence of improvement. All recorded samples remain in the JSON.</p>
+<h2>Implementation</h2><p>Bounded vectorizable newline counts and 64-byte skipping accelerate dense line maps. CRLF correction shares the tree traversal. Sparse LF lookup retains its existing fast path. Syntax keyword/builtin lookups use a table in the existing lexical cache, invalidated on mode changes. These changes do not normalize stored file bytes.</p>
+<h2>Reproduce</h2><pre><code>./build/bench_line_map 8 lf
+./build/bench_line_map 80 crlf
+./build/bench_syntax_words "$PWD/python"</code></pre>
+<p>Use the same <code>bench/bench_line_map.c</code> and <code>bench/bench_syntax_words.c</code> against both revisions. Compile each with its own include directory and implementation/Release libraries. Do not mix headers from one revision with libraries from another.</p>
+<h2>Remaining costs</h2><p>Python hooks and formatters are synchronous. Undo history and appended storage grow with editing. The first uncached multiline syntax scan can inspect earlier lines. These measurements do not include SSH or physical terminal-emulator latency.</p>
+<p>Historical records: <a href="performance-0.2.4.json">0.2.4</a>, <a href="performance-0.2.3.json">0.2.3</a>, <a href="performance-0.2.2.json">0.2.2</a>.</p>
 </main></div>
-<footer>cpymacs 0.2.4 · MIT-licensed editor implementation · Updated November 29, 2026.<br>GNU Emacs is a separate project. Basic face colors follow cyberpunk-theme 1.22; complete Emacs compatibility is not claimed.</footer></body></html>
+<footer>cpymacs 0.2.5 · MIT-licensed editor implementation · Updated November 30, 2026.<br>GNU Emacs is a separate project. Basic face colors follow cyberpunk-theme 1.22; complete Emacs compatibility is not claimed.</footer></body></html>
