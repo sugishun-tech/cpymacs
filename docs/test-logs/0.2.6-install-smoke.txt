@@ -1,0 +1,7 @@
+PASS version: cpymacs 0.2.6
+PASS relocated module path: /workspace/scratch/c44d48f6a1c0/installed-relocated/share/cpymacs/python/cpymacs.py
+PASS configurable tab indentation after file detection
+PASS terminal paste/save exact expected bytes
+PASS clean exit
+PASS startup without Python/library path overrides
+PASS terminal-only installation

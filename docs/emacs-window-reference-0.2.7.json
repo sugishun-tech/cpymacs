@@ -1,0 +1,1211 @@
+{
+  "emacs_version": "30.1",
+  "window_combination_resize": null,
+  "comparison_scope": "Window rectangles at a fixed terminal size; deletion focus policy is not compared",
+  "cases": [
+    {
+      "name": "same-direction-middle",
+      "rows": 49,
+      "columns": 120,
+      "steps": [
+        {
+          "command": "split-window-right",
+          "selected_pane": 0,
+          "rectangles": [
+            [
+              0,
+              0,
+              60,
+              48
+            ],
+            [
+              60,
+              0,
+              60,
+              48
+            ]
+          ]
+        },
+        {
+          "command": "split-window-right",
+          "selected_pane": 0,
+          "rectangles": [
+            [
+              0,
+              0,
+              30,
+              48
+            ],
+            [
+              30,
+              0,
+              30,
+              48
+            ],
+            [
+              60,
+              0,
+              60,
+              48
+            ]
+          ]
+        },
+        {
+          "command": "delete-window",
+          "selected_pane": 1,
+          "rectangles": [
+            [
+              0,
+              0,
+              60,
+              48
+            ],
+            [
+              60,
+              0,
+              60,
+              48
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "same-direction-first",
+      "rows": 49,
+      "columns": 120,
+      "steps": [
+        {
+          "command": "split-window-right",
+          "selected_pane": 0,
+          "rectangles": [
+            [
+              0,
+              0,
+              60,
+              48
+            ],
+            [
+              60,
+              0,
+              60,
+              48
+            ]
+          ]
+        },
+        {
+          "command": "split-window-right",
+          "selected_pane": 0,
+          "rectangles": [
+            [
+              0,
+              0,
+              30,
+              48
+            ],
+            [
+              30,
+              0,
+              30,
+              48
+            ],
+            [
+              60,
+              0,
+              60,
+              48
+            ]
+          ]
+        },
+        {
+          "command": "delete-window",
+          "selected_pane": 0,
+          "rectangles": [
+            [
+              0,
+              0,
+              60,
+              48
+            ],
+            [
+              60,
+              0,
+              60,
+              48
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "same-direction-last",
+      "rows": 49,
+      "columns": 120,
+      "steps": [
+        {
+          "command": "split-window-right",
+          "selected_pane": 0,
+          "rectangles": [
+            [
+              0,
+              0,
+              60,
+              48
+            ],
+            [
+              60,
+              0,
+              60,
+              48
+            ]
+          ]
+        },
+        {
+          "command": "split-window-right",
+          "selected_pane": 0,
+          "rectangles": [
+            [
+              0,
+              0,
+              30,
+              48
+            ],
+            [
+              30,
+              0,
+              30,
+              48
+            ],
+            [
+              60,
+              0,
+              60,
+              48
+            ]
+          ]
+        },
+        {
+          "command": "delete-window",
+          "selected_pane": 2,
+          "rectangles": [
+            [
+              0,
+              0,
+              30,
+              48
+            ],
+            [
+              30,
+              0,
+              90,
+              48
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "stacked-middle",
+      "rows": 49,
+      "columns": 120,
+      "steps": [
+        {
+          "command": "split-window-below",
+          "selected_pane": 0,
+          "rectangles": [
+            [
+              0,
+              0,
+              120,
+              24
+            ],
+            [
+              0,
+              24,
+              120,
+              24
+            ]
+          ]
+        },
+        {
+          "command": "split-window-below",
+          "selected_pane": 0,
+          "rectangles": [
+            [
+              0,
+              0,
+              120,
+              12
+            ],
+            [
+              0,
+              12,
+              120,
+              12
+            ],
+            [
+              0,
+              24,
+              120,
+              24
+            ]
+          ]
+        },
+        {
+          "command": "delete-window",
+          "selected_pane": 1,
+          "rectangles": [
+            [
+              0,
+              0,
+              120,
+              24
+            ],
+            [
+              0,
+              24,
+              120,
+              24
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "stacked-last",
+      "rows": 49,
+      "columns": 120,
+      "steps": [
+        {
+          "command": "split-window-below",
+          "selected_pane": 0,
+          "rectangles": [
+            [
+              0,
+              0,
+              120,
+              24
+            ],
+            [
+              0,
+              24,
+              120,
+              24
+            ]
+          ]
+        },
+        {
+          "command": "split-window-below",
+          "selected_pane": 0,
+          "rectangles": [
+            [
+              0,
+              0,
+              120,
+              12
+            ],
+            [
+              0,
+              12,
+              120,
+              12
+            ],
+            [
+              0,
+              24,
+              120,
+              24
+            ]
+          ]
+        },
+        {
+          "command": "delete-window",
+          "selected_pane": 2,
+          "rectangles": [
+            [
+              0,
+              0,
+              120,
+              12
+            ],
+            [
+              0,
+              12,
+              120,
+              36
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "nested-mixed",
+      "rows": 49,
+      "columns": 120,
+      "steps": [
+        {
+          "command": "split-window-right",
+          "selected_pane": 0,
+          "rectangles": [
+            [
+              0,
+              0,
+              60,
+              48
+            ],
+            [
+              60,
+              0,
+              60,
+              48
+            ]
+          ]
+        },
+        {
+          "command": "split-window-below",
+          "selected_pane": 0,
+          "rectangles": [
+            [
+              0,
+              0,
+              60,
+              24
+            ],
+            [
+              0,
+              24,
+              60,
+              24
+            ],
+            [
+              60,
+              0,
+              60,
+              48
+            ]
+          ]
+        },
+        {
+          "command": "split-window-right",
+          "selected_pane": 1,
+          "rectangles": [
+            [
+              0,
+              0,
+              60,
+              24
+            ],
+            [
+              0,
+              24,
+              30,
+              24
+            ],
+            [
+              30,
+              24,
+              30,
+              24
+            ],
+            [
+              60,
+              0,
+              60,
+              48
+            ]
+          ]
+        },
+        {
+          "command": "split-window-below",
+          "selected_pane": 3,
+          "rectangles": [
+            [
+              0,
+              0,
+              60,
+              24
+            ],
+            [
+              0,
+              24,
+              30,
+              24
+            ],
+            [
+              30,
+              24,
+              30,
+              24
+            ],
+            [
+              60,
+              0,
+              60,
+              24
+            ],
+            [
+              60,
+              24,
+              60,
+              24
+            ]
+          ]
+        },
+        {
+          "command": "delete-window",
+          "selected_pane": 2,
+          "rectangles": [
+            [
+              0,
+              0,
+              60,
+              24
+            ],
+            [
+              0,
+              24,
+              60,
+              24
+            ],
+            [
+              60,
+              0,
+              60,
+              24
+            ],
+            [
+              60,
+              24,
+              60,
+              24
+            ]
+          ]
+        },
+        {
+          "command": "delete-window",
+          "selected_pane": 0,
+          "rectangles": [
+            [
+              0,
+              0,
+              60,
+              48
+            ],
+            [
+              60,
+              0,
+              60,
+              24
+            ],
+            [
+              60,
+              24,
+              60,
+              24
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "recombine-horizontal",
+      "rows": 49,
+      "columns": 120,
+      "steps": [
+        {
+          "command": "split-window-right",
+          "selected_pane": 0,
+          "rectangles": [
+            [
+              0,
+              0,
+              60,
+              48
+            ],
+            [
+              60,
+              0,
+              60,
+              48
+            ]
+          ]
+        },
+        {
+          "command": "split-window-below",
+          "selected_pane": 0,
+          "rectangles": [
+            [
+              0,
+              0,
+              60,
+              24
+            ],
+            [
+              0,
+              24,
+              60,
+              24
+            ],
+            [
+              60,
+              0,
+              60,
+              48
+            ]
+          ]
+        },
+        {
+          "command": "split-window-right",
+          "selected_pane": 1,
+          "rectangles": [
+            [
+              0,
+              0,
+              60,
+              24
+            ],
+            [
+              0,
+              24,
+              30,
+              24
+            ],
+            [
+              30,
+              24,
+              30,
+              24
+            ],
+            [
+              60,
+              0,
+              60,
+              48
+            ]
+          ]
+        },
+        {
+          "command": "delete-window",
+          "selected_pane": 0,
+          "rectangles": [
+            [
+              0,
+              0,
+              30,
+              48
+            ],
+            [
+              30,
+              0,
+              30,
+              48
+            ],
+            [
+              60,
+              0,
+              60,
+              48
+            ]
+          ]
+        },
+        {
+          "command": "delete-window",
+          "selected_pane": 2,
+          "rectangles": [
+            [
+              0,
+              0,
+              30,
+              48
+            ],
+            [
+              30,
+              0,
+              90,
+              48
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "recombine-vertical",
+      "rows": 49,
+      "columns": 120,
+      "steps": [
+        {
+          "command": "split-window-below",
+          "selected_pane": 0,
+          "rectangles": [
+            [
+              0,
+              0,
+              120,
+              24
+            ],
+            [
+              0,
+              24,
+              120,
+              24
+            ]
+          ]
+        },
+        {
+          "command": "split-window-right",
+          "selected_pane": 0,
+          "rectangles": [
+            [
+              0,
+              0,
+              60,
+              24
+            ],
+            [
+              60,
+              0,
+              60,
+              24
+            ],
+            [
+              0,
+              24,
+              120,
+              24
+            ]
+          ]
+        },
+        {
+          "command": "split-window-below",
+          "selected_pane": 1,
+          "rectangles": [
+            [
+              0,
+              0,
+              60,
+              24
+            ],
+            [
+              60,
+              0,
+              60,
+              12
+            ],
+            [
+              60,
+              12,
+              60,
+              12
+            ],
+            [
+              0,
+              24,
+              120,
+              24
+            ]
+          ]
+        },
+        {
+          "command": "delete-window",
+          "selected_pane": 0,
+          "rectangles": [
+            [
+              0,
+              0,
+              120,
+              12
+            ],
+            [
+              0,
+              12,
+              120,
+              12
+            ],
+            [
+              0,
+              24,
+              120,
+              24
+            ]
+          ]
+        },
+        {
+          "command": "delete-window",
+          "selected_pane": 2,
+          "rectangles": [
+            [
+              0,
+              0,
+              120,
+              12
+            ],
+            [
+              0,
+              12,
+              120,
+              36
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "odd-dimensions",
+      "rows": 24,
+      "columns": 81,
+      "steps": [
+        {
+          "command": "split-window-right",
+          "selected_pane": 0,
+          "rectangles": [
+            [
+              0,
+              0,
+              41,
+              23
+            ],
+            [
+              41,
+              0,
+              40,
+              23
+            ]
+          ]
+        },
+        {
+          "command": "split-window-below",
+          "selected_pane": 0,
+          "rectangles": [
+            [
+              0,
+              0,
+              41,
+              12
+            ],
+            [
+              0,
+              12,
+              41,
+              11
+            ],
+            [
+              41,
+              0,
+              40,
+              23
+            ]
+          ]
+        },
+        {
+          "command": "split-window-right",
+          "selected_pane": 0,
+          "rectangles": [
+            [
+              0,
+              0,
+              21,
+              12
+            ],
+            [
+              21,
+              0,
+              20,
+              12
+            ],
+            [
+              0,
+              12,
+              41,
+              11
+            ],
+            [
+              41,
+              0,
+              40,
+              23
+            ]
+          ]
+        },
+        {
+          "command": "delete-window",
+          "selected_pane": 1,
+          "rectangles": [
+            [
+              0,
+              0,
+              41,
+              12
+            ],
+            [
+              0,
+              12,
+              41,
+              11
+            ],
+            [
+              41,
+              0,
+              40,
+              23
+            ]
+          ]
+        },
+        {
+          "command": "delete-window",
+          "selected_pane": 2,
+          "rectangles": [
+            [
+              0,
+              0,
+              81,
+              12
+            ],
+            [
+              0,
+              12,
+              81,
+              11
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "eight-windows",
+      "rows": 97,
+      "columns": 257,
+      "steps": [
+        {
+          "command": "split-window-right",
+          "selected_pane": 0,
+          "rectangles": [
+            [
+              0,
+              0,
+              129,
+              96
+            ],
+            [
+              129,
+              0,
+              128,
+              96
+            ]
+          ]
+        },
+        {
+          "command": "split-window-below",
+          "selected_pane": 0,
+          "rectangles": [
+            [
+              0,
+              0,
+              129,
+              48
+            ],
+            [
+              0,
+              48,
+              129,
+              48
+            ],
+            [
+              129,
+              0,
+              128,
+              96
+            ]
+          ]
+        },
+        {
+          "command": "split-window-below",
+          "selected_pane": 2,
+          "rectangles": [
+            [
+              0,
+              0,
+              129,
+              48
+            ],
+            [
+              0,
+              48,
+              129,
+              48
+            ],
+            [
+              129,
+              0,
+              128,
+              48
+            ],
+            [
+              129,
+              48,
+              128,
+              48
+            ]
+          ]
+        },
+        {
+          "command": "split-window-right",
+          "selected_pane": 0,
+          "rectangles": [
+            [
+              0,
+              0,
+              65,
+              48
+            ],
+            [
+              65,
+              0,
+              64,
+              48
+            ],
+            [
+              0,
+              48,
+              129,
+              48
+            ],
+            [
+              129,
+              0,
+              128,
+              48
+            ],
+            [
+              129,
+              48,
+              128,
+              48
+            ]
+          ]
+        },
+        {
+          "command": "split-window-right",
+          "selected_pane": 2,
+          "rectangles": [
+            [
+              0,
+              0,
+              65,
+              48
+            ],
+            [
+              65,
+              0,
+              64,
+              48
+            ],
+            [
+              0,
+              48,
+              65,
+              48
+            ],
+            [
+              65,
+              48,
+              64,
+              48
+            ],
+            [
+              129,
+              0,
+              128,
+              48
+            ],
+            [
+              129,
+              48,
+              128,
+              48
+            ]
+          ]
+        },
+        {
+          "command": "split-window-right",
+          "selected_pane": 4,
+          "rectangles": [
+            [
+              0,
+              0,
+              65,
+              48
+            ],
+            [
+              65,
+              0,
+              64,
+              48
+            ],
+            [
+              0,
+              48,
+              65,
+              48
+            ],
+            [
+              65,
+              48,
+              64,
+              48
+            ],
+            [
+              129,
+              0,
+              64,
+              48
+            ],
+            [
+              193,
+              0,
+              64,
+              48
+            ],
+            [
+              129,
+              48,
+              128,
+              48
+            ]
+          ]
+        },
+        {
+          "command": "split-window-right",
+          "selected_pane": 6,
+          "rectangles": [
+            [
+              0,
+              0,
+              65,
+              48
+            ],
+            [
+              65,
+              0,
+              64,
+              48
+            ],
+            [
+              0,
+              48,
+              65,
+              48
+            ],
+            [
+              65,
+              48,
+              64,
+              48
+            ],
+            [
+              129,
+              0,
+              64,
+              48
+            ],
+            [
+              193,
+              0,
+              64,
+              48
+            ],
+            [
+              129,
+              48,
+              64,
+              48
+            ],
+            [
+              193,
+              48,
+              64,
+              48
+            ]
+          ]
+        },
+        {
+          "command": "delete-window",
+          "selected_pane": 4,
+          "rectangles": [
+            [
+              0,
+              0,
+              65,
+              48
+            ],
+            [
+              65,
+              0,
+              64,
+              48
+            ],
+            [
+              0,
+              48,
+              65,
+              48
+            ],
+            [
+              65,
+              48,
+              64,
+              48
+            ],
+            [
+              129,
+              0,
+              128,
+              48
+            ],
+            [
+              129,
+              48,
+              64,
+              48
+            ],
+            [
+              193,
+              48,
+              64,
+              48
+            ]
+          ]
+        },
+        {
+          "command": "delete-other-windows",
+          "selected_pane": 3,
+          "rectangles": [
+            [
+              0,
+              0,
+              257,
+              96
+            ]
+          ]
+        },
+        {
+          "command": "split-window-below",
+          "selected_pane": 0,
+          "rectangles": [
+            [
+              0,
+              0,
+              257,
+              48
+            ],
+            [
+              0,
+              48,
+              257,
+              48
+            ]
+          ]
+        }
+      ]
+    }
+  ]
+}

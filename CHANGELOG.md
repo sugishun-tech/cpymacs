@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.7 - 2026-12-01
+
+- Replace the uniform single-orientation layout with a fixed-capacity window tree. Split only the selected window in half, preserve odd-cell rounding and display-order cycling, and delete locally into an adjacent sibling. Compare 46 geometry stages against an actual GNU Emacs 30.1 run.
+- Preserve nested layouts across terminal shrink/grow cycles, safely handle 1x1 terminals, reserve visible side separators, reject impossible splits, and base page movement/recentering on the selected window's text height.
+- Decode common CSI-u and xterm modifyOtherKeys input. Ignore release and standalone-modifier reports so they cannot cancel C-x; discard overlong escape tails. Preserve legacy raw input, ordered key batches and paste semantics.
+- Restore saved window trees, points and viewports after close previews. Keep same-buffer preview scrolling from moving another window's point; relocate parked points through save-hook edits and safely reject previews that cannot fit a single tiny window.
+- Reduce cold lexical-state scanning of offscreen lines. Verify equivalence with 101,592 comparisons across eight dialects and all lexical states; include alternating same-harness measurements against 0.2.6.
+- Add window-tree, actual-terminal key, resize, separator, save-preview and lexical-state regressions. See docs/review-0.2.7.md for measured scope and limitations.
+
 ## 0.2.6 - 2026-12-01
 
 - Replace append-only Python/Cython TAB with native structural indentation candidates: choose the likely level first, then cycle rightward and wrap. Reuse a lexical prefix checkpoint and repeated-TAB candidates; preserve text-relative point, Unicode, line endings, paste bytes and undo history. Handle enclosing suites, branch headers, continuations, comments, strings and Cython declarations.

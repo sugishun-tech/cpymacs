@@ -1,0 +1,4 @@
+[1/4] Building C object CMakeFiles/bench_tui.dir/bench/bench_tui.c.o
+[2/4] Building C object CMakeFiles/cpymacs.dir/src/tui.c.o
+[3/4] Linking C executable bench_tui
+[4/4] Linking C executable cpymacs

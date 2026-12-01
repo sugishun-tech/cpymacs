@@ -85,6 +85,21 @@ static unsigned scan(Buffer *b,const char *s,size_t n,unsigned state,json_object
     int kind=b->syntax.kind;if(!kind)return NORMAL;
     size_t i=0;int declaration=0;
     while(i<n) {
+        /* Cold jumps need the state before the viewport, not token faces.
+           In NORMAL, only quotes or comment openers can change that state.
+           Skip ordinary source bytes with a bounded scan, without copying
+           lines or inspecting identifiers/numbers that will never be drawn. */
+        if(!out && state==NORMAL) {
+            if(kind==1) {
+                while(i<n && s[i]!='\'' && s[i]!='"' && s[i]!='#')i++;
+            } else {
+                bool hash=kind==5 || (kind==2 && !strcmp(b->syntax.name,"php"));
+                bool markup=kind==3 || kind==5;
+                while(i<n && s[i]!='\'' && s[i]!='"' && s[i]!='/' && s[i]!='`' &&
+                      (!hash || s[i]!='#') && (!markup || (s[i]!='<' && s[i]!='{')))i++;
+            }
+            if(i==n)break;
+        }
         size_t start=i;
         if(state!=NORMAL) {
             const char *close=state==TRIPLE_SINGLE?"'''":state==TRIPLE_DOUBLE?"\"\"\"":state==BLOCK_COMMENT?"*/":state==HTML_COMMENT?"-->":state==JINJA_COMMENT?"#}":state==SINGLE?"'":state==DOUBLE?"\"":"`";

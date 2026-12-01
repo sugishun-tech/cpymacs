@@ -1,0 +1,103 @@
+{
+  "known_counterexamples_verified": 23,
+  "checks": [
+    {
+      "check": "soft-keyword assignment case += 1",
+      "status": "pass"
+    },
+    {
+      "check": "soft-keyword assignment case[0] = 1",
+      "status": "pass"
+    },
+    {
+      "check": "soft-keyword assignment case, other = (1, 2)",
+      "status": "pass"
+    },
+    {
+      "check": "logical multiline-header Enter",
+      "source": "if (ready\n        and more):",
+      "status": "pass"
+    },
+    {
+      "check": "logical multiline-header Enter",
+      "source": "def f(\n    value\n    ):",
+      "status": "pass"
+    },
+    {
+      "check": "logical multiline-header Enter",
+      "source": "class X:\n    def f(\n        self\n        ):",
+      "status": "pass"
+    },
+    {
+      "check": "valid match header match a, b:",
+      "status": "pass"
+    },
+    {
+      "check": "valid match header match x == 1:",
+      "status": "pass"
+    },
+    {
+      "check": "valid match header match x != 1:",
+      "status": "pass"
+    },
+    {
+      "check": "valid case header case 1, 2:",
+      "status": "pass"
+    },
+    {
+      "check": "valid case header case name if name == 1:",
+      "status": "pass"
+    },
+    {
+      "check": "valid case header case name if name != 1:",
+      "status": "pass"
+    },
+    {
+      "check": "valid case header case name if name >= 1:",
+      "status": "pass"
+    },
+    {
+      "check": "incomplete header case 2",
+      "status": "pass"
+    },
+    {
+      "check": "incomplete header case name if ready",
+      "status": "pass"
+    },
+    {
+      "check": "handler family except: / except ValueError:",
+      "status": "pass"
+    },
+    {
+      "check": "handler family except* ValueError: / except TypeError:",
+      "status": "pass"
+    },
+    {
+      "check": "handler family except ValueError: / except* TypeError:",
+      "status": "pass"
+    },
+    {
+      "check": "nested wildcard case exhaustion",
+      "status": "pass"
+    },
+    {
+      "check": "except* scope return 1",
+      "status": "pass"
+    },
+    {
+      "check": "except* scope break",
+      "status": "pass"
+    },
+    {
+      "check": "except* scope continue",
+      "status": "pass"
+    },
+    {
+      "check": "unequal tab/indent widths Enter equals Tab",
+      "status": "pass"
+    }
+  ],
+  "cache_warm_cold_equivalence_cases": 160,
+  "cache_failures": 0,
+  "scope": "Limited to independently discovered counterexamples and cache equivalence; no full grammar validation claim."
+}

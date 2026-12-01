@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import pty
+import random
 import select
 import struct
 import subprocess
@@ -53,7 +54,7 @@ class TerminalInputTests(unittest.TestCase):
         self.serial = 0
         config = self.directory / "keys.py"
         config.write_text(
-            'from cpymacs import api\nimport json\nfrom pathlib import Path\n'
+            'from cpymacs import api\nimport json\nimport time\nfrom pathlib import Path\n'
             f'control = Path({str(self.control_path)!r})\n'
             f'answer = Path({str(self.answer_path)!r})\n'
             f'observed = Path({str(self.observed_path)!r})\n'
@@ -81,6 +82,9 @@ class TerminalInputTests(unittest.TestCase):
             'api.bind_key("<f2>", "end-of-buffer")\n'
             'api.bind_key("<f3>", "beginning-of-line")\n'
             'api.bind_key("<f4>", "end-of-line")\n'
+            'api.add_command("test-delay", lambda editor: time.sleep(0.08))\n'
+            'api.bind_key("<f5>", "test-delay")\n'
+            'api.bind_key("C-c z", "end-of-buffer")\n'
             'api.set_option("line_numbers", False)\n'
             'api.on("text_changed", observe)\n'
             'api.on("after_open", observe)\n'
@@ -333,6 +337,155 @@ class TerminalInputTests(unittest.TestCase):
         until(lambda: self.text() == "a日bc")
         self.assertEqual(self.point(), 4)
 
+    def test_rapid_window_shortcuts_remain_ordered_across_batches_and_delays(self):
+        self.seed("unchanged")
+        # Each group returns to one window. This crosses the frontend's
+        # 256-event boundary many times, including between C-x and its suffix.
+        payload = b"\x182\x183\x18o\x180\x181" * 300
+        self.write(b"\x1b[15~" + payload)  # A slow Python command creates backlog.
+        self.assertEqual(self.text(), "unchanged")
+        generator = random.Random(2057)
+        while payload:
+            count = generator.randrange(1, 73)
+            self.write(payload[:count])
+            payload = payload[count:]
+        self.assertEqual(self.text(), "unchanged")
+        # Ordinary letters after the completed shortcuts must still be typed.
+        self.write(b"o01")
+        self.assertEqual(self.text(), "o01unchanged")
+
+    def test_prefix_survives_focus_mouse_motion_and_resize_reports(self):
+        self.seed("unchanged")
+        self.write(b"\x182")
+        self.assertEqual(self.text(), "unchanged")
+        start = len(self.output)
+        self.write(b"\x18\x1b[I\x1b[O\x1b[<35;2;2M")
+        until(lambda: b"C-x-" in self.output[start:])
+        fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", 31, 101, 0, 0))
+        until(lambda: b"\x1b[31;1H" in self.output[start:])
+        self.write(b"o\x180\x181")
+        self.assertEqual(self.text(), "unchanged")
+
+    def test_extended_control_prefixes_and_key_releases_do_not_insert_suffixes(self):
+        prefixes = (
+            b"\x1b[120;5u",                       # CSI-u C-x
+            b"\x1b[27;5;120~",                   # xterm modifyOtherKeys C-x
+            b"\x18\x1b[120;5:3u",               # Legacy press, CSI-u release
+            b"\x1b[120;5:1u\x1b[120;5:3u",     # Explicit press and release
+            b"\x1b[57442;5u\x1b[120;5u\x1b[57442;1:3u",  # Modifier reports
+            b"\x1b[120;69u",                      # Caps-lock metadata
+            b"\x18\x1b[57358;65u",               # Caps-lock key press
+            b"\x18\x1b[57359;1u",                # Scroll-lock key press
+            b"\x18\x1b[57360;129u",              # Num-lock key press
+        )
+        for prefix in prefixes:
+            with self.subTest(prefix=prefix):
+                self.seed("unchanged")
+                self.write((b"\x182" + prefix + b"o" + prefix + b"0" + prefix + b"1") * 20)
+                self.assertEqual(self.text(), "unchanged")
+                # Distinct window points prove that each suffix executes its
+                # command, rather than merely being swallowed by the decoder.
+                self.request("point", byte=2)
+                self.write(b"\x183")
+                self.request("point", byte=7)
+                self.write(prefix + b"o")
+                self.assertEqual(self.point(), 2)
+                self.write(prefix + b"0")
+                self.assertEqual(self.point(), 7)
+                self.write(b"\x183\x18o")
+                self.request("point", byte=4)
+                self.write(prefix + b"1" + prefix + b"o")
+                self.assertEqual(self.point(), 4)
+        # The fix handles arbitrary prefix maps, not only window commands.
+        self.seed("unchanged")
+        for byte in b"\x1b[99;5:1u\x1b[99;5:3uz":
+            self.write(bytes([byte]))
+        self.assertEqual(self.point(), len("unchanged"))
+        self.assertEqual(self.text(), "unchanged")
+
+    def test_extended_unicode_repeat_text_and_function_releases(self):
+        self.seed("")
+        self.write(b"\x1b[97;1:1u\x1b[97;1:2u\x1b[97;1:3u")
+        self.write(b"\x1b[0;;65:26085:128578u")
+        self.assertEqual(self.text(), "aaA日🙂")
+        point = self.point()
+        self.write(b"\x1b[1;1:3D\x1b[3;1:3~\x1b[13;1:3u")
+        self.assertEqual(self.point(), point)
+        self.assertEqual(self.text(), "aaA日🙂")
+        self.write(b"\x1b[1;1:1D")
+        self.assertEqual(self.point(), point - len("🙂".encode()))
+
+    def test_overlong_or_overflowing_escape_sequences_do_not_leak_digits(self):
+        self.seed("")
+        self.write(b"\x1b[" + b"1" * 100 + b"u")
+        self.write(b"\x1b[" + b"2" * 600)
+        self.write(b"2" * 600 + b"u")
+        self.write(b"\x1b[4294967296;5u\x1b[4294967297~")
+        self.write(b"ok")
+        self.assertEqual(self.text(), "ok")
+        self.seed("abc", point=2)
+        self.write(b"\x1b[<0;4294967297;1M\x1b[<0;1;4294967297M")
+        self.write(b"\x1b[<4294967296;1;1M")
+        self.assertEqual(self.point(), 2)
+        self.assertEqual(self.text(), "abc")
+
+    def test_extended_associated_text_keeps_all_32_scalars_across_packets(self):
+        self.seed("")
+        self.write(b"\x1b[0;;" + b":".join([b"26085"] * 12) + b"u")
+        self.assertEqual(self.text(), "日" * 12)
+        # Seven-digit scalars exercise the maximum supported field widths.
+        payload = b"\x1b[0;;" + b":".join([b"1114109"] * 32) + b"u"
+        self.write(payload[:64])
+        time.sleep(0.02)
+        self.write(payload[64:150])
+        time.sleep(0.02)
+        self.write(payload[150:])
+        self.assertEqual(self.text(), "日" * 12 + "\U0010fffd" * 32)
+        # The scalar count remains bounded and rejection must be atomic.
+        self.write(b"\x1b[0;;" + b":".join([b"26085"] * 33) + b"uz")
+        self.assertEqual(self.text(), "日" * 12 + "\U0010fffd" * 32 + "z")
+
+    def test_incomplete_and_overlong_csi_resynchronize_at_escape_and_controls(self):
+        for length in (100, 600):
+            incomplete = b"\x1b[" + b"1" * length
+            for recovery, expected in (
+                (b"\x1b[120;5u1", "unchanged"),  # Fresh CSI-u C-x 1
+                (b"\x18" + b"1", "unchanged"),  # CAN is also a legacy C-x
+                (b"\x07ok", "okunchanged"),      # C-g cancels immediately
+                (b"\x1aok", "okunchanged"),      # SUB/undefined C-z then text
+            ):
+                with self.subTest(length=length, recovery=recovery):
+                    self.seed("unchanged")
+                    self.write(incomplete + recovery)
+                    self.assertEqual(self.text(), expected)
+
+    def test_unsupported_functional_modifiers_never_become_plain_delete(self):
+        self.seed("abc")
+        for modifier in (9, 17, 25, 13, 21, 77, 145):
+            with self.subTest(modifier=modifier):
+                self.write(f"\x1b[3;{modifier}~\x1b[3;{modifier}:1~".encode())
+                self.assertEqual(self.text(), "abc")
+                self.assertEqual(self.point(), 0)
+
+    def test_extended_f8_capture_release_cancel_and_bracketed_subpaste(self):
+        encoded_f8 = b"\x1b[19;1:1~"
+        release_f8 = b"\x1b[19;1:3~"
+        literal = b"\x1b[19;1:1~\x1b[103;5u\x1b[120;5:3u\x07"
+        for opener in (b"\x1b[19~", encoded_f8):
+            with self.subTest(opener=opener):
+                self.seed("before", point=6)
+                self.write(opener + release_f8 + b"a\r\tb")
+                self.write(b"\x1b[57442;1:3u")
+                self.write(b"\x1b[200~" + literal + b"\x1b[201~")
+                for byte in encoded_f8:
+                    self.write(bytes([byte]))
+                self.write(release_f8)
+                self.assertEqual(self.text(), "beforea\n\tb" + literal.decode())
+        self.seed("unchanged")
+        self.write(encoded_f8 + release_f8 + b"cancel me")
+        self.write(b"\x1b[103;5:1u\x1b[103;5:3u")
+        self.assertEqual(self.text(), "unchanged")
+
     def test_incomplete_paste_is_atomic_across_long_pauses(self):
         payload = b"    one\n\t\x18\x03two\x7f\x1b[31m\n"
         self.write(b"\x1b[200~" + payload[:12])
@@ -578,6 +731,67 @@ class TerminalInputTests(unittest.TestCase):
         self.assertEqual(self.terminal.wait(timeout=5), 0)
         self.assertEqual(termios.tcgetattr(self.slave), self.before)
         until(lambda: b"\x1b[?1002l" in self.output and b"\x1b[?1006l" in self.output)
+
+    def test_tiny_and_large_terminal_sizes_never_paint_outside_viewport(self):
+        saved_arguments = sys.argv[:]
+        try:
+            sys.argv = [sys.argv[0], BINARY]
+            from test_terminal_colors import TerminalModel
+        finally:
+            sys.argv = saved_arguments
+        self.seed("日本語\twide\nsecond\nthird")
+        self.write(b"\x182\x183")
+        self.assertEqual(self.text(), "日本語\twide\nsecond\nthird")
+        for rows, columns in ((1, 1), (2, 1), (3, 2), (4, 5), (7, 11),
+                              (31, 101), (200, 500), (211, 511), (24, 80)):
+            with self.subTest(rows=rows, columns=columns):
+                start = len(self.output)
+                fcntl.ioctl(self.slave, termios.TIOCSWINSZ,
+                            struct.pack("HHHH", rows, columns, 0, 0))
+                # Painting is capped at 200x500 on very large terminals.
+                if (rows, columns) == (211, 511):
+                    self.write(b"\x06\x02")  # Same capped geometry needs no clear.
+                    self.assertEqual(self.text(), "日本語\twide\nsecond\nthird")
+                    continue
+                until(lambda: b"\x1b[2J" in self.output[start:] and
+                      self.output[start:].endswith(b"\x1b[1;1H"))
+                screen = TerminalModel().feed(bytes(self.output[start:]))
+                for row, column in screen.cells:
+                    self.assertTrue(0 <= row < min(rows, 200), (row, column))
+                    self.assertTrue(0 <= column < min(columns, 500), (row, column))
+                self.assertEqual((screen.row, screen.col), (0, 0))
+        self.write(b"\x18o\x180\x181")
+        self.assertEqual(self.text(), "日本語\twide\nsecond\nthird")
+
+    def test_split_separator_is_painted_excluded_from_clicks_and_removed(self):
+        saved_arguments = sys.argv[:]
+        try:
+            sys.argv = [sys.argv[0], BINARY]
+            from test_terminal_colors import TerminalModel
+        finally:
+            sys.argv = saved_arguments
+        self.seed("a" * 100)
+        self.write(b"\x183")
+        self.assertEqual(self.text(), "a" * 100)
+
+        def screen():
+            return TerminalModel().feed(bytes(self.output))
+
+        until(lambda: screen().cells.get((0, 39), (None,))[0] == "|")
+        self.assertEqual(screen().cells[0, 38][0], "a")
+        self.assertEqual(screen().cells[0, 40][0], "a")
+        self.request("point", byte=3)
+        self.write(b"\x18o")
+        self.request("point", byte=9)
+        self.sgr(0, 39, 0)
+        self.sgr(0, 39, 0, release=True)
+        self.assertEqual(self.point(), 9)  # The separator is not buffer text.
+        self.sgr(0, 38, 0)
+        self.sgr(0, 38, 0, release=True)
+        self.assertEqual(self.point(), 38)
+        self.write(b"\x180")
+        self.assertEqual(self.text(), "a" * 100)
+        until(lambda: screen().cells.get((0, 39), (None,))[0] == "a")
 
 
 if __name__ == "__main__":

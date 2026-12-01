@@ -1,0 +1,253 @@
+{
+  "release": "0.2.7",
+  "date": "2026-12-01",
+  "environment": {
+    "os": "Linux",
+    "machine": "x86_64",
+    "transport": "real Linux PTY",
+    "TERM": "putty-256color",
+    "LC_ALL": "C.UTF-8",
+    "Windows_PuTTY_executed": false
+  },
+  "method": "Start an empty editing buffer, send the exact byte stream, then inspect the complete buffer through a configured F12 Python API barrier.",
+  "references": [
+    "https://sw.kovidgoyal.net/kitty/keyboard-protocol/",
+    "https://invisible-island.net/xterm/ctlseqs/ctlseqs.html"
+  ],
+  "cases": [
+    {
+      "name": "csi_u_ctrl_x",
+      "bytes_hex": "1b5b3132303b35756f1b5b3132303b3575301b5b3132303b357531",
+      "bytes_length": 27,
+      "stream_pattern": null,
+      "expected_text": "",
+      "results": {
+        "before": {
+          "binary_version": "cpymacs 0.2.6",
+          "text": "o01",
+          "passed": false
+        },
+        "after": {
+          "binary_version": "cpymacs 0.2.7",
+          "text": "",
+          "passed": true
+        }
+      }
+    },
+    {
+      "name": "xterm_modify_other_keys_ctrl_x",
+      "bytes_hex": "1b5b32373b353b3132307e6f1b5b32373b353b3132307e301b5b32373b353b3132307e31",
+      "bytes_length": 36,
+      "stream_pattern": null,
+      "expected_text": "",
+      "results": {
+        "before": {
+          "binary_version": "cpymacs 0.2.6",
+          "text": "o01",
+          "passed": false
+        },
+        "after": {
+          "binary_version": "cpymacs 0.2.7",
+          "text": "",
+          "passed": true
+        }
+      }
+    },
+    {
+      "name": "release_after_legacy_ctrl_x",
+      "bytes_hex": "181b5b3132303b353a33756f181b5b3132303b353a337530181b5b3132303b353a337531",
+      "bytes_length": 36,
+      "stream_pattern": null,
+      "expected_text": "",
+      "results": {
+        "before": {
+          "binary_version": "cpymacs 0.2.6",
+          "text": "o01",
+          "passed": false
+        },
+        "after": {
+          "binary_version": "cpymacs 0.2.7",
+          "text": "",
+          "passed": true
+        }
+      }
+    },
+    {
+      "name": "overlong_csi_tail",
+      "bytes_hex": "1b5b3131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313175",
+      "bytes_length": 103,
+      "stream_pattern": null,
+      "expected_text": "",
+      "results": {
+        "before": {
+          "binary_version": "cpymacs 0.2.6",
+          "text": "11111111111111111111111111111111111111u",
+          "passed": false
+        },
+        "after": {
+          "binary_version": "cpymacs 0.2.7",
+          "text": "",
+          "passed": true
+        }
+      }
+    },
+    {
+      "name": "legacy_rapid_batch_1000_groups",
+      "bytes_hex": null,
+      "bytes_length": 10000,
+      "stream_pattern": "(\\x18 2 \\x18 3 \\x18 o \\x18 0 \\x18 1) * 1000",
+      "expected_text": "",
+      "results": {
+        "before": {
+          "binary_version": "cpymacs 0.2.6",
+          "text": "",
+          "passed": true
+        },
+        "after": {
+          "binary_version": "cpymacs 0.2.7",
+          "text": "",
+          "passed": true
+        }
+      }
+    },
+    {
+      "name": "lock_only_report_preserves_prefix",
+      "initial_text": "",
+      "initial_point": 0,
+      "bytes_hex": "181b5b35373335383b36357530",
+      "bytes_length": 13,
+      "expected_text": "",
+      "expected_point": null,
+      "results": {
+        "before": {
+          "binary_version": "cpymacs 0.2.6",
+          "text": "0",
+          "point": 1,
+          "passed": false
+        },
+        "after": {
+          "binary_version": "cpymacs 0.2.7",
+          "text": "",
+          "point": 0,
+          "passed": true
+        }
+      }
+    },
+    {
+      "name": "associated_text_twelve_cjk_scalars",
+      "initial_text": "",
+      "initial_point": 0,
+      "bytes_hex": "1b5b303b3b32363038353a32363038353a32363038353a32363038353a32363038353a32363038353a32363038353a32363038353a32363038353a32363038353a32363038353a323630383575",
+      "bytes_length": 77,
+      "expected_text": "日日日日日日日日日日日日",
+      "expected_point": null,
+      "results": {
+        "before": {
+          "binary_version": "cpymacs 0.2.6",
+          "text": ":26085:26085u",
+          "point": 13,
+          "passed": false
+        },
+        "after": {
+          "binary_version": "cpymacs 0.2.7",
+          "text": "日日日日日日日日日日日日",
+          "point": 36,
+          "passed": true
+        }
+      }
+    },
+    {
+      "name": "super_delete_is_not_plain_delete",
+      "initial_text": "abc",
+      "initial_point": 0,
+      "bytes_hex": "1b5b333b397e",
+      "bytes_length": 6,
+      "expected_text": "abc",
+      "expected_point": 0,
+      "results": {
+        "before": {
+          "binary_version": "cpymacs 0.2.6",
+          "text": "bc",
+          "point": 0,
+          "passed": false
+        },
+        "after": {
+          "binary_version": "cpymacs 0.2.7",
+          "text": "abc",
+          "point": 0,
+          "passed": true
+        }
+      }
+    },
+    {
+      "name": "extended_f8_preserves_tabs",
+      "initial_text": "",
+      "initial_point": 0,
+      "bytes_hex": "1b5b31393b313a317e610d09621b5b31393b313a317e",
+      "bytes_length": 22,
+      "expected_text": "a\n\tb",
+      "expected_point": null,
+      "results": {
+        "before": {
+          "binary_version": "cpymacs 0.2.6",
+          "text": "a\nb",
+          "point": 3,
+          "passed": false
+        },
+        "after": {
+          "binary_version": "cpymacs 0.2.7",
+          "text": "a\n\tb",
+          "point": 4,
+          "passed": true
+        }
+      }
+    },
+    {
+      "name": "sgr_coordinate_overflow_is_rejected",
+      "initial_text": "abc",
+      "initial_point": 2,
+      "bytes_hex": "1b5b3c303b343239343936373239373b314d",
+      "bytes_length": 18,
+      "expected_text": "abc",
+      "expected_point": 2,
+      "results": {
+        "before": {
+          "binary_version": "cpymacs 0.2.6",
+          "text": "abc",
+          "point": 0,
+          "passed": false
+        },
+        "after": {
+          "binary_version": "cpymacs 0.2.7",
+          "text": "abc",
+          "point": 2,
+          "passed": true
+        }
+      }
+    }
+  ],
+  "regression_tests": {
+    "file": "tests/test_terminal_input.py",
+    "total_tests": 38,
+    "full_run": "PASS",
+    "window_command_execution_checked_with_distinct_points": true,
+    "log": "docs/test-logs/0.2.7-terminal-input.txt",
+    "full_run_seconds": 16.97
+  },
+  "scope_notes": [
+    "Normal legacy C-x bytes alone did not reproduce the reported suffix insertion in the supplied 0.2.6 build, even under rapid and fragmented input.",
+    "CSI-u / modifyOtherKeys prefixes and interleaved key-release reports reproduced o01 insertion in 0.2.6. These paths are fixed in 0.2.7.",
+    "The actual terminal byte stream from the reporting user was not available; this does not identify their original transport as CSI-u or modifyOtherKeys.",
+    "Existing bracketed paste and F8 literal capture continue to preserve literal contents and are covered by the complete PTY suite.",
+    "Terminal geometry checks cover 1x1, 2x1, 3x2, 4x5, 7x11, 31x101, 200x500, oversized 211x511 and restoration to 24x80."
+  ],
+  "decoder_bounds": {
+    "max_sequence_bytes": 512,
+    "max_associated_text_scalars": 32,
+    "resynchronization": [
+      "new ESC",
+      "C0 controls, including C-g/CAN/SUB"
+    ],
+    "overlong_tail": "discarded through final byte or resynchronized at a new control"
+  }
+}

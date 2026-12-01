@@ -1,0 +1,27 @@
+{
+  "reference": "GNU Emacs 30.1",
+  "settings": {
+    "use-short-answers": false,
+    "enable-recursive-minibuffers": false
+  },
+  "comparisons": [
+    {
+      "kind": "save",
+      "match": true,
+      "actual": "Save file /tmp/cpymacs-compare-close-46bb4cn6/確認.txt? (y, n, !, ., q, C-r, C-f, d or C-h) ",
+      "expected": "Save file /tmp/cpymacs-compare-close-46bb4cn6/確認.txt? (y, n, !, ., q, C-r, C-f, d or C-h) "
+    },
+    {
+      "kind": "exit",
+      "match": true,
+      "actual": "Modified buffers exist; exit anyway? (yes or no) ",
+      "expected": "Modified buffers exist; exit anyway? (yes or no) "
+    },
+    {
+      "kind": "kill",
+      "match": true,
+      "actual": "Buffer 確認.txt modified; kill anyway? (yes/no/save and then kill) ",
+      "expected": "Buffer 確認.txt modified; kill anyway? (yes/no/save and then kill) "
+    }
+  ]
+}

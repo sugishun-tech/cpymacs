@@ -1,0 +1,226 @@
+{
+  "date": "2026-12-01",
+  "compiler_flags": "-O3 -DNDEBUG -flto",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "repeats": 7,
+  "method": "Alternating separate processes on the same host; one warm-up for each executable, OS page cache warm; median of seven runs. Open excludes Python startup/syntax/viewport; viewport includes JSON construction, excludes startup, IPC, terminal painting and cold syntax scan.",
+  "workloads": {
+    "lf_open_32m": {
+      "metric": "open_ms",
+      "before_median_ms": 43.966156,
+      "after_median_ms": 21.280966,
+      "speedup": 2.0659849745542567,
+      "reduction_percent": 51.596937426142055,
+      "samples": {
+        "before": [
+          {
+            "input_bytes": 33554432,
+            "open_ms": 120.383801,
+            "peak_rss_kib": 38528
+          },
+          {
+            "input_bytes": 33554432,
+            "open_ms": 40.742329,
+            "peak_rss_kib": 38528
+          },
+          {
+            "input_bytes": 33554432,
+            "open_ms": 41.756467,
+            "peak_rss_kib": 38528
+          },
+          {
+            "input_bytes": 33554432,
+            "open_ms": 40.269727,
+            "peak_rss_kib": 38528
+          },
+          {
+            "input_bytes": 33554432,
+            "open_ms": 125.198849,
+            "peak_rss_kib": 38528
+          },
+          {
+            "input_bytes": 33554432,
+            "open_ms": 43.966156,
+            "peak_rss_kib": 38528
+          },
+          {
+            "input_bytes": 33554432,
+            "open_ms": 45.309008,
+            "peak_rss_kib": 38528
+          }
+        ],
+        "after": [
+          {
+            "input_bytes": 33554432,
+            "open_ms": 111.330924,
+            "peak_rss_kib": 38528
+          },
+          {
+            "input_bytes": 33554432,
+            "open_ms": 21.525443,
+            "peak_rss_kib": 38528
+          },
+          {
+            "input_bytes": 33554432,
+            "open_ms": 21.280966,
+            "peak_rss_kib": 38528
+          },
+          {
+            "input_bytes": 33554432,
+            "open_ms": 21.957615,
+            "peak_rss_kib": 38528
+          },
+          {
+            "input_bytes": 33554432,
+            "open_ms": 19.637319,
+            "peak_rss_kib": 38528
+          },
+          {
+            "input_bytes": 33554432,
+            "open_ms": 20.023821,
+            "peak_rss_kib": 38528
+          },
+          {
+            "input_bytes": 33554432,
+            "open_ms": 20.451036,
+            "peak_rss_kib": 38528
+          }
+        ]
+      }
+    },
+    "python_viewport": {
+      "metric": "viewport_ms",
+      "before_median_ms": 1075.008565,
+      "after_median_ms": 972.492704,
+      "speedup": 1.1054155579556926,
+      "reduction_percent": 9.536283183008877,
+      "samples": {
+        "before": [
+          {
+            "input_bytes": 1520000,
+            "frames": 4000,
+            "rows": 40,
+            "columns": 100,
+            "viewport_ms": 1128.195313,
+            "checksum": 152000
+          },
+          {
+            "input_bytes": 1520000,
+            "frames": 4000,
+            "rows": 40,
+            "columns": 100,
+            "viewport_ms": 1073.408542,
+            "checksum": 152000
+          },
+          {
+            "input_bytes": 1520000,
+            "frames": 4000,
+            "rows": 40,
+            "columns": 100,
+            "viewport_ms": 1083.191739,
+            "checksum": 152000
+          },
+          {
+            "input_bytes": 1520000,
+            "frames": 4000,
+            "rows": 40,
+            "columns": 100,
+            "viewport_ms": 1075.008565,
+            "checksum": 152000
+          },
+          {
+            "input_bytes": 1520000,
+            "frames": 4000,
+            "rows": 40,
+            "columns": 100,
+            "viewport_ms": 1020.260493,
+            "checksum": 152000
+          },
+          {
+            "input_bytes": 1520000,
+            "frames": 4000,
+            "rows": 40,
+            "columns": 100,
+            "viewport_ms": 1100.576742,
+            "checksum": 152000
+          },
+          {
+            "input_bytes": 1520000,
+            "frames": 4000,
+            "rows": 40,
+            "columns": 100,
+            "viewport_ms": 1042.796298,
+            "checksum": 152000
+          }
+        ],
+        "after": [
+          {
+            "input_bytes": 1520000,
+            "frames": 4000,
+            "rows": 40,
+            "columns": 100,
+            "viewport_ms": 977.30646,
+            "checksum": 152000
+          },
+          {
+            "input_bytes": 1520000,
+            "frames": 4000,
+            "rows": 40,
+            "columns": 100,
+            "viewport_ms": 963.416898,
+            "checksum": 152000
+          },
+          {
+            "input_bytes": 1520000,
+            "frames": 4000,
+            "rows": 40,
+            "columns": 100,
+            "viewport_ms": 965.349392,
+            "checksum": 152000
+          },
+          {
+            "input_bytes": 1520000,
+            "frames": 4000,
+            "rows": 40,
+            "columns": 100,
+            "viewport_ms": 972.492704,
+            "checksum": 152000
+          },
+          {
+            "input_bytes": 1520000,
+            "frames": 4000,
+            "rows": 40,
+            "columns": 100,
+            "viewport_ms": 987.06324,
+            "checksum": 152000
+          },
+          {
+            "input_bytes": 1520000,
+            "frames": 4000,
+            "rows": 40,
+            "columns": 100,
+            "viewport_ms": 942.50989,
+            "checksum": 152000
+          },
+          {
+            "input_bytes": 1520000,
+            "frames": 4000,
+            "rows": 40,
+            "columns": 100,
+            "viewport_ms": 1043.504262,
+            "checksum": 152000
+          }
+        ]
+      }
+    }
+  },
+  "fixture": {
+    "bytes": 33554432,
+    "encoding": "ASCII (valid UTF-8), LF only, no BOM",
+    "line": "    value = sorted(values) if values else []\n",
+    "line_bytes": 45,
+    "construction": "Repeat line enough times, truncate to exactly 33554432 bytes; no extra final newline is added."
+  },
+  "reproduction_harness": "bench/compare_performance.py",
+  "viewport_harness": "bench/bench_viewport.c"
+}

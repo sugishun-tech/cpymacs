@@ -1,0 +1,41 @@
+Test project /workspace/scratch/c44d48f6a1c0/build-release
+      Start 17: integration
+      Start  2: terminal_colors
+      Start  3: terminal_input
+      Start 13: editing_regressions
+ 1/18 Test #13: editing_regressions ..............   Passed    1.31 sec
+      Start  4: render_protocol
+ 2/18 Test  #4: render_protocol ..................   Passed    1.12 sec
+      Start 14: indentation
+ 3/18 Test #17: integration ......................   Passed    3.45 sec
+      Start 16: exit_prompts
+ 4/18 Test #14: indentation ......................   Passed    1.40 sec
+      Start 10: text_properties
+ 5/18 Test #16: exit_prompts .....................   Passed    1.14 sec
+      Start  8: python_api
+ 6/18 Test #10: text_properties ..................   Passed    0.80 sec
+      Start 15: mode_settings
+ 7/18 Test  #8: python_api .......................   Passed    0.68 sec
+      Start  9: frontends
+ 8/18 Test #15: mode_settings ....................   Passed    0.71 sec
+      Start  7: view_randomized
+ 9/18 Test  #7: view_randomized ..................   Passed    0.30 sec
+      Start  6: core_regressions
+10/18 Test  #9: frontends ........................   Passed    0.40 sec
+      Start  5: search_ui
+11/18 Test  #5: search_ui ........................   Passed    0.18 sec
+      Start  1: terminal_palette
+12/18 Test  #6: core_regressions .................   Passed    0.26 sec
+      Start 12: storage_regressions
+13/18 Test  #1: terminal_palette .................   Passed    0.10 sec
+      Start 11: backend_framing
+14/18 Test #11: backend_framing ..................   Passed    0.05 sec
+      Start 18: documentation
+15/18 Test #12: storage_regressions ..............   Passed    0.08 sec
+16/18 Test #18: documentation ....................   Passed    0.05 sec
+17/18 Test  #3: terminal_input ...................   Passed   10.24 sec
+18/18 Test  #2: terminal_colors ..................   Passed   17.75 sec
+
+100% tests passed out of 18
+
+Total Test time (real) =  17.76 sec

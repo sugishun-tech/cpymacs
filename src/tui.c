@@ -19,6 +19,10 @@
 #include <limits.h>
 
 #define CPYMACS_TUI_ROW_CACHE 1
+/* A CSI-u key can carry 32 seven-digit Unicode scalars, alternate key codes,
+ * modifiers and event metadata. Bound the complete sequence without cutting
+ * valid associated text at the former function-key-sized 64-byte limit. */
+#define CPYMACS_INPUT_SEQUENCE_MAX 512
 
 static struct termios saved_terminal;
 static bool terminal_active;
@@ -145,7 +149,7 @@ static int text_columns(const char *text, size_t length, int limit) {
  * only the two cursor rows, the modeline and the minibuffer. */
 static bool same_layout(json_object *panes,json_object *previous) {
     if(!previous || json_object_array_length(panes)!=json_object_array_length(previous))return false;
-    static const char *const fields[]={"x","y","width","height","gutter","active"};
+    static const char *const fields[]={"x","y","width","height","gutter","active","modeline_visible","separator_width"};
     for(size_t i=0;i<json_object_array_length(panes);i++){
         json_object *a=json_object_array_get_idx(panes,i),*b=json_object_array_get_idx(previous,i);
         for(size_t j=0;j<sizeof fields/sizeof *fields;j++)
@@ -156,14 +160,14 @@ static bool same_layout(json_object *panes,json_object *previous) {
 typedef struct {
     json_object *lines,*previous_lines;
     const char *modeline,*previous_modeline;
-    int x,y,width,height,gutter;
-    bool active;
+    int x,y,width,height,gutter,separator;
+    bool active, modeline_visible;
 } PanePaint;
 static bool same_row(const PanePaint *panes,size_t count,int screenrow) {
     for(size_t i=0;i<count;i++){
         const PanePaint *p=&panes[i];
         if(screenrow<p->y || screenrow>=p->y+p->height)continue;
-        if(screenrow==p->y+p->height-1){
+        if(p->modeline_visible && screenrow==p->y+p->height-1){
             const char *current=p->modeline,*before=p->previous_modeline;
             if(strcmp(current,before))return false;
         }else{
@@ -185,7 +189,7 @@ static void draw_state(Terminal *terminal, char **cache, int *oldrows, int *oldc
     static int hardware_x = -1, hardware_y = -1;
     bool output = false;
     int rows = (int)json_int(state,"rows",24), cols = (int)json_int(state,"cols",80);
-    if (rows < 4 || rows > 200 || cols < 12 || cols > 500) return;
+    if (rows < 1 || rows > 200 || cols < 1 || cols > 500) return;
     uint32_t colors[CP_COLOR_COUNT] = CP_CYBERPUNK_COLORS;
     json_object *palette = json_field(state,"colors");
     if (palette && json_object_is_type(palette,json_type_array))
@@ -219,7 +223,9 @@ static void draw_state(Terminal *terminal, char **cache, int *oldrows, int *oldc
         *info=(PanePaint){.lines=json_field(p,"lines"),.previous_lines=json_field(old,"lines"),
             .x=(int)json_int(p,"x",0),.y=(int)json_int(p,"y",0),
             .width=(int)json_int(p,"width",cols),.height=(int)json_int(p,"height",rows-1),
-            .gutter=(int)json_int(p,"gutter",0),.active=jbool(p,"active",false)};
+            .gutter=(int)json_int(p,"gutter",0),.active=jbool(p,"active",false),
+            .separator=(int)json_int(p,"separator_width",0),
+            .modeline_visible=jbool(p,"modeline_visible",true)};
         info->modeline=info->active && *hint?hint:json_string(p,"modeline","");
         info->previous_modeline=info->active && *terminal->painted_hint?terminal->painted_hint:json_string(old,"modeline","");
         if (info->active) {
@@ -265,10 +271,11 @@ static void draw_state(Terminal *terminal, char **cache, int *oldrows, int *oldc
             const PanePaint *info=&layout[i];
             int x=info->x, y=info->y,width=info->width,height=info->height,gutter=info->gutter;
             if (screenrow < y || screenrow >= y+height || x < 0 || x+width > cols) continue;
-            bool modeline = screenrow == y+height-1;
+            bool modeline = info->modeline_visible && screenrow == y+height-1;
+            int separator=!modeline && info->separator==1 && width>0?1:0;
             int face = modeline ? (info->active ? 9 : 15) : 0;
             fprintf(out,"\033[%d;%dH",screenrow+1,x+1);
-            Paint paint = {.out=out,.limit=width,.face=-1,.cursor=-1};
+            Paint paint = {.out=out,.limit=width-separator,.face=-1,.cursor=-1};
             if (!*prompt && !modeline && screenrow == cursor_y && cursor_x>=x && cursor_x<x+width &&
                 (terminal->dragging || info->active))paint.cursor = cursor_x-x;
             if (modeline) {
@@ -304,6 +311,7 @@ static void draw_state(Terminal *terminal, char **cache, int *oldrows, int *oldc
                 if(eol_face==CP_FACE_SEARCH || eol_face==CP_FACE_SEARCH_OTHER)paint_text(&paint," ",1,eol_face);
             }
             paint_padding(&paint,face);
+            if(separator){paint.limit=width;paint.cursor=-1;paint_ascii(&paint,"|",1,CP_FACE_MODELINE_INACTIVE);}
         }
         if (terminal->menu && screenrow >= terminal->menu_y && screenrow < terminal->menu_y+MENU_ROWS) {
             int width = cols-terminal->menu_x;
@@ -342,7 +350,7 @@ typedef struct {
     size_t start, length, capacity;
     char *paste_text;
     size_t paste_length, paste_capacity, paste_encoded;
-    bool paste, capture, paste_rejected;
+    bool paste, capture, paste_rejected, discard_sequence;
     int64_t escape_since;
     int escape_timeout;
 } Input;
@@ -356,6 +364,8 @@ typedef struct {
     bool release, paste_manual, paste_end;
     const char *notice;
 } InputEvent;
+static void sequence_key(const char *seq,char *key);
+static int extended_sequence(const char *seq,InputEvent *event);
 static int64_t milliseconds(void) {
     struct timespec now; clock_gettime(CLOCK_MONOTONIC,&now);
     return (int64_t)now.tv_sec*1000+now.tv_nsec/1000000;
@@ -432,7 +442,8 @@ static void finish_paste(Input *input,InputEvent *event,bool cancel) {
  * identical bytes, so timing heuristics cannot safely distinguish them. F8
  * opens/closes capture and C-g cancels; everything else is collected without
  * dispatching editor commands. Bracketed sub-pastes remain completely literal.
- * Only recognized terminal mouse reports are ignored outside their brackets. */
+ * Recognized mouse, modifier and key-release reports are ignored outside their
+ * brackets. Extended encodings of F8/C-g keep their capture controls. */
 static bool capture_event(Input *input,InputEvent *event) {
     const unsigned char *s=input->bytes+input->start;size_t n=input->length;
     size_t take=0;
@@ -459,8 +470,31 @@ static bool capture_event(Input *input,InputEvent *event) {
         if(end==n && end<64)return false;
         if(end<n && (s[end]=='M' || s[end]=='m')){consume(input,end+1);return false;}
     }
+    if(n>=3 && s[1]=='[' && s[2]>='0' && s[2]<='9') {
+        size_t end=2;
+        while(end<n && end<CPYMACS_INPUT_SEQUENCE_MAX && s[end]>=0x20 && s[end]<0x40)end++;
+        if(end==n && end<CPYMACS_INPUT_SEQUENCE_MAX)return false;
+        if(end<CPYMACS_INPUT_SEQUENCE_MAX && s[end]>=0x40 && s[end]<=0x7e) {
+            char seq[CPYMACS_INPUT_SEQUENCE_MAX+1];size_t length=end-1;
+            memcpy(seq,s+2,length);seq[length]=0;
+            InputEvent decoded={.type=EVENT_KEY};int extended=extended_sequence(seq,&decoded);
+            if(!extended)sequence_key(seq,decoded.key);
+            bool finish=decoded.type==EVENT_KEY && !strcmp(decoded.key,"<f8>");
+            bool cancel=decoded.type==EVENT_KEY && !strcmp(decoded.key,"C-g");
+            if(decoded.request)json_object_put(decoded.request);
+            if(extended==2 || finish || cancel) {
+                consume(input,end+1);
+                if(finish || cancel){finish_paste(input,event,cancel);return true;}
+                return false;
+            }
+            /* Other sequences are clipboard contents, not editor commands. */
+            if(!append_paste(input,s,end+1))input->paste_rejected=true;
+            consume(input,end+1);return false;
+        }
+    }
     if(!append_paste(input,s,1))input->paste_rejected=true;consume(input,1);return false;
 }
+static bool sequence_number(const char **cursor,unsigned *value);
 static void sequence_key(const char *seq,char *key) {
     const char *mapped=NULL;
     if(!strcmp(seq,"A"))mapped="<up>";else if(!strcmp(seq,"B"))mapped="<down>";
@@ -472,11 +506,13 @@ static void sequence_key(const char *seq,char *key) {
     else if(!strcmp(seq,"S")||!strcmp(seq,"[D"))mapped="<f4>";
     else if(!strcmp(seq,"[E"))mapped="<f5>";
     else if(!strcmp(seq,"Z"))mapped="<backtab>";
-    unsigned code=0,modifier=1;char final=0;int end=0;
+    unsigned code=0,modifier=1;char final=0;
     if(!mapped) {
-        if(sscanf(seq,"%u;%u%c%n",&code,&modifier,&final,&end)!=3 || seq[end]) {
-            modifier=1;end=0;
-            if(sscanf(seq,"%u%c%n",&code,&final,&end)!=2 || seq[end])final=0;
+        const char *p=seq;
+        if(sequence_number(&p,&code)) {
+            bool valid=true;
+            if(*p==';'){p++;valid=sequence_number(&p,&modifier);}
+            if(valid && modifier && modifier<=256 && !((modifier-1)&(8u|16u)) && *p && !p[1])final=*p;
         }
         if(final=='~') {
             switch(code) {
@@ -500,17 +536,131 @@ static void sequence_key(const char *seq,char *key) {
             case 'D':mapped=word?"M-b":"<left>";break;
             case 'H':mapped=word?"M-<":"<home>";break;
             case 'F':mapped=word?"M->":"<end>";break;
+            case 'P':mapped="<f1>";break;case 'Q':mapped="<f2>";break;case 'S':mapped="<f4>";break;
             default:break;
             }
         }
     }
     snprintf(key,80,"%s",mapped?mapped:"<unknown>");
 }
+static bool sequence_number(const char **cursor,unsigned *value) {
+    const char *p=*cursor;unsigned n=0;
+    if(*p<'0' || *p>'9')return false;
+    do {
+        unsigned digit=(unsigned)(*p-'0');
+        if(n>(UINT_MAX-digit)/10)return false;
+        n=n*10+digit;p++;
+    }while(*p>='0' && *p<='9');
+    *cursor=p;*value=n;return true;
+}
+static bool unicode_scalar(unsigned value) {
+    return value<=0x10ffff && (value<0xd800 || value>0xdfff);
+}
+static void scalar_key(unsigned code,char *key) {
+    size_t n=0;
+    if(code<0x80)key[n++]=(char)code;
+    else if(code<0x800){key[n++]=(char)(0xc0|(code>>6));key[n++]=(char)(0x80|(code&63));}
+    else if(code<0x10000){key[n++]=(char)(0xe0|(code>>12));key[n++]=(char)(0x80|((code>>6)&63));key[n++]=(char)(0x80|(code&63));}
+    else{key[n++]=(char)(0xf0|(code>>18));key[n++]=(char)(0x80|((code>>12)&63));key[n++]=(char)(0x80|((code>>6)&63));key[n++]=(char)(0x80|(code&63));}
+    key[n]=0;
+}
+static void modified_character(unsigned code,unsigned modifier,char *key) {
+    unsigned bits=modifier-1;char base[80];
+    /* Lock state is metadata; unsupported Super/Hyper must not insert text. */
+    if((bits&(8u|16u)) || (code>=57344 && code<=63743)){strcpy(key,"<unknown>");return;}
+    bool control=(bits&4)!=0,meta=(bits&(2u|32u))!=0;
+    if(control) {
+        if(code>='a' && code<='z')code-='a'-1;
+        else if(code>='A' && code<='Z')code-='A'-1;
+        else if(code==' ' || code=='@' || code=='2')code=0;
+        else if(code=='[' || code=='3')code=27;
+        else if(code=='\\' || code=='4')code=28;
+        else if(code==']' || code=='5')code=29;
+        else if(code=='^' || code=='~' || code=='6')code=30;
+        else if(code=='_' || code=='/' || code=='7')code=31;
+        else if(code=='?' || code=='8')code=127;
+        else if(code>=32 && code!=127 && code!='0' && code!='1' && code!='9') {
+            char character[8];scalar_key(code,character);
+            snprintf(key,80,"%sC-%s",meta?"M-":"",character);return;
+        }
+    }else if((bits&1) && code>='a' && code<='z')code-='a'-'A';
+    if(code==27)strcpy(base,"ESC");
+    else if(code==9 && (bits&1) && !control)strcpy(base,"<backtab>");
+    else if(code<128)base_key((int)code,base);
+    else scalar_key(code,base);
+    snprintf(key,80,"%s%.75s",meta?"M-":"",base);
+}
+/* CSI-u and xterm modifyOtherKeys can encode the same C-x as the legacy byte
+ * 0x18. Treating them as unknown dropped that prefix and inserted o/0/1.
+ * Kitty release/modifier-only reports are not key presses and must not cancel
+ * a prefix (or execute its command twice). Do not enable a terminal protocol;
+ * decode these forms when an existing terminal/multiplexer already sends them.
+ * References: sw.kovidgoyal.net/kitty/keyboard-protocol/ and
+ * invisible-island.net/xterm/ctlseqs/ctlseqs.html .
+ * Return 0 for another/invalid sequence, 1 for an event, 2 for ignored reports. */
+static int extended_sequence(const char *seq,InputEvent *event) {
+    size_t length=strlen(seq);if(!length)return 0;
+    char final=seq[length-1];bool unicode=final=='u';
+    bool xterm=final=='~' && !strncmp(seq,"27;",3);
+    if(!unicode && !xterm && !strchr(seq,':'))return 0;
+    const char *p=seq;unsigned code,shifted=0,layout=0,modifier=1,type=1,text[32];size_t texts=0;
+    if(!sequence_number(&p,&code))return 0;
+    if(unicode && *p==':') {
+        p++;if(*p>='0' && *p<='9' && !sequence_number(&p,&shifted))return 0;
+        if(*p==':'){p++;if(!sequence_number(&p,&layout))return 0;}
+        if(!unicode_scalar(shifted) || !unicode_scalar(layout))return 0;
+    }
+    if(*p==';') {
+        p++;if(*p>='0' && *p<='9' && !sequence_number(&p,&modifier))return 0;
+        if(*p==':'){p++;if(xterm || !sequence_number(&p,&type))return 0;}
+    }
+    if(*p==';' && (unicode || xterm)) {
+        p++;
+        do {
+            if(texts==sizeof text/sizeof *text || !sequence_number(&p,&text[texts]) || !unicode_scalar(text[texts]))return 0;
+            if(unicode && (text[texts]<32 || (text[texts]>=127 && text[texts]<160)))return 0;
+            texts++;
+            if(*p!=':' || xterm)break;p++;
+        }while(true);
+    }
+    if(*p!=final || p[1] || !modifier || modifier>256 || type<1 || type>3)return 0;
+    if(xterm){if(texts!=1)return 0;code=text[0];texts=0;}
+    if((unicode || xterm) && !unicode_scalar(code))return 0;
+    if(type==3 || (unicode && ((code>=57358 && code<=57360) ||
+                              (code>=57441 && code<=57454))))return 2;
+    if((modifier-1)&(8u|16u)){strcpy(event->key,"<unknown>");return 1;}
+    if(!unicode && !xterm) {
+        char normal[48];snprintf(normal,sizeof normal,"%u;%u%c",code,((modifier-1)&63)+1,final);
+        sequence_key(normal,event->key);return 1;
+    }
+    if(texts && !((modifier-1)&62)) {
+        /* Associated IME text can contain more than one Unicode scalar. Keep
+           it as ordered key events, including user bindings and macro hooks. */
+        json_object *keys=json_object_new_array();
+        for(size_t i=0;i<texts;i++){char key[8];scalar_key(text[i],key);json_object_array_add(keys,json_object_new_string(key));}
+        event->type=EVENT_REQUEST;event->request=request_new("keys");
+        json_object_object_add(event->request,"keys",keys);return 1;
+    }
+    if((modifier-1)&4){if(layout)code=layout;}
+    else if(((modifier-1)&1) && shifted)code=shifted;
+    modified_character(code,modifier,event->key);return 1;
+}
 static bool next_event(Input *input,InputEvent *event) {
     memset(event,0,sizeof *event);
     for(;;) {
         if(!input->length)return false;
         const unsigned char *s=input->bytes+input->start;size_t n=input->length;
+        if(input->discard_sequence) {
+            size_t take=0;while(take<n && s[take]>=0x20 && s[take]<0x40)take++;
+            if(take<n) {
+                /* A fresh ESC or C0 control cancels an unfinished sequence.
+                   Leave that byte for the ordinary decoder so C-g and a new
+                   C-x prefix work immediately, even after malformed input. */
+                if(s[take]>=0x40 && s[take]<=0x7e)take++;
+                input->discard_sequence=false;
+            }
+            consume(input,take);continue;
+        }
         if(input->paste) {
             const unsigned char *end=memmem(s,n,"\033[201~",6);
             size_t take=end?(size_t)(end-s):n>5?n-5:0;
@@ -538,9 +688,10 @@ static bool next_event(Input *input,InputEvent *event) {
             if(s[1]=='[' || s[1]=='O') {
                 size_t end=2;
                 if(n>2 && s[1]=='[' && s[2]=='[')end++;
-                while(end<n && end<64 && !(s[end]>=0x40 && s[end]<=0x7e))end++;
+                while(end<n && end<CPYMACS_INPUT_SEQUENCE_MAX && s[end]>=0x20 && s[end]<0x40)end++;
                 if(end==n)return false;
-                if(end==64){consume(input,end);strcpy(event->key,"<unknown>");return true;}
+                if(end==CPYMACS_INPUT_SEQUENCE_MAX){consume(input,end);input->discard_sequence=true;strcpy(event->key,"<unknown>");return true;}
+                if(s[end]<0x40 || s[end]>0x7e){consume(input,end);strcpy(event->key,"<unknown>");return true;}
                 if(s[1]=='[' && s[2]=='M' && end==2) {
                     if(n<6)return false;
                     if(s[3]<32 || s[4]<33 || s[5]<33){consume(input,6);strcpy(event->key,"<unknown>");return true;}
@@ -548,21 +699,32 @@ static bool next_event(Input *input,InputEvent *event) {
                     event->x=(int)s[4]-33;event->y=(int)s[5]-33;
                     event->release=(event->button&3)==3;consume(input,6);return true;
                 }
-                char seq[65];size_t length=end-1;memcpy(seq,s+2,length);seq[length]=0;consume(input,end+1);
+                char seq[CPYMACS_INPUT_SEQUENCE_MAX+1];size_t length=end-1;memcpy(seq,s+2,length);seq[length]=0;consume(input,end+1);
                 if(!strcmp(seq,"200~") || !strcmp(seq,"19~")) {
                     input->capture=!strcmp(seq,"19~");input->paste=!input->capture;
                     input->paste_length=input->paste_encoded=0;input->paste_rejected=false;
                     event->type=EVENT_PASTE_START;event->paste_manual=input->capture;return true;
                 }
                 if(s[1]=='[' && seq[0]=='<') {
-                    unsigned button,x,y;char final;int consumed=0;
-                    if(sscanf(seq,"<%u;%u;%u%c%n",&button,&x,&y,&final,&consumed)==4 && !seq[consumed] && (final=='M'||final=='m') && x && y && x<=INT_MAX && y<=INT_MAX) {
-                        event->type=EVENT_MOUSE;event->button=button;event->x=(int)x-1;event->y=(int)y-1;event->release=final=='m';return true;
+                    const char *at=seq+1;unsigned button=0,x=0,y=0;
+                    bool valid=sequence_number(&at,&button) && *at==';';
+                    if(valid){at++;valid=sequence_number(&at,&x) && *at==';';}
+                    if(valid){at++;valid=sequence_number(&at,&y);}
+                    if(valid && (*at=='M'||*at=='m') && !at[1] && x && y && x<=INT_MAX && y<=INT_MAX) {
+                        event->type=EVENT_MOUSE;event->button=button;event->x=(int)x-1;event->y=(int)y-1;event->release=*at=='m';return true;
                     }
                 }
                 /* Focus reports and a stray paste closer are not key presses. */
                 if(!strcmp(seq,"I")||!strcmp(seq,"O")||!strcmp(seq,"201~"))continue;
-                sequence_key(seq,event->key);return true;
+                int extended=extended_sequence(seq,event);
+                if(extended==2)continue;
+                if(!extended)sequence_key(seq,event->key);
+                if(event->type==EVENT_KEY && !strcmp(event->key,"<f8>")) {
+                    input->capture=true;input->paste=false;
+                    input->paste_length=input->paste_encoded=0;input->paste_rejected=false;
+                    event->type=EVENT_PASTE_START;event->paste_manual=true;
+                }
+                return true;
             }
             if(s[1]==27){consume(input,1);strcpy(event->key,"ESC");return true;}
             bool invalid=false;size_t length=character_length(s+1,n-1,&invalid);
@@ -601,7 +763,9 @@ static bool coordinates(Terminal *terminal,int x,int y,int *index,int64_t *line,
     for(size_t i=0;i<json_object_array_length(panes);i++) {
         json_object *p=json_object_array_get_idx(panes,i);int px=(int)json_int(p,"x",0),py=(int)json_int(p,"y",0);
         int w=(int)json_int(p,"width",0),h=(int)json_int(p,"height",0),gutter=(int)json_int(p,"gutter",0);
-        if(x<px || x>=px+w || y<py || y>=py+h-1)continue;
+        int modeline=jbool(p,"modeline_visible",true)?1:0;
+        int separator=(int)json_int(p,"separator_width",0);
+        if(x<px || x>=px+w-separator || y<py || y>=py+h-modeline)continue;
         *index=(int)json_int(p,"index",0);*line=json_int(p,"top",0)+y-py;
         int col=x-px-gutter;if(col<0)col=0;*column=json_int(p,"left",0)+col;return true;
     }
@@ -812,7 +976,7 @@ int tui_run(Connection *connection,const char *color_policy,const char *cursor_p
            ioctl also covers that case; unchanged sizes do not contact backend. */
         struct winsize size={0};ioctl(STDOUT_FILENO,TIOCGWINSZ,&size);
         int rows=size.ws_row?size.ws_row:24,cols=size.ws_col?size.ws_col:80;
-        if(rows<4)rows=4;if(rows>200)rows=200;if(cols<12)cols=12;if(cols>500)cols=500;
+        if(rows<1)rows=1;if(rows>200)rows=200;if(cols<1)cols=1;if(cols>500)cols=500;
         if(resized || !terminal.state || rows!=terminal.rows || cols!=terminal.cols) {
             resized=0;terminal.rows=rows;terminal.cols=cols;
             terminal.menu=false;issue(&terminal,request_new("snapshot"));

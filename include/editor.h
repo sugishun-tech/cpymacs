@@ -8,6 +8,7 @@
 #define CP_MAX_BUFFERS 256
 #define CP_KILL_RING 60
 #define CP_MAX_PANES 8
+#define CP_MAX_WINDOW_NODES (2 * CP_MAX_PANES - 1)
 #define CP_PROMPT_MAX 4096
 
 typedef struct {
@@ -57,6 +58,21 @@ typedef struct {
     int buffer;
     size_t top, left, point;
 } Pane;
+/* Internal combination nodes have pane=-1; unused slots have pane=-2.
+ * Children are in display/cyclic order. Weight is the child's cell extent
+ * when its combination was last changed, so unrelated edges remain fixed. */
+typedef struct {
+    int pane, parent, first, next, weight;
+    bool right;
+} WindowNode;
+typedef struct {
+    WindowNode nodes[CP_MAX_WINDOW_NODES];
+    int root;
+} WindowLayout;
+typedef struct {
+    int x, y, width, height;
+    bool visible;
+} PaneRect;
 typedef struct {
     char key[100], command[100], mode[80];
 } Binding;
@@ -66,7 +82,7 @@ typedef struct Editor {
     int current, next_id, pending_buffer;
     Pane panes[CP_MAX_PANES];
     int pane_count, active_pane;
-    bool split_vertical;
+    WindowLayout layout;
     Binding *bindings;
     size_t binding_count, binding_cap;
     char *kill_ring[CP_KILL_RING];
@@ -80,10 +96,11 @@ typedef struct Editor {
        previews keep the save question active and restore the window layout. */
     int close_mode, close_origin_buffer, close_origin_pane;
     Pane close_origin_views[CP_MAX_PANES];
+    WindowLayout close_origin_layout;
     int close_origin_count, close_preview_pane;
     int close_ids[CP_MAX_BUFFERS];
     size_t close_count, close_index;
-    bool close_all, close_stop, close_origin_vertical;
+    bool close_all, close_stop;
     size_t input_point, search_origin;
     bool search_backward, search_failed, search_wrapped;
     size_t search_match_start, search_match_end, search_limit;
@@ -134,6 +151,12 @@ void editor_bind(Editor *e,const char *key,const char *command,const char *mode)
 void editor_default_bindings(Editor *e);
 json_object *editor_command_names(Editor *e);
 json_object *editor_snapshot(Editor *e,int rows,int cols);
+void editor_windows_init(Editor *e);
+/* Split returns the new pane index, or -1 without altering the layout. */
+int editor_split_window(Editor *e,bool right);
+bool editor_delete_window(Editor *e);
+void editor_only_window(Editor *e);
+int editor_window_rects(const Editor *e,int rows,int cols,PaneRect rects[CP_MAX_PANES]);
 uint64_t editor_state_id(const Editor *e,int rows,int cols);
 json_object *editor_request(Editor *e,json_object *req);
 size_t editor_column(Buffer *b,size_t point);

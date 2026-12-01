@@ -36,6 +36,7 @@ void editor_init(Editor *e) {
     unsigned long c[]=CP_CYBERPUNK_COLORS;
     memcpy(e->colors,c,sizeof c); e->pane_count=1;
     Buffer *b=editor_new_buffer(e,"*scratch*"); e->panes[0].buffer=b->id;
+    editor_windows_init(e);
     editor_default_bindings(e);
     editor_message(e,"cpymacs | C-x C-f open | C-x C-s save | C-x C-c quit | M-x commands");
 }
@@ -77,6 +78,11 @@ void editor_relocate_panes(Editor *e,Buffer *b,size_t at,size_t removed,size_t a
        later window switch inside a newly inserted UTF-8 code point. */
     for(int i=0;i<e->pane_count;i++)if(e->panes[i].buffer==b->id)
         e->panes[i].point=relocate(e->panes[i].point,at,removed,added,true);
+    /* Save hooks may edit while the original layout is parked behind a
+       confirmation or diff preview. Its points remain text markers too. */
+    if(e->close_mode)for(int i=0;i<e->close_origin_count;i++)
+        if(e->close_origin_views[i].buffer==b->id)
+            e->close_origin_views[i].point=relocate(e->close_origin_views[i].point,at,removed,added,true);
 }
 /* Reverse a nearby width checkpoint without rescanning a very long line.
    Tab widths depend on their starting column, so they deliberately use the

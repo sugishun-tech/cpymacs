@@ -1,0 +1,87 @@
+{
+  "version": "0.2.6",
+  "date": "2026-12-01",
+  "method": "Release/LTO; one warm-up followed by seven runs; native command and text edit timing, excluding Python startup, IPC and painting. New feature only; no append-only TAB speedup comparison.",
+  "medians": {
+    "prefix_lines": 50000,
+    "first_tab_ms": 6.336687,
+    "cycle_count": 10000,
+    "cycles_ms": 9.414974,
+    "cycle_mean_us": 0.941497,
+    "advancing_rows": 9999,
+    "advancing_ms": 15.134049,
+    "advancing_mean_us": 1.513556
+  },
+  "samples": [
+    {
+      "prefix_lines": 50000,
+      "first_tab_ms": 6.728957,
+      "cycle_count": 10000,
+      "cycles_ms": 11.492533,
+      "cycle_mean_us": 1.149253,
+      "advancing_rows": 9999,
+      "advancing_ms": 16.117831,
+      "advancing_mean_us": 1.611944
+    },
+    {
+      "prefix_lines": 50000,
+      "first_tab_ms": 6.511629,
+      "cycle_count": 10000,
+      "cycles_ms": 7.413838,
+      "cycle_mean_us": 0.741384,
+      "advancing_rows": 9999,
+      "advancing_ms": 14.61632,
+      "advancing_mean_us": 1.461778
+    },
+    {
+      "prefix_lines": 50000,
+      "first_tab_ms": 7.537445,
+      "cycle_count": 10000,
+      "cycles_ms": 7.479758,
+      "cycle_mean_us": 0.747976,
+      "advancing_rows": 9999,
+      "advancing_ms": 15.156123,
+      "advancing_mean_us": 1.515764
+    },
+    {
+      "prefix_lines": 50000,
+      "first_tab_ms": 6.336687,
+      "cycle_count": 10000,
+      "cycles_ms": 7.62655,
+      "cycle_mean_us": 0.762655,
+      "advancing_rows": 9999,
+      "advancing_ms": 15.134049,
+      "advancing_mean_us": 1.513556
+    },
+    {
+      "prefix_lines": 50000,
+      "first_tab_ms": 6.116174,
+      "cycle_count": 10000,
+      "cycles_ms": 10.803155,
+      "cycle_mean_us": 1.080316,
+      "advancing_rows": 9999,
+      "advancing_ms": 14.781447,
+      "advancing_mean_us": 1.478293
+    },
+    {
+      "prefix_lines": 50000,
+      "first_tab_ms": 6.291257,
+      "cycle_count": 10000,
+      "cycles_ms": 9.414974,
+      "cycle_mean_us": 0.941497,
+      "advancing_rows": 9999,
+      "advancing_ms": 14.999707,
+      "advancing_mean_us": 1.500121
+    },
+    {
+      "prefix_lines": 50000,
+      "first_tab_ms": 6.197847,
+      "cycle_count": 10000,
+      "cycles_ms": 10.479607,
+      "cycle_mean_us": 1.047961,
+      "advancing_rows": 9999,
+      "advancing_ms": 16.300576,
+      "advancing_mean_us": 1.630221
+    }
+  ]
+}

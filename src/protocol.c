@@ -81,10 +81,13 @@ json_object *editor_request(Editor *e,json_object *req) {
        !field_type(req,"no_snapshot",json_type_boolean,false) || !field_type(req,"force",json_type_boolean,false))
         return failure("rows/cols must be integers; no_snapshot/force must be booleans");
     int64_t r64=json_int(req,"rows",e->rows),c64=json_int(req,"cols",e->cols);
-    int rows=(int)(r64<4?4:r64>200?200:r64),cols=(int)(c64<12?12:c64>500?500:c64);
+    int rows=(int)(r64<1?1:r64>200?200:r64),cols=(int)(c64<1?1:c64>500?500:c64);
     if(!field_type(req,"expected_state_id",json_type_int,false))return failure("expected_state_id must be an integer");
     if(json_field(req,"expected_state_id") && (uint64_t)json_int(req,"expected_state_id",-1)!=editor_state_id(e,rows,cols))
         return failure("Paste cancelled: destination changed while reading clipboard");
+    /* Layout commands use the dimensions of this request, including commands
+       without snapshots and the first input after a terminal resize. */
+    e->rows=rows;e->cols=cols;
     if(!strcmp(op,"open") || !strcmp(op,"replace") || !strcmp(op,"set_text") ||
        !strcmp(op,"point"))e->last_kind=0;
     if(!strcmp(op,"poll")) {

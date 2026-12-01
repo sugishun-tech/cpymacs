@@ -1,0 +1,81 @@
+{
+  "version": "0.2.6",
+  "baseline": "0.2.5",
+  "date": "2026-12-01",
+  "compiler": "cc (Debian 14.2.0-19) 14.2.0",
+  "python": "3.12.14",
+  "minimum_python_syntax_checked": "3.10",
+  "json_c": "0.18",
+  "builds": {
+    "release": {
+      "ctest_groups_passed": 18,
+      "python_cases": 305,
+      "python_skipped": 3,
+      "python_passed": 302,
+      "unittest_suites": 14,
+      "log": "test-logs/0.2.6-release-ctest.txt",
+      "detailed_log": "test-logs/0.2.6-release-details.txt"
+    },
+    "sanitized": {
+      "ctest_groups_passed": 18,
+      "python_cases": 305,
+      "python_skipped": 3,
+      "python_passed": 302,
+      "unittest_suites": 14,
+      "log": "test-logs/0.2.6-sanitized-ctest.txt",
+      "detailed_log": "test-logs/0.2.6-sanitized-details.txt"
+    }
+  },
+  "sanitizer_options": {
+    "ASAN_OPTIONS": "detect_leaks=0:halt_on_error=1",
+    "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1"
+  },
+  "installation": {
+    "result": "pass",
+    "version": "0.2.6",
+    "relocated_prefix": true,
+    "non_system_python_without_ld_library_path": true,
+    "installed_module_loaded": true,
+    "configured_literal_tab_indent": true,
+    "byte_verified_terminal_paste_save": true,
+    "terminal_only": true,
+    "log": "test-logs/0.2.6-install-smoke.txt"
+  },
+  "new_test_suites": {
+    "indentation": 29,
+    "mode_settings": 11,
+    "exit_prompts": 19
+  },
+  "emacs_comparison": {
+    "version": "30.1",
+    "use_short_answers": false,
+    "enable_recursive_minibuffers": false,
+    "exact_prompt_matches": 3,
+    "comparison": "exit-prompt-comparison-0.2.6.json",
+    "runtime_reference": "emacs-exit-reference-0.2.6.json",
+    "pty_kill_choices": "emacs-kill-tty-reference-0.2.6.json",
+    "unified_diff_application_fixtures_passed": 7,
+    "unified_diff_evidence": "close-diff-application-0.2.6.json"
+  },
+  "independent_indentation_review": {
+    "reported_counterexamples_passed": 23,
+    "warm_cold_cache_comparisons_passed": 160,
+    "record": "independent-indent-review-0.2.6.json"
+  },
+  "performance": {
+    "baseline_comparison": "performance-0.2.6.json",
+    "new_indentation_workload": "indent-performance-0.2.6.json"
+  },
+  "limits": [
+    "Three tests requiring AF_UNIX listening sockets are skipped because the execution environment forbids them; socketpairs and framing tests run.",
+    "Windows PuTTY and a physical Japanese IME were not run; real PTYs receive compatible input sequences.",
+    "LeakSanitizer is disabled; AddressSanitizer and UndefinedBehaviorSanitizer are enabled.",
+    "Indentation uses preceding lexical structure and tolerates incomplete source; it is not a full Python/Cython compiler or whole-file AST validator.",
+    "Modified unnamed buffers retain cpymacs confirmation protection, extending the ordinary Emacs scratch-buffer policy."
+  ],
+  "documentation": {
+    "pages": 13,
+    "log": "test-logs/0.2.6-docs.txt",
+    "local_links_and_fragments": 246
+  }
+}

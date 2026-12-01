@@ -1,0 +1,68 @@
+{
+  "emacs_version": "30.1",
+  "path": "/tmp/cpymacs-emacs-close-BJBPrD.txt",
+  "save_messages": [
+    "Save file /tmp/cpymacs-emacs-close-BJBPrD.txt? (y, n, !, ., q, C-r, C-f, d or C-h) ",
+    "Save file /tmp/cpymacs-emacs-close-BJBPrD.txt? (y, n, !, ., q, C-r, C-f, d or C-h) q"
+  ],
+  "long_prompts": [
+    "Buffer cpymacs-emacs-close-BJBPrD.txt modified; kill anyway? (yes/no/save and then kill) "
+  ],
+  "recursive_minibuffers": false,
+  "preview_buffer": "cpymacs-emacs-close-BJBPrD.txt",
+  "save_keys": [
+    [
+      "y",
+      "act"
+    ],
+    [
+      "Y",
+      "act"
+    ],
+    [
+      "SPC",
+      "act"
+    ],
+    [
+      "n",
+      "skip"
+    ],
+    [
+      "N",
+      "skip"
+    ],
+    [
+      "DEL",
+      "skip"
+    ],
+    [
+      "q",
+      "exit"
+    ],
+    [
+      "RET",
+      "exit"
+    ],
+    [
+      "ESC",
+      "prefix"
+    ],
+    [
+      ".",
+      "act-and-exit"
+    ],
+    [
+      "!",
+      "automatic"
+    ],
+    [
+      "C-h",
+      "help"
+    ],
+    [
+      "?",
+      "help"
+    ]
+  ],
+  "actual_exit_prompt": "Modified buffers exist; exit anyway? (yes or no) "
+}

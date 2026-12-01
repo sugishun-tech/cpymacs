@@ -1,0 +1,30 @@
+[
+  {
+    "case": "yes_prefix",
+    "answer": "y\r",
+    "status": "(\"*scratch*\" nil nil)",
+    "saved": "old\n",
+    "prompt_seen": true
+  },
+  {
+    "case": "no_prefix",
+    "answer": "n\r",
+    "status": "(\"no_prefix.txt\" \"/tmp/emacs-close-tty-l61cvkbk/no_prefix.txt\" t)",
+    "saved": "old\n",
+    "prompt_seen": true
+  },
+  {
+    "case": "save_prefix",
+    "answer": "s\r",
+    "status": "(\"*scratch*\" nil nil)",
+    "saved": "old\nnew\n",
+    "prompt_seen": true
+  },
+  {
+    "case": "empty",
+    "answer": "\r",
+    "status": "(\"*scratch*\" nil nil)",
+    "saved": "old\nnew\n",
+    "prompt_seen": true
+  }
+]

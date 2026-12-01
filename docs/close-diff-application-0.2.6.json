@@ -1,0 +1,44 @@
+[
+  {
+    "case": 0,
+    "valid_unified_diff": true,
+    "patch_exit": 0,
+    "stderr": ""
+  },
+  {
+    "case": 1,
+    "valid_unified_diff": true,
+    "patch_exit": 0,
+    "stderr": ""
+  },
+  {
+    "case": 2,
+    "valid_unified_diff": true,
+    "patch_exit": 0,
+    "stderr": ""
+  },
+  {
+    "case": 3,
+    "valid_unified_diff": true,
+    "patch_exit": 0,
+    "stderr": ""
+  },
+  {
+    "case": 4,
+    "valid_unified_diff": true,
+    "patch_exit": 0,
+    "stderr": ""
+  },
+  {
+    "case": 5,
+    "valid_unified_diff": true,
+    "patch_exit": 0,
+    "stderr": ""
+  },
+  {
+    "case": 6,
+    "valid_unified_diff": true,
+    "patch_exit": 0,
+    "stderr": ""
+  }
+]

@@ -1,0 +1,450 @@
+{
+  "version": "0.2.7",
+  "baseline": "0.2.6 (attached source archive)",
+  "date": "2026-12-01",
+  "compiler": "cc (Debian 14.2.0-19) 14.2.0",
+  "compiler_flags": "CMake Release: -O3 -DNDEBUG -flto=auto -fno-fat-lto-objects; same compiler and libraries for both versions",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cpu": "AMD EPYC 9V74 80-Core Processor",
+  "repetitions": 9,
+  "warmup_per_executable": 1,
+  "method": "Separate processes on the same shared host. Alternate before/after within each repetition and reverse order on odd repetitions. Median of nine measured runs after one unrecorded warm-up. No concurrent project builds or test suites during measurement.",
+  "workloads": {
+    "cold_syntax_and_search": {
+      "harness": "bench/bench_search_syntax.c",
+      "harness_sha256": "ac4781e76415ef8dec1dc13dd198bd73b8b9a864cd781cbd026583dbaa1112d0",
+      "medians_ms": {
+        "before": {
+          "forward_miss_ms": 1.461802,
+          "backward_miss_ms": 1.631688,
+          "reverse_byte_miss_ms": 1.419368,
+          "repeated_forward_ms": 1.476134,
+          "repeated_backward_ms": 1.697227,
+          "syntax_cold_ms": 49.362464
+        },
+        "after": {
+          "forward_miss_ms": 1.447882,
+          "backward_miss_ms": 1.643776,
+          "reverse_byte_miss_ms": 1.423274,
+          "repeated_forward_ms": 1.436715,
+          "repeated_backward_ms": 1.681063,
+          "syntax_cold_ms": 15.630328
+        }
+      },
+      "speedup": {
+        "forward_miss_ms": 1.0096140431333493,
+        "backward_miss_ms": 0.9926461999688523,
+        "reverse_byte_miss_ms": 0.9972556233023298,
+        "repeated_forward_ms": 1.0274368959744975,
+        "repeated_backward_ms": 1.009615344576616,
+        "syntax_cold_ms": 3.15812080207146
+      },
+      "reduction_percent": {
+        "forward_miss_ms": 0.9522493470388027,
+        "backward_miss_ms": -0.7408279033736864,
+        "reverse_byte_miss_ms": -0.2751929027567268,
+        "repeated_forward_ms": 2.6704215199975123,
+        "repeated_backward_ms": 0.9523770244051044,
+        "syntax_cold_ms": 68.33560010294461
+      },
+      "samples": {
+        "before": [
+          {
+            "input_bytes": 8388608,
+            "searches": 12,
+            "forward_miss_ms": 1.643526,
+            "backward_miss_ms": 1.631688,
+            "reverse_byte_miss_ms": 1.378937,
+            "repeated_forward_ms": 1.535002,
+            "repeated_backward_ms": 1.671629,
+            "syntax_rows": 100000,
+            "syntax_cold_jumps": 3,
+            "syntax_cold_ms": 48.695038
+          },
+          {
+            "input_bytes": 8388608,
+            "searches": 12,
+            "forward_miss_ms": 1.354951,
+            "backward_miss_ms": 1.670928,
+            "reverse_byte_miss_ms": 1.419368,
+            "repeated_forward_ms": 1.378557,
+            "repeated_backward_ms": 1.790948,
+            "syntax_rows": 100000,
+            "syntax_cold_jumps": 3,
+            "syntax_cold_ms": 48.924304
+          },
+          {
+            "input_bytes": 8388608,
+            "searches": 12,
+            "forward_miss_ms": 1.512558,
+            "backward_miss_ms": 1.684928,
+            "reverse_byte_miss_ms": 1.357054,
+            "repeated_forward_ms": 1.476134,
+            "repeated_backward_ms": 1.95157,
+            "syntax_rows": 100000,
+            "syntax_cold_jumps": 3,
+            "syntax_cold_ms": 51.782911
+          },
+          {
+            "input_bytes": 8388608,
+            "searches": 12,
+            "forward_miss_ms": 1.461802,
+            "backward_miss_ms": 1.622404,
+            "reverse_byte_miss_ms": 1.637907,
+            "repeated_forward_ms": 1.525519,
+            "repeated_backward_ms": 1.694282,
+            "syntax_rows": 100000,
+            "syntax_cold_jumps": 3,
+            "syntax_cold_ms": 49.362464
+          },
+          {
+            "input_bytes": 8388608,
+            "searches": 12,
+            "forward_miss_ms": 1.346598,
+            "backward_miss_ms": 1.658008,
+            "reverse_byte_miss_ms": 1.723828,
+            "repeated_forward_ms": 4.899651,
+            "repeated_backward_ms": 5.176809,
+            "syntax_rows": 100000,
+            "syntax_cold_jumps": 3,
+            "syntax_cold_ms": 53.997607
+          },
+          {
+            "input_bytes": 8388608,
+            "searches": 12,
+            "forward_miss_ms": 1.404456,
+            "backward_miss_ms": 1.603846,
+            "reverse_byte_miss_ms": 1.526691,
+            "repeated_forward_ms": 1.422443,
+            "repeated_backward_ms": 1.697227,
+            "syntax_rows": 100000,
+            "syntax_cold_jumps": 3,
+            "syntax_cold_ms": 49.813044
+          },
+          {
+            "input_bytes": 8388608,
+            "searches": 12,
+            "forward_miss_ms": 1.377245,
+            "backward_miss_ms": 1.688674,
+            "reverse_byte_miss_ms": 1.375753,
+            "repeated_forward_ms": 1.416594,
+            "repeated_backward_ms": 1.718849,
+            "syntax_rows": 100000,
+            "syntax_cold_jumps": 3,
+            "syntax_cold_ms": 47.809385
+          },
+          {
+            "input_bytes": 8388608,
+            "searches": 12,
+            "forward_miss_ms": 1.470245,
+            "backward_miss_ms": 1.61932,
+            "reverse_byte_miss_ms": 1.555483,
+            "repeated_forward_ms": 1.498608,
+            "repeated_backward_ms": 1.673261,
+            "syntax_rows": 100000,
+            "syntax_cold_jumps": 3,
+            "syntax_cold_ms": 49.700053
+          },
+          {
+            "input_bytes": 8388608,
+            "searches": 12,
+            "forward_miss_ms": 1.50691,
+            "backward_miss_ms": 1.582985,
+            "reverse_byte_miss_ms": 1.389714,
+            "repeated_forward_ms": 1.468222,
+            "repeated_backward_ms": 1.65275,
+            "syntax_rows": 100000,
+            "syntax_cold_jumps": 3,
+            "syntax_cold_ms": 48.970284
+          }
+        ],
+        "after": [
+          {
+            "input_bytes": 8388608,
+            "searches": 12,
+            "forward_miss_ms": 1.463084,
+            "backward_miss_ms": 1.580481,
+            "reverse_byte_miss_ms": 1.38719,
+            "repeated_forward_ms": 1.38738,
+            "repeated_backward_ms": 1.811619,
+            "syntax_rows": 100000,
+            "syntax_cold_jumps": 3,
+            "syntax_cold_ms": 15.630328
+          },
+          {
+            "input_bytes": 8388608,
+            "searches": 12,
+            "forward_miss_ms": 1.558458,
+            "backward_miss_ms": 1.826231,
+            "reverse_byte_miss_ms": 1.450986,
+            "repeated_forward_ms": 1.38742,
+            "repeated_backward_ms": 1.914093,
+            "syntax_rows": 100000,
+            "syntax_cold_jumps": 3,
+            "syntax_cold_ms": 17.829651
+          },
+          {
+            "input_bytes": 8388608,
+            "searches": 12,
+            "forward_miss_ms": 1.485898,
+            "backward_miss_ms": 1.778089,
+            "reverse_byte_miss_ms": 1.36738,
+            "repeated_forward_ms": 1.478337,
+            "repeated_backward_ms": 1.625619,
+            "syntax_rows": 100000,
+            "syntax_cold_jumps": 3,
+            "syntax_cold_ms": 17.923983
+          },
+          {
+            "input_bytes": 8388608,
+            "searches": 12,
+            "forward_miss_ms": 1.36073,
+            "backward_miss_ms": 1.656526,
+            "reverse_byte_miss_ms": 1.442454,
+            "repeated_forward_ms": 2.609791,
+            "repeated_backward_ms": 1.653381,
+            "syntax_rows": 100000,
+            "syntax_cold_jumps": 3,
+            "syntax_cold_ms": 15.63902
+          },
+          {
+            "input_bytes": 8388608,
+            "searches": 12,
+            "forward_miss_ms": 1.348601,
+            "backward_miss_ms": 1.643776,
+            "reverse_byte_miss_ms": 1.423274,
+            "repeated_forward_ms": 1.535864,
+            "repeated_backward_ms": 1.681063,
+            "syntax_rows": 100000,
+            "syntax_cold_jumps": 3,
+            "syntax_cold_ms": 15.502315
+          },
+          {
+            "input_bytes": 8388608,
+            "searches": 12,
+            "forward_miss_ms": 1.320279,
+            "backward_miss_ms": 1.623706,
+            "reverse_byte_miss_ms": 1.390665,
+            "repeated_forward_ms": 1.436715,
+            "repeated_backward_ms": 1.632679,
+            "syntax_rows": 100000,
+            "syntax_cold_jumps": 3,
+            "syntax_cold_ms": 15.608264
+          },
+          {
+            "input_bytes": 8388608,
+            "searches": 12,
+            "forward_miss_ms": 1.36103,
+            "backward_miss_ms": 1.582183,
+            "reverse_byte_miss_ms": 1.38054,
+            "repeated_forward_ms": 1.376293,
+            "repeated_backward_ms": 1.629564,
+            "syntax_rows": 100000,
+            "syntax_cold_jumps": 3,
+            "syntax_cold_ms": 15.076293
+          },
+          {
+            "input_bytes": 8388608,
+            "searches": 12,
+            "forward_miss_ms": 1.447882,
+            "backward_miss_ms": 1.62668,
+            "reverse_byte_miss_ms": 1.4475,
+            "repeated_forward_ms": 1.388752,
+            "repeated_backward_ms": 1.716916,
+            "syntax_rows": 100000,
+            "syntax_cold_jumps": 3,
+            "syntax_cold_ms": 15.295143
+          },
+          {
+            "input_bytes": 8388608,
+            "searches": 12,
+            "forward_miss_ms": 1.590447,
+            "backward_miss_ms": 1.773191,
+            "reverse_byte_miss_ms": 1.501392,
+            "repeated_forward_ms": 1.464346,
+            "repeated_backward_ms": 1.691378,
+            "syntax_rows": 100000,
+            "syntax_cold_jumps": 3,
+            "syntax_cold_ms": 16.272785
+          }
+        ]
+      }
+    },
+    "warm_python_viewport": {
+      "harness": "bench/bench_viewport.c",
+      "harness_sha256": "2f3cd180209d040098c49d11020d3f927542d7bc4f3cbeec4075b3b3347e5cbd",
+      "medians_ms": {
+        "before": {
+          "viewport_ms": 981.787571
+        },
+        "after": {
+          "viewport_ms": 972.578788
+        }
+      },
+      "speedup": {
+        "viewport_ms": 1.0094684185113032
+      },
+      "reduction_percent": {
+        "viewport_ms": 0.9379608452997901
+      },
+      "samples": {
+        "before": [
+          {
+            "input_bytes": 1520000,
+            "frames": 4000,
+            "rows": 40,
+            "columns": 100,
+            "viewport_ms": 981.787571,
+            "checksum": 152000
+          },
+          {
+            "input_bytes": 1520000,
+            "frames": 4000,
+            "rows": 40,
+            "columns": 100,
+            "viewport_ms": 997.510813,
+            "checksum": 152000
+          },
+          {
+            "input_bytes": 1520000,
+            "frames": 4000,
+            "rows": 40,
+            "columns": 100,
+            "viewport_ms": 970.691002,
+            "checksum": 152000
+          },
+          {
+            "input_bytes": 1520000,
+            "frames": 4000,
+            "rows": 40,
+            "columns": 100,
+            "viewport_ms": 946.941827,
+            "checksum": 152000
+          },
+          {
+            "input_bytes": 1520000,
+            "frames": 4000,
+            "rows": 40,
+            "columns": 100,
+            "viewport_ms": 972.83139,
+            "checksum": 152000
+          },
+          {
+            "input_bytes": 1520000,
+            "frames": 4000,
+            "rows": 40,
+            "columns": 100,
+            "viewport_ms": 958.887491,
+            "checksum": 152000
+          },
+          {
+            "input_bytes": 1520000,
+            "frames": 4000,
+            "rows": 40,
+            "columns": 100,
+            "viewport_ms": 1002.482902,
+            "checksum": 152000
+          },
+          {
+            "input_bytes": 1520000,
+            "frames": 4000,
+            "rows": 40,
+            "columns": 100,
+            "viewport_ms": 1017.452408,
+            "checksum": 152000
+          },
+          {
+            "input_bytes": 1520000,
+            "frames": 4000,
+            "rows": 40,
+            "columns": 100,
+            "viewport_ms": 998.71824,
+            "checksum": 152000
+          }
+        ],
+        "after": [
+          {
+            "input_bytes": 1520000,
+            "frames": 4000,
+            "rows": 40,
+            "columns": 100,
+            "viewport_ms": 972.578788,
+            "checksum": 152000
+          },
+          {
+            "input_bytes": 1520000,
+            "frames": 4000,
+            "rows": 40,
+            "columns": 100,
+            "viewport_ms": 987.017666,
+            "checksum": 152000
+          },
+          {
+            "input_bytes": 1520000,
+            "frames": 4000,
+            "rows": 40,
+            "columns": 100,
+            "viewport_ms": 991.0684,
+            "checksum": 152000
+          },
+          {
+            "input_bytes": 1520000,
+            "frames": 4000,
+            "rows": 40,
+            "columns": 100,
+            "viewport_ms": 965.388407,
+            "checksum": 152000
+          },
+          {
+            "input_bytes": 1520000,
+            "frames": 4000,
+            "rows": 40,
+            "columns": 100,
+            "viewport_ms": 944.298805,
+            "checksum": 152000
+          },
+          {
+            "input_bytes": 1520000,
+            "frames": 4000,
+            "rows": 40,
+            "columns": 100,
+            "viewport_ms": 966.866259,
+            "checksum": 152000
+          },
+          {
+            "input_bytes": 1520000,
+            "frames": 4000,
+            "rows": 40,
+            "columns": 100,
+            "viewport_ms": 949.912398,
+            "checksum": 152000
+          },
+          {
+            "input_bytes": 1520000,
+            "frames": 4000,
+            "rows": 40,
+            "columns": 100,
+            "viewport_ms": 1039.282254,
+            "checksum": 152000
+          },
+          {
+            "input_bytes": 1520000,
+            "frames": 4000,
+            "rows": 40,
+            "columns": 100,
+            "viewport_ms": 980.580496,
+            "checksum": 152000
+          }
+        ]
+      }
+    }
+  },
+  "limitations": [
+    "Native harnesses, not end-to-end typing latency or a PuTTY/SSH/network measurement.",
+    "cold_syntax_and_search: 12 searches per needle through 8 MiB text; syntax timing scans 100,000 Python rows three times with lexical caches reset before each jump.",
+    "warm_python_viewport: 4,000 snapshots of a 40x100 viewport over a 20,000-line Python buffer, including JSON construction and layout/state hashing; startup, transport, terminal painting and cold lexing excluded.",
+    "Search code was unchanged; small timing differences in search metrics may reflect host noise and compiler code layout.",
+    "A measured improvement in cold lexical-state scanning does not imply the same speedup for all editing operations.",
+    "Timing and relative performance depend on the document, build flags, host load and hardware."
+  ]
+}

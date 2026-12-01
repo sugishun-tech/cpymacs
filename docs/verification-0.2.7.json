@@ -1,0 +1,106 @@
+{
+  "version": "0.2.7",
+  "baseline": "0.2.6",
+  "date": "2026-12-01",
+  "status": "verified",
+  "compiler": "cc (Debian 14.2.0-19) 14.2.0",
+  "python": "3.12.14",
+  "minimum_python_syntax_checked": "3.10",
+  "json_c": "0.18",
+  "builds": {
+    "release": {
+      "exit_code": 0,
+      "groups": 21,
+      "python_cases": 338,
+      "python_skipped": 3,
+      "python_passed": 335,
+      "python_suites": 16,
+      "seconds": 17.602
+    },
+    "sanitized": {
+      "exit_code": 0,
+      "groups": 21,
+      "python_cases": 338,
+      "python_skipped": 3,
+      "python_passed": 335,
+      "python_suites": 16,
+      "seconds": 20.025
+    }
+  },
+  "sanitizer_options": {
+    "ASAN_OPTIONS": "detect_leaks=0:halt_on_error=1",
+    "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1"
+  },
+  "installation": {
+    "result": "pass",
+    "version": "0.2.7",
+    "relocated_prefix": true,
+    "installed_module_loaded": true,
+    "external_runtime_without_environment_overrides": true,
+    "configured_literal_tab_indent": true,
+    "nested_split_rectangles": true,
+    "byte_verified_terminal_paste_save": true,
+    "normal_clean_exit": true
+  },
+  "window_layout": {
+    "test_methods": 18,
+    "random_operations": 1200,
+    "eight_window_delete_resplit_cycles": 70,
+    "emacs_version": "30.1",
+    "emacs_cases": 10,
+    "emacs_geometry_snapshots_matched": 46,
+    "reference": "emacs-window-reference-0.2.7.json",
+    "minimum_render_size": [
+      1,
+      1
+    ],
+    "maximum_render_size": [
+      200,
+      500
+    ],
+    "maximum_windows": 8
+  },
+  "terminal_input": {
+    "test_methods": 38,
+    "log": "test-logs/0.2.7-terminal-input.txt",
+    "old_new_reproduction": "terminal-input-0.2.7.json",
+    "independent_followup_pty_cases": 9
+  },
+  "save_close": {
+    "test_methods": 22,
+    "nested_layout_restored": true,
+    "same_buffer_preview_point_preserved": true,
+    "parked_points_relocated_after_save_hook": true,
+    "tiny_preview_safe_failure": true
+  },
+  "syntax_state": {
+    "differential_comparisons": 101592,
+    "dialects": 8,
+    "states": 9,
+    "release_passed": true,
+    "asan_ubsan_passed": true
+  },
+  "performance": "performance-0.2.7.json",
+  "logs": {
+    "release_summary": "test-logs/0.2.7-release-ctest.txt",
+    "release_details": "test-logs/0.2.7-release-details.txt",
+    "sanitized_summary": "test-logs/0.2.7-sanitized-ctest.txt",
+    "sanitized_details": "test-logs/0.2.7-sanitized-details.txt",
+    "install": "test-logs/0.2.7-install-smoke.txt"
+  },
+  "limits": [
+    "Windows PuTTY and a physical Japanese IME were not run. Real Linux PTYs received legacy, CSI-u and xterm-compatible sequences.",
+    "Legacy raw Ctrl-x rapid typing alone did not reproduce the reported suffix leakage; extended Ctrl-x, release and lock reports did reproduce it.",
+    "Three AF_UNIX listening-socket dependent cases are explicitly skipped by the execution environment; socketpair/framing tests run.",
+    "LeakSanitizer is disabled because of runtime restrictions; AddressSanitizer and UndefinedBehaviorSanitizer are enabled.",
+    "Deletion selects the adjacent absorbing window, not GNU Emacs default MRU focus history.",
+    "The eight-window and 200-row/500-column rendering limits remain. Larger terminals are clipped safely; tiny ones retain the logical window tree.",
+    "Extended keyboard decoding is a compatibility subset and does not enable a new keyboard protocol in the terminal.",
+    "Performance gains refer to cold lexical-state scanning, not all editing operations."
+  ],
+  "documentation": {
+    "pages": 13,
+    "local_links_and_fragments": 247,
+    "log": "test-logs/0.2.7-docs.txt"
+  }
+}

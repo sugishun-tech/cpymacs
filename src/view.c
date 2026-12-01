@@ -18,7 +18,12 @@ uint64_t editor_state_id(const Editor *e,int rows,int cols) {
 #define HASH(v) h=hash_bytes(h,&(v),sizeof(v))
 #define STRING(v) do { const char *str=(v); if(str)h=hash_bytes(h,str,strlen(str)+1);else{const char zero=0;h=hash_bytes(h,&zero,1);} } while(0)
     HASH(rows);HASH(cols);HASH(e->current);HASH(e->active_pane);HASH(e->pane_count);
-    HASH(e->split_vertical);HASH(e->kill_generation);HASH(e->show_line_numbers);HASH(e->show_highlight);
+    HASH(e->layout.root);
+    for(int i=0;i<CP_MAX_WINDOW_NODES;i++){
+        const WindowNode *n=&e->layout.nodes[i];
+        HASH(n->pane);HASH(n->parent);HASH(n->first);HASH(n->next);HASH(n->weight);HASH(n->right);
+    }
+    HASH(e->kill_generation);HASH(e->show_line_numbers);HASH(e->show_highlight);
     HASH(e->colors);HASH(e->quit);HASH(e->detach);HASH(e->input_point);
     STRING(e->message);STRING(e->prompt);STRING(e->prompt_command);STRING(e->input);STRING(e->key_prefix);STRING(e->theme);
     HASH(e->search_buffer);HASH(e->search_has_match);HASH(e->search_match_start);HASH(e->search_match_end);
@@ -179,7 +184,7 @@ static json_object *visible_line(Editor *e,Buffer *b,size_t row,size_t left,int 
     free(matches);free(raw);free(display);if(lex)json_object_put(lex);return result;
 }
 json_object *editor_snapshot(Editor *e,int rows,int cols) {
-    if(rows<4)rows=4;if(rows>200)rows=200;if(cols<12)cols=12;if(cols>500)cols=500;e->rows=rows;e->cols=cols;
+    if(rows<1)rows=1;if(rows>200)rows=200;if(cols<1)cols=1;if(cols>500)cols=500;e->rows=rows;e->cols=cols;
     json_object *out=json_object_new_object(),*panes=json_object_new_array(),*colors=json_object_new_array();
     json_set_int(out,"protocol",1);json_set_int(out,"kill_generation",(int64_t)e->kill_generation);json_set_int(out,"rows",rows);json_set_int(out,"cols",cols);json_set_string(out,"message",e->message);
     json_set_string(out,"prompt",e->prompt);json_set_string(out,"input",e->input);json_set_int(out,"input_point",(int64_t)e->input_point);
@@ -203,27 +208,29 @@ json_object *editor_snapshot(Editor *e,int rows,int cols) {
     json_set_int(search_state,"match_end",search.current?(int64_t)search.current_end:-1);
     }
     json_object_object_add(out,"search",search_state);
-    int pane_count=e->pane_count;
-    if(e->split_vertical && cols/pane_count<12)pane_count=1;
-    if(!e->split_vertical && (rows-1)/pane_count<3)pane_count=1;
-    for(int visible=0;visible<pane_count;visible++) {
-        int index=pane_count==1?e->active_pane:visible;Pane *p=&e->panes[index];Buffer *b=editor_by_id(e,p->buffer);if(!b)continue;
+    PaneRect rects[CP_MAX_PANES];editor_window_rects(e,rows,cols,rects);
+    for(int index=0;index<e->pane_count;index++) {
+        if(!rects[index].visible)continue;
+        Pane *p=&e->panes[index];Buffer *b=editor_by_id(e,p->buffer);if(!b)continue;
         size_t point=index==e->active_pane?b->point:p->point;if(point>text_size(&b->text))point=text_size(&b->text);
-        int x=e->split_vertical?(visible*cols)/pane_count:0,y=e->split_vertical?0:(visible*(rows-1))/pane_count;
-        int width=e->split_vertical?((visible+1)*cols)/pane_count-x:cols;
-        int height=e->split_vertical?rows-1:((visible+1)*(rows-1))/pane_count-y;
-        int gutter=e->show_line_numbers?8:0;if(gutter>width/2)gutter=0;int textcols=width-gutter,textrows=height-1;
+        int x=rects[index].x,y=rects[index].y,width=rects[index].width,height=rects[index].height;
+        bool modeline_visible=height>1;
+        int gutter=e->show_line_numbers?8:0;if(gutter>width/2)gutter=0;
+        int separator_width=x+width<cols?1:0;
+        int textcols=width-gutter-separator_width,textrows=height-(modeline_visible?1:0);
         size_t row=text_line_of(&b->text,point),column=editor_column(b,point);
         /* Each pane owns a relocated point. An edit in another pane can move
            that point before its old top/left, including beyond a now-shorter
            document. Keep inactive panes usable after those edits as well. */
-        if(row<p->top)p->top=row;if(row>=p->top+(size_t)textrows)p->top=row-(size_t)textrows+1;
-        if(column<p->left)p->left=column;if(column>=p->left+(size_t)textcols)p->left=column-(size_t)textcols+1;
+        if(textrows>0){if(row<p->top)p->top=row;if(row-p->top>=(size_t)textrows)p->top=row-(size_t)textrows+1;}
+        if(textcols>0){if(column<p->left)p->left=column;if(column-p->left>=(size_t)textcols)p->left=column-(size_t)textcols+1;}
         json_object *pane=json_object_new_object(),*lines=json_object_new_array();
         json_set_int(pane,"index",index);json_set_int(pane,"id",b->id);json_set_int(pane,"x",x);json_set_int(pane,"y",y);json_set_int(pane,"width",width);json_set_int(pane,"height",height);json_set_int(pane,"gutter",gutter);
         json_set_int(pane,"top",(int64_t)p->top);json_set_int(pane,"left",(int64_t)p->left);json_set_int(pane,"point",(int64_t)point);json_set_int(pane,"mark",(int64_t)b->mark);
         json_set_int(pane,"size",(int64_t)text_size(&b->text));json_set_int(pane,"characters",(int64_t)text_chars(&b->text));json_set_int(pane,"line_count",(int64_t)text_lines(&b->text));json_set_int(pane,"revision",(int64_t)b->revision);
-        json_set_int(pane,"cursor_row",(int64_t)row-(int64_t)p->top);json_set_int(pane,"cursor_col",(int64_t)column-(int64_t)p->left+gutter);
+        json_set_int(pane,"cursor_row",textrows>0?(int64_t)row-(int64_t)p->top:0);json_set_int(pane,"cursor_col",(int64_t)column-(int64_t)p->left+gutter);
+        json_object_object_add(pane,"modeline_visible",json_object_new_boolean(modeline_visible));
+        json_set_int(pane,"separator_width",separator_width);
         json_set_int(pane,"tab_width",b->tab_width);json_set_int(pane,"indent_width",b->indent_width);
         json_object_object_add(pane,"indent_tabs_mode",json_object_new_boolean(b->indent_tabs_mode));
         json_set_string(pane,"name",b->name);json_set_string(pane,"path",b->path?b->path:"");json_set_string(pane,"mode",b->mode);

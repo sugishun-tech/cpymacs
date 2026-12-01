@@ -285,6 +285,11 @@ static void query_next(Editor *e) {
     char label[100];snprintf(label,sizeof label,"Replace with \"%.*s%s\"? y/n/!/q: ",(int)n,e->replace_to,e->replace_to[n]?"...":"");
     prompt(e,label,"query-step","");
 }
+static int window_text_rows(const Editor *e) {
+    PaneRect rects[CP_MAX_PANES];editor_window_rects(e,e->rows,e->cols,rects);
+    int height=rects[e->active_pane].height;
+    return height>1?height-1:height;
+}
 static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool explicit_count) {
     Buffer *b=editor_buffer(e); size_t size=text_size(&b->text); int previous_kind=e->last_kind;
     e->last_kind=0; bool line_motion=!strcmp(cmd,"next-line") || !strcmp(cmd,"previous-line");
@@ -337,14 +342,15 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
         b->point=editor_at_column(b,(size_t)row,b->goal); return true;
     }
     if(CMD("scroll-up-command") || CMD("scroll-down-command")) {
-        long amount=explicit_count?count:(e->rows-4); if(amount<1 && !explicit_count) amount=1;
+        long amount=explicit_count?count:(window_text_rows(e)-2); if(amount<1 && !explicit_count) amount=1;
         if(CMD("scroll-down-command")) amount=-amount;
         long row=(long)text_line_of(&b->text,b->point)+amount; if(row<0) row=0; if((size_t)row>=text_lines(&b->text)) row=(long)text_lines(&b->text)-1;
         b->point=editor_at_column(b,(size_t)row,editor_column(b,b->point));
         long top=(long)e->panes[e->active_pane].top+amount; e->panes[e->active_pane].top=top<0?0:(size_t)top; return true;
     }
     if(CMD("recenter-top-bottom")) {
-        size_t line=text_line_of(&b->text,b->point),half=(size_t)(e->rows>4?e->rows/2:1); e->panes[e->active_pane].top=line>half?line-half:0; return true;
+        size_t line=text_line_of(&b->text,b->point),half=(size_t)window_text_rows(e)/2;
+        e->panes[e->active_pane].top=line>half?line-half:0; return true;
     }
     if(CMD("newline") || CMD("newline-and-indent") || CMD("open-line")) {
         if(count<0 || count>100000) { editor_message(e,"Invalid newline count"); return false; }
@@ -531,20 +537,16 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
         }
         bool ok=show_text(e,"*Buffer List*",out);free(out);return ok;
     }
-    if(CMD("split-window-below") || CMD("split-window-right")) {
-        if(e->pane_count>=CP_MAX_PANES){editor_message(e,"Window limit reached");return false;}
-        e->panes[e->active_pane].point=b->point;e->panes[e->pane_count++]=e->panes[e->active_pane];e->split_vertical=CMD("split-window-right");return true;
-    }
+    if(CMD("split-window-below") || CMD("split-window-right"))
+        return editor_split_window(e,CMD("split-window-right"))>=0;
     if(CMD("other-window")) {
-        e->panes[e->active_pane].point=b->point;long n=(e->active_pane+count)%e->pane_count;if(n<0)n+=e->pane_count;e->active_pane=(int)n;
+        e->panes[e->active_pane].point=b->point;
+        /* Wrap in display order, including negative numeric arguments. */
+        long n=(e->active_pane+count%e->pane_count)%e->pane_count;if(n<0)n+=e->pane_count;e->active_pane=(int)n;
         Buffer *q=editor_by_id(e,e->panes[n].buffer);if(q){editor_switch(e,q);q->point=e->panes[n].point>text_size(&q->text)?text_size(&q->text):e->panes[n].point;}return true;
     }
-    if(CMD("delete-other-windows")) {e->panes[0]=e->panes[e->active_pane];e->active_pane=0;e->pane_count=1;return true;}
-    if(CMD("delete-window")) {
-        if(e->pane_count==1){editor_message(e,"Cannot delete the sole window");return false;}
-        memmove(e->panes+e->active_pane,e->panes+e->active_pane+1,(size_t)(e->pane_count-e->active_pane-1)*sizeof(Pane));e->pane_count--;if(e->active_pane>=e->pane_count)e->active_pane=0;
-        Buffer *q=editor_by_id(e,e->panes[e->active_pane].buffer);if(q){editor_switch(e,q);q->point=e->panes[e->active_pane].point;}return true;
-    }
+    if(CMD("delete-other-windows")){editor_only_window(e);return true;}
+    if(CMD("delete-window"))return editor_delete_window(e);
     if(CMD("display-line-numbers-mode")){e->show_line_numbers=!e->show_line_numbers;return true;}
     if(CMD("toggle-read-only")){b->readonly=!b->readonly;return true;}
     if(CMD("start-kbd-macro")) {
