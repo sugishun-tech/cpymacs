@@ -1,4 +1,6 @@
-# 端末版の操作と移行（0.2.5）
+# 端末版の操作と移行（0.2.6）
+
+インデント候補・言語別設定・Emacs互換の終了確認は[設定と操作](docs/configuration-ja.md)を参照。
 
 ## 起動
 
@@ -58,4 +60,4 @@ CRが残ったLinux向け設定ファイルを開き、次の順で操作する�
 
 ## 検証と詳細
 
-今回の修正内容・測定条件・制約は`REVIEW-ja.md`、実行ログは`docs/test-logs/0.2.5-*`、計測値は`docs/performance-0.2.5.json`を参照。
+今回の修正内容・測定条件・制約は`REVIEW-ja.md`、実行ログは`docs/test-logs/0.2.6-*`、計測値は`docs/performance-0.2.6.json`を参照。

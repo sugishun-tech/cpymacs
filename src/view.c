@@ -31,7 +31,7 @@ uint64_t editor_state_id(const Editor *e,int rows,int cols) {
     for(size_t i=0;i<e->buffer_count;i++){
         const Buffer *b=e->buffers[i];HASH(b->id);HASH(b->revision);HASH(b->point);HASH(b->mark);
         HASH(b->state);HASH(b->saved_state);HASH(b->mark_active);HASH(b->selection_origin);HASH(b->readonly);HASH(b->crlf);HASH(b->cr_only);
-        HASH(b->tab_width);HASH(b->indent_width);HASH(b->auto_indent);HASH(b->syntax.kind);
+        HASH(b->tab_width);HASH(b->indent_width);HASH(b->indent_tabs_mode);HASH(b->auto_indent);HASH(b->syntax.kind);
         STRING(b->name);STRING(b->path);STRING(b->mode);STRING(b->syntax.name);STRING(b->syntax.keywords);STRING(b->syntax.builtins);
     }
 #undef HASH
@@ -105,13 +105,19 @@ static unsigned char *search_styles(const SearchPaint *paint,Buffer *b,size_t at
 }
 static json_object *visible_line(Editor *e,Buffer *b,size_t row,size_t left,int cols,size_t point,const SearchPaint *search) {
     json_object *result=json_object_new_object(),*styles=json_object_new_array();
-    size_t line_start=text_line_start(&b->text,row),end=text_line_end(&b->text,row);
-    size_t column=0,at=editor_at_column_ex(b,row,left,&column),rawlen=end-at;
+    size_t line_start=text_line_start(&b->text,row),eol_end=text_line_start(&b->text,row+1),end=eol_end;
+    if(end>line_start && text_byte(&b->text,end-1)=='\n')end--;
+    if(end>line_start && text_byte(&b->text,end-1)=='\r')end--;
+    /* The usual unscrolled viewport already knows its byte position. Avoid
+       seeking column zero again, which rescanned line boundaries and copied
+       up to 4 KiB per visible row before rendering even began. Non-ASCII line
+       starts retain the seek so leading zero-width characters are skipped. */
+    bool seek=left || text_byte(&b->text,line_start)>=128;
+    size_t column=0,at=seek?editor_at_column_ex(b,row,left,&column):line_start,rawlen=end-at;
     if(rawlen>(size_t)cols*8+8)rawlen=(size_t)cols*8+8;
     while(rawlen && !text_boundary(&b->text,at+rawlen))rawlen--;
     char *raw=text_slice(&b->text,at,rawlen),*display=xmalloc(rawlen+(size_t)cols+32);size_t out=0,i=0;
-    int eol_face=0;size_t eol_end=end;
-    if(search->length && search->buffer==b && row+1<text_lines(&b->text))eol_end=text_line_start(&b->text,row+1);
+    int eol_face=0;
     unsigned char *matches=search_styles(search,b,at,rawlen,end,eol_end,&eol_face);size_t match_end=0;int match_face=0;
     json_object *lex=NULL;size_t spanindex=0;
     /* Large-file and pathological-line guards bound interactive lexing work. */
@@ -208,13 +214,18 @@ json_object *editor_snapshot(Editor *e,int rows,int cols) {
         int height=e->split_vertical?rows-1:((visible+1)*(rows-1))/pane_count-y;
         int gutter=e->show_line_numbers?8:0;if(gutter>width/2)gutter=0;int textcols=width-gutter,textrows=height-1;
         size_t row=text_line_of(&b->text,point),column=editor_column(b,point);
-        if(index==e->active_pane){if(row<p->top)p->top=row;if(row>=p->top+(size_t)textrows)p->top=row-(size_t)textrows+1;if(column<p->left)p->left=column;if(column>=p->left+(size_t)textcols)p->left=column-(size_t)textcols+1;}
+        /* Each pane owns a relocated point. An edit in another pane can move
+           that point before its old top/left, including beyond a now-shorter
+           document. Keep inactive panes usable after those edits as well. */
+        if(row<p->top)p->top=row;if(row>=p->top+(size_t)textrows)p->top=row-(size_t)textrows+1;
+        if(column<p->left)p->left=column;if(column>=p->left+(size_t)textcols)p->left=column-(size_t)textcols+1;
         json_object *pane=json_object_new_object(),*lines=json_object_new_array();
         json_set_int(pane,"index",index);json_set_int(pane,"id",b->id);json_set_int(pane,"x",x);json_set_int(pane,"y",y);json_set_int(pane,"width",width);json_set_int(pane,"height",height);json_set_int(pane,"gutter",gutter);
         json_set_int(pane,"top",(int64_t)p->top);json_set_int(pane,"left",(int64_t)p->left);json_set_int(pane,"point",(int64_t)point);json_set_int(pane,"mark",(int64_t)b->mark);
         json_set_int(pane,"size",(int64_t)text_size(&b->text));json_set_int(pane,"characters",(int64_t)text_chars(&b->text));json_set_int(pane,"line_count",(int64_t)text_lines(&b->text));json_set_int(pane,"revision",(int64_t)b->revision);
         json_set_int(pane,"cursor_row",(int64_t)row-(int64_t)p->top);json_set_int(pane,"cursor_col",(int64_t)column-(int64_t)p->left+gutter);
         json_set_int(pane,"tab_width",b->tab_width);json_set_int(pane,"indent_width",b->indent_width);
+        json_object_object_add(pane,"indent_tabs_mode",json_object_new_boolean(b->indent_tabs_mode));
         json_set_string(pane,"name",b->name);json_set_string(pane,"path",b->path?b->path:"");json_set_string(pane,"mode",b->mode);
         json_object_object_add(pane,"active",json_object_new_boolean(index==e->active_pane));json_object_object_add(pane,"modified",json_object_new_boolean(b->state!=b->saved_state));
         json_object_object_add(pane,"mark_active",json_object_new_boolean(b->mark_active));json_object_object_add(pane,"readonly",json_object_new_boolean(b->readonly));

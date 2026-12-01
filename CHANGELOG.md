@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.6 - 2026-12-01
+
+- Replace append-only Python/Cython TAB with native structural indentation candidates: choose the likely level first, then cycle rightward and wrap. Reuse a lexical prefix checkpoint and repeated-TAB candidates; preserve text-relative point, Unicode, line endings, paste bytes and undo history. Handle enclosing suites, branch headers, continuations, comments, strings and Cython declarations.
+- Add per-language `api.configure_mode` settings for spaces/tabs, indentation width, tab display width and automatic indentation. Preserve four-space ordinary defaults and the optional profile's two-space web defaults. Explicit settings win over the profile, including its mode-local TAB binding.
+- Reproduce GNU Emacs 30.1 default per-buffer save questions and long-answer exit/kill confirmations, verified with an actual Emacs executable. Implement all listed save choices, preview/help/diff, filename continuation, save-all and save-some-buffers. Failed saves never discard editing buffers. Keep protection for modified unnamed buffers.
+- Prevent help and buffer-list diagnostics from overwriting ordinary editing buffers with matching names. Preserve filename length and UTF-8 boundaries in close prompts.
+- Reduce LF-only file-open scanning and redundant viewport line/column lookups. Keep inactive split-pane points visible after edits and history traversal; reset indentation cycling after explicit pointer moves.
+- Add focused indentation, mode-setting, close-prompt and split-pane regressions, Emacs prompt reference capture and native performance benchmarks. See `docs/configuration-ja.md`, `REVIEW-ja.md` and the 0.2.6 verification records.
+
 ## 0.2.5 - 2026-11-30
 
 - Decode terminal paste CR/LF/CRLF to the destination buffer's EOL convention, preventing CR-only PuTTY-style input from silently corrupting Unix configuration files. Preserve indentation, literal tabs, blank lines and trailing whitespace; raw file I/O and internal clipboard/kill-ring operations remain byte-exact.

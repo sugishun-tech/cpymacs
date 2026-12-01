@@ -225,6 +225,38 @@ class RenderProtocolTests(unittest.TestCase):
     def test_right_edge_combining_mark_is_retained(self):
         self.set('a'*19+'e\u0301X')
         self.assertEqual(self.pane['lines'][0]['text'],'a'*19+'e\u0301')
+    def test_leading_zero_width_run_does_not_hide_visible_text(self):
+        self.set('\u0301'*500+'visible')
+        self.assertEqual(self.pane['lines'][0]['text'],'visible')
+    def test_inactive_pane_follows_relocated_point_after_large_deletion(self):
+        self.req('snapshot',rows=12,cols=80)
+        document=''.join(f'line{i:03}\n' for i in range(100))
+        self.set(document)
+        self.req('point',byte=len(document))
+        self.req('command',name='split-window-right')
+        self.req('point',byte=0)
+        self.req('replace',start=0,end=len(document)-8,text='')
+        for action in (None,'undo','redo'):
+            if action:self.req('command',name=action)
+            with self.subTest(action=action):
+                for pane in self.state['panes']:
+                    self.assertGreaterEqual(pane['cursor_row'],0)
+                    self.assertLess(pane['cursor_row'],pane['height']-1)
+                    self.assertLess(pane['top'],pane['line_count'])
+                inactive=next(p for p in self.state['panes'] if not p['active'])
+                self.assertTrue(any(row['line']>=0 for row in inactive['lines']))
+    def test_inactive_pane_horizontal_offset_follows_shortened_line(self):
+        self.req('snapshot',rows=12,cols=80)
+        self.set('x'*1000)
+        self.req('point',byte=1000)
+        self.req('command',name='split-window-right')
+        self.req('point',byte=0)
+        self.req('replace',start=0,end=995,text='')
+        for pane in self.state['panes']:
+            self.assertGreaterEqual(pane['cursor_col'],0)
+            self.assertLess(pane['cursor_col'],pane['width'])
+        inactive=next(p for p in self.state['panes'] if not p['active'])
+        self.assertLessEqual(inactive['left'],5)
     def test_hit_test_is_read_only_and_counts_tabs_and_utf8(self):
         self.set('\t日本語 tail')
         before=self.pane['point']

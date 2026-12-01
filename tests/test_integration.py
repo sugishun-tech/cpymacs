@@ -847,10 +847,10 @@ api.bind_key("C-c r", "redefine-macro")
         s.keys('x')
         s.command('kill-buffer', 'other')
         self.assertIn('modified', s.state['prompt'])
-        s.keys('n')
+        s.keys('n', 'o', 'RET')
         self.assertEqual(s.text(), 'x')
         s.command('kill-buffer', 'other')
-        s.keys('y')
+        s.keys('y', 'e', 's', 'RET')
         self.assertEqual(s.text(), 'keep')
 
     def test_window_split_switch_and_delete(self):
@@ -871,6 +871,9 @@ api.bind_key("C-c r", "redefine-macro")
         self.assertFalse(s.state['quit'])
         s.keys('n')
         self.assertEqual(s.text(), 'x')
+        self.assertEqual(s.state['prompt'], 'Modified buffers exist; exit anyway? (yes or no) ')
+        s.keys('n', 'o', 'RET')
+        self.assertFalse(s.state['quit'])
 
     def test_atomic_save_and_clean_undo(self):
         target = self.directory / 'document.txt'
@@ -1098,7 +1101,13 @@ api.bind_key("C-c r", "redefine-macro")
                 width = 4 if mode in ('python-mode', 'cython-mode') else 2
                 self.assertEqual(s.pane['tab_width'], width)
                 s.keys('TAB')
-                self.assertEqual(s.text(), ' '*width)
+                if mode in ('python-mode', 'cython-mode'):
+                    self.assertEqual(s.text(), '')  # Module scope has only column zero.
+                    s.set('if True:\n', len('if True:\n'))
+                    s.keys('TAB')
+                    self.assertEqual(s.text(), 'if True:\n' + ' '*width)
+                else:
+                    self.assertEqual(s.text(), ' '*width)
 
     def test_profile_web_literal_tab_and_raw_return(self):
         s = self.session('--config', PROFILE, self.directory / 'index.tsx')

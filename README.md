@@ -45,3 +45,6 @@ cmake --install build --prefix "$HOME/.local"
 
 Python設定は `~/.config/cpymacs/init.py` に置く。
 付属設定を試す場合は `~/.local/bin/cpymacs --config examples/dotemacs.py file.py`。
+
+Python／CythonのTabは構文からインデント候補を選ぶ。初回は推奨候補、続けて押すと右の候補へ進み、右端から左端へ戻る。
+言語別のタブ／空白数は `api.configure_mode(...)` で設定できる。設定例と終了時の確認操作は [設定と操作](docs/configuration-ja.md) を参照。

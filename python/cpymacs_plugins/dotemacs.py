@@ -1,8 +1,9 @@
 """Behavioral port of the supplied dotemacs.el, using bundled Python plugins.
 
-The base editor keeps four-space TAB insertion. This optional profile uses two
-literal spaces in web modes, disables their automatic indentation, and enables
-Python/Cython formatting on C-c C-r. See docs/migration.html for explicit limits.
+The base editor uses four-space indentation. This optional profile defaults to
+two spaces in web modes, disables their automatic indentation, and enables
+Python/Cython formatting on C-c C-r. Explicit configure_mode settings take
+precedence. See docs/migration.html for explicit limits.
 """
 from . import modes, cyberpunk, python_format
 
@@ -14,17 +15,20 @@ WEB_MODES = {
 
 
 def editing_setup(api):
-    if api.buffer["mode"] in WEB_MODES:
-        api.set_option("tab_width", 2)
-        api.set_option("indent_width", 2)
-        api.set_option("auto_indent", False)
-    elif api.buffer["mode"] in {"python-mode", "python-ts-mode", "cython-mode"}:
-        api.set_option("tab_width", 4)
-        api.set_option("indent_width", 4)
+    mode = api.buffer["mode"]
+    if mode in WEB_MODES:
+        api._configure_mode_defaults(mode, tab_width=2, indent_width=2,
+                                     indent_tabs_mode=False, auto_indent=False)
 
 
 def insert_two_spaces(api):
     api.insert("  ")  # The supplied interactive Lisp function ignores its prefix.
+
+
+def insert_mode_indent(api):
+    # Preserve the profile's one-unit TAB behavior, including with a prefix,
+    # while allowing each language's configured tabs/spaces to be used.
+    api.run_command("indent-for-tab-command")
 
 
 def install(api):
@@ -34,27 +38,10 @@ def install(api):
     cyberpunk.install(api)
     python_format.install(api)
     api.add_command("my/insert-two-spaces", insert_two_spaces)
+    api.add_command("my/insert-mode-indent", insert_mode_indent)
     for mode in WEB_MODES:
-        api.bind_key("TAB", "my/insert-two-spaces", mode=mode)
+        api._configure_mode_defaults(mode, tab_width=2, indent_width=2,
+                                     indent_tabs_mode=False, auto_indent=False)
+        api.bind_key("TAB", "my/insert-mode-indent", mode=mode)
         api.bind_key("RET", "newline", mode=mode)
-    modes.ACTIVATION_HOOKS.append(editing_setup)
-    # Manual mode commands must apply the same local settings as extension detection.
-    for mode in sorted(WEB_MODES):
-        def command(editor, selected=mode):
-            from . import web_modes
-            if selected.startswith("css"):
-                values = ("css", 4, web_modes.CSS_WORDS)
-            elif selected.startswith("typescript"):
-                values = ("typescript", 2, web_modes.TS_WORDS)
-            elif selected.startswith("js"):
-                values = ("javascript", 2, web_modes.JS_WORDS)
-            elif selected == "php-mode":
-                values = ("php", 2, web_modes.PHP_WORDS)
-            elif selected == "jinja2-mode":
-                values = ("jinja", 5, web_modes.JINJA_WORDS)
-            else:
-                values = ("html", 3, web_modes.TS_WORDS + " " + web_modes.PHP_WORDS + " " + web_modes.JINJA_WORDS)
-            web_modes.activate(editor, selected, *values)
-            editing_setup(editor)
-        api.add_command(mode, command)
     modes.detect(api)

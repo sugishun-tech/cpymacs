@@ -52,9 +52,6 @@ def install(api):
     for name, (syntax, kind, words) in definitions.items():
         def command(editor, name=name, syntax=syntax, kind=kind, words=words):
             editor.set_mode(name, syntax, kind, words)
-            editor.set_option("tab_width", 4)
-            editor.set_option("indent_width", 4)
-            editor.set_option("auto_indent", False)
         api.add_command(name, command)
     api.add_command("normal-mode", detect)
     api.on("after_open", detect)

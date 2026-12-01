@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #define _XOPEN_SOURCE 700
 #include "editor.h"
+#include "indent.h"
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,6 +41,7 @@ void editor_init(Editor *e) {
 }
 static void edit_free(Edit *d) { free(d->removed); free(d->added); }
 static void free_buffer(Buffer *b) {
+    editor_indent_destroy(b);
     editor_lex_destroy(b);
     text_free(&b->text);free(b->path);free(b->name);
     free(b->syntax.name);free(b->syntax.keywords);free(b->syntax.builtins);free(b->lex_states);
@@ -230,7 +232,10 @@ bool editor_open(Editor *e,const char *path) {
     bool bom=n>=3 && !memcmp(s,"\xef\xbb\xbf",3); if(bom) { memmove(s,s+3,n-3); n-=3; s[n]=0; }
     if(!utf8_valid(s,n)) { editor_message(e,"Unsupported encoding: use UTF-8 text without NUL bytes"); free(s); free(p); return false; }
     bool crlf=false,any_lf=false,any_cr=false;
-    for(size_t i=0;i<n;i++) {
+    /* LF-only files need no per-character newline classification. The libc
+       search can skip ordinary source files in wide vectorized blocks; files
+       containing CR retain the exact mixed/CRLF/CR detection below. */
+    if(memchr(s,'\r',n))for(size_t i=0;i<n;i++) {
         if(s[i]=='\r') {
             if(i+1<n && s[i+1]=='\n'){crlf=true;i++;}else any_cr=true;
         } else if(s[i]=='\n')any_lf=true;

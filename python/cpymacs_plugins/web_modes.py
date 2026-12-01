@@ -8,9 +8,6 @@ CSS_WORDS = "important inherit initial unset revert auto none flex grid block in
 
 def activate(api, mode, syntax, kind, words):
     api.set_mode(mode, syntax, kind, words)
-    api.set_option("tab_width", 4)
-    api.set_option("indent_width", 4)
-    api.set_option("auto_indent", False)
 
 
 def install(api):

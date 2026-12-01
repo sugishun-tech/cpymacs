@@ -11,12 +11,13 @@ bool plugins_in_hook(void) { return in_hook; }
 static PyObject *error_result(const char *msg) {PyErr_SetString(PyExc_RuntimeError,msg);return NULL;}
 static PyObject *py_info(PyObject *self,PyObject *args) {
     (void)self;(void)args;Buffer *b=editor_buffer(active);
-    return Py_BuildValue("{s:i,s:s,s:s,s:s,s:K,s:K,s:K,s:K,s:K,s:O,s:O,s:i,s:i,s:O}",
+    return Py_BuildValue("{s:i,s:s,s:s,s:s,s:K,s:K,s:K,s:K,s:K,s:O,s:O,s:i,s:i,s:O,s:O}",
         "id",b->id,"name",b->name,"path",b->path?b->path:"","mode",b->mode,
         "point",(unsigned long long)b->point,"character_point",(unsigned long long)text_byte_to_char(&b->text,b->point),
         "mark",(unsigned long long)b->mark,"size",(unsigned long long)text_size(&b->text),"revision",(unsigned long long)b->revision,
         "mark_active",b->mark_active?Py_True:Py_False,"modified",b->state!=b->saved_state?Py_True:Py_False,
-        "tab_width",b->tab_width,"indent_width",b->indent_width,"auto_indent",b->auto_indent?Py_True:Py_False);
+        "tab_width",b->tab_width,"indent_width",b->indent_width,"auto_indent",b->auto_indent?Py_True:Py_False,
+        "indent_tabs_mode",b->indent_tabs_mode?Py_True:Py_False);
 }
 static PyObject *py_text(PyObject *self,PyObject *args) {
     (void)self;Py_ssize_t start=0,end=-1;if(!PyArg_ParseTuple(args,"|nn",&start,&end))return NULL;
@@ -70,9 +71,10 @@ static PyObject *py_option(PyObject *self,PyObject *args) {
     if(!strcmp(name,"tab_width") || !strcmp(name,"indent_width")) {
         long n=PyLong_AsLong(value);if(PyErr_Occurred())return NULL;if(n<1 || n>64)return error_result("Option must be between 1 and 64");
         if(!strcmp(name,"tab_width")){b->tab_width=(int)n;b->column_cache.valid=b->seek_cache.valid=false;}else b->indent_width=(int)n;
-    }else if(!strcmp(name,"auto_indent") || !strcmp(name,"line_numbers") || !strcmp(name,"highlight") || !strcmp(name,"read_only")) {
+    }else if(!strcmp(name,"auto_indent") || !strcmp(name,"indent_tabs_mode") || !strcmp(name,"line_numbers") || !strcmp(name,"highlight") || !strcmp(name,"read_only")) {
         int enabled=PyObject_IsTrue(value);if(enabled<0)return NULL;
         if(!strcmp(name,"auto_indent"))b->auto_indent=enabled!=0;
+        else if(!strcmp(name,"indent_tabs_mode"))b->indent_tabs_mode=enabled!=0;
         else if(!strcmp(name,"line_numbers"))active->show_line_numbers=enabled!=0;
         else if(!strcmp(name,"highlight"))active->show_highlight=enabled!=0;
         else b->readonly=enabled!=0;
@@ -86,6 +88,7 @@ static PyObject *py_get_option(PyObject *self,PyObject *args) {
     if(!strcmp(name,"tab_width"))return PyLong_FromLong(b->tab_width);
     if(!strcmp(name,"indent_width"))return PyLong_FromLong(b->indent_width);
     if(!strcmp(name,"auto_indent"))return PyBool_FromLong(b->auto_indent);
+    if(!strcmp(name,"indent_tabs_mode"))return PyBool_FromLong(b->indent_tabs_mode);
     if(!strcmp(name,"read_only"))return PyBool_FromLong(b->readonly);
     if(!strcmp(name,"line_numbers"))return PyBool_FromLong(active->show_line_numbers);
     if(!strcmp(name,"highlight"))return PyBool_FromLong(active->show_highlight);

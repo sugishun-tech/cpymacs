@@ -1,5 +1,7 @@
 #define _XOPEN_SOURCE 700
 #include "editor.h"
+#include "indent.h"
+#include "close.h"
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
@@ -21,6 +23,7 @@ static const char *builtin_names[]={
  "list-buffers","mark-whole-buffer","newline","newline-and-indent","next-buffer","next-line",
  "open-line","other-window","previous-buffer","previous-line","query-replace",
  "recenter-top-bottom","redo","replace-string","save-buffer","save-buffers-kill-terminal",
+ "save-buffers-kill-emacs","save-some-buffers",
  "scroll-down-command","scroll-up-command","set-mark-command","split-window-below",
  "split-window-right","switch-to-buffer",
  "toggle-read-only","transpose-chars","undo","undo-only","undo-redo","universal-argument",
@@ -53,7 +56,7 @@ void editor_default_bindings(Editor *e) {
         {"C-s","isearch-forward"},{"C-r","isearch-backward"},{"M-%","query-replace"},
         {"M-g g","goto-line"},{"M-g M-g","goto-line"},{"M-x","execute-extended-command"},
         {"C-x C-f","find-file"},{"C-x C-s","save-buffer"},{"C-x C-w","write-file"},
-        {"C-x C-c","save-buffers-kill-terminal"},{"C-x b","switch-to-buffer"},{"C-x k","kill-buffer"},
+        {"C-x C-c","save-buffers-kill-terminal"},{"C-x s","save-some-buffers"},{"C-x b","switch-to-buffer"},{"C-x k","kill-buffer"},
         {"C-x C-b","list-buffers"},{"C-x <right>","next-buffer"},{"C-x <left>","previous-buffer"},
         {"C-x 2","split-window-below"},{"C-x 3","split-window-right"},{"C-x 0","delete-window"},
         {"C-x 1","delete-other-windows"},{"C-x o","other-window"},{"C-x C-q","toggle-read-only"},
@@ -162,6 +165,7 @@ static bool kill_range(Editor *e,size_t a,size_t z,bool backward,bool only_copy,
 }
 static void prompt(Editor *e,const char *label,const char *cmd,const char *initial) {
     snprintf(e->prompt,sizeof e->prompt,"%s",label); snprintf(e->prompt_command,sizeof e->prompt_command,"%s",cmd);
+    e->prompt[utf8_complete_prefix(e->prompt,strlen(e->prompt))]=0;
     if(!initial)initial="";size_t n=strlen(initial);if(n>=sizeof e->input)n=sizeof e->input-1;
     while(n && ((unsigned char)initial[n]&0xc0)==0x80)n--;
     memcpy(e->input,initial,n);e->input[n]=0;e->input_point=n;
@@ -262,12 +266,15 @@ static bool undo(Editor *e,bool redo,long n) {
     if(changed){b->mark_active=false;plugins_event(e,"text_changed");}
     editor_message(e,"%s",failure?failure:redo?"Redo":"Undo");return !failure;
 }
-static bool changed_buffers(Editor *e) { for(size_t i=0;i<e->buffer_count;i++) if(e->buffers[i]->state!=e->buffers[i]->saved_state) return true; return false; }
-static void show_text(Editor *e,const char *name,const char *s) {
+static bool show_text(Editor *e,const char *name,const char *s) {
     Buffer *b=NULL;
     for(size_t i=0;i<e->buffer_count;i++) if(!strcmp(e->buffers[i]->name,name)) b=e->buffers[i];
-    if(!b) b=editor_new_buffer(e,name); if(!b) return;
-    editor_switch(e,b); b->readonly=false; editor_set_text(e,s,strlen(s)); b->point=0; b->saved_state=b->state; b->readonly=true;
+    if(b && (!b->diagnostic || b->path || b->state!=b->saved_state)) {
+        editor_message(e,"Cannot display %s: name belongs to an editing buffer",name);return false;
+    }
+    if(!b) b=editor_new_buffer(e,name); if(!b) return false;
+    editor_switch(e,b);b->diagnostic=true;b->readonly=false;
+    bool ok=editor_set_text_deferred(e,s,strlen(s));b->point=0;b->saved_state=b->state;b->readonly=true;return ok;
 }
 static void query_next(Editor *e) {
     Buffer *b=editor_buffer(e); size_t at=editor_find(b,e->replace_from,b->point,false);
@@ -287,11 +294,14 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
        CMD("previous-buffer") || CMD("kill-buffer") || CMD("other-window") || CMD("delete-window") ||
        CMD("delete-other-windows") || CMD("split-window-below") || CMD("split-window-right") ||
        CMD("list-buffers") || CMD("describe-bindings") || CMD("kill-emacs") ||
-       CMD("save-buffers-kill-terminal") || CMD("detach-client"))) {
+       CMD("save-buffers-kill-terminal") || CMD("save-buffers-kill-emacs") ||
+       CMD("save-some-buffers") || CMD("detach-client"))) {
         editor_message(e,"Cannot change buffers or windows from an editor hook");return false;
     }
     if(CMD("keyboard-quit")) {
         editor_finish_search(e,true);
+        editor_close_cancel(e);
+        b=editor_buffer(e);
         prompt_clear(e); e->key_prefix[0]=0; e->prefix_set=false; b->mark_active=false; e->macro_recording=false;
         editor_message(e,"Quit"); return true;
     }
@@ -339,17 +349,27 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
     if(CMD("newline") || CMD("newline-and-indent") || CMD("open-line")) {
         if(count<0 || count>100000) { editor_message(e,"Invalid newline count"); return false; }
         size_t old=mouse_selection?(b->point<b->mark?b->point:b->mark):b->point,indent=0,extra=0;
+        size_t extra_tabs=0,extra_spaces=0;
         size_t start=text_line_start(&b->text,text_line_of(&b->text,old));
         if(CMD("newline-and-indent") || (CMD("newline") && b->auto_indent)) {
             /* Carry the actual indentation bytes. A leading tab must not be
                dropped or changed into spaces when a line is split. */
+            size_t header_start=start;
+            bool suite=editor_indent_opens_suite(b,old,&header_start);
+            if(suite)start=header_start;
+            size_t column=0;
             while(start+indent<old) {
                 unsigned char c=text_byte(&b->text,start+indent);
                 if(c!=' ' && c!='\t')break;
+                column+=c=='\t'?(size_t)b->tab_width-column%(size_t)b->tab_width:1;
                 indent++;
             }
-            size_t p=old; while(p>start && (text_byte(&b->text,p-1)==' ' || text_byte(&b->text,p-1)=='\t')) p--;
-            if(b->syntax.kind==1 && p>start && text_byte(&b->text,p-1)==':') extra=(size_t)b->indent_width;
+            if(suite){
+                size_t width=(size_t)b->indent_width,next=(size_t)b->tab_width-column%(size_t)b->tab_width;
+                if(b->indent_tabs_mode && next<=width){extra_tabs=1+(width-next)/(size_t)b->tab_width;extra_spaces=(width-next)%(size_t)b->tab_width;}
+                else extra_spaces=width;
+                extra=extra_tabs+extra_spaces;
+            }
         }
         size_t newline_width=b->crlf?2:1,step=indent+extra+newline_width;
         if((size_t)count>SIZE_MAX/step){editor_message(e,"Newline insertion is too large");return false;}
@@ -357,7 +377,8 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
         if(length) {
             memcpy(s,b->crlf?"\r\n":b->cr_only?"\r":"\n",newline_width);
             text_copy(&b->text,start,indent,s+newline_width);
-            memset(s+newline_width+indent,' ',extra);
+            memset(s+newline_width+indent,'\t',extra_tabs);
+            memset(s+newline_width+indent+extra_tabs,' ',extra_spaces);
             for(size_t i=step;i<length;i+=step)memcpy(s+i,s,step);
         }
         bool ok=editor_insert(e,s,length);free(s);if(!ok)return false;
@@ -367,10 +388,7 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
         }
         return true;
     }
-    if(CMD("indent-for-tab-command")) {
-        if(count<0 || count>100000) { editor_message(e,"Invalid indentation count"); return false; }
-        size_t n=(size_t)b->indent_width*(size_t)count; char *s=xmalloc(n); memset(s,' ',n); bool ok=editor_insert(e,s,n); free(s); return ok;
-    }
+    if(CMD("indent-for-tab-command"))return editor_indent_tab(e,count);
     if(CMD("delete-char") || CMD("backward-delete-char-untabify")) {
         if(mouse_selection && count) {
             size_t a=b->point<b->mark?b->point:b->mark,z=b->point>b->mark?b->point:b->mark;
@@ -469,10 +487,8 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
         if(!arg && !b->path) {prompt(e,"File to save in: ","write-file","");return true;}
         return editor_save(e,arg,CMD("force-save-buffer"));
     }
-    if(CMD("save-buffers-kill-terminal")) {
-        if(changed_buffers(e)) {prompt(e,"Modified buffers exist. Save all (s), discard (y), cancel (n): ","quit-confirm","");return true;}
-        e->quit=true;return true;
-    }
+    if(CMD("save-buffers-kill-terminal") || CMD("save-buffers-kill-emacs") || CMD("save-some-buffers"))
+        return editor_save_query(e,!CMD("save-some-buffers"),explicit_count);
     if(CMD("kill-emacs")) {e->quit=true;return true;}
     if(CMD("detach-client")) {e->detach=true;return true;}
     if(CMD("execute-extended-command")) {if(!arg){prompt(e,"M-x ",cmd,"");return true;}return editor_command(e,arg,NULL,count,explicit_count);}
@@ -503,8 +519,7 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
         if(!arg){prompt(e,"Kill buffer: ",cmd,b->name);return true;}
         Buffer *target=NULL;for(size_t i=0;i<e->buffer_count;i++) if(!strcmp(e->buffers[i]->name,arg))target=e->buffers[i];
         if(!target){editor_message(e,"No such buffer");return false;}
-        if(target->state!=target->saved_state){e->pending_buffer=target->id;prompt(e,"Kill modified buffer? y/n: ","kill-confirm","");return true;}
-        editor_drop_buffer(e,target);return true;
+        return editor_kill_query(e,target);
     }
     if(CMD("list-buffers")) {
         size_t cap=2048+e->buffer_count*512;char *out=xmalloc(cap);size_t n=(size_t)snprintf(out,cap,"Buffers\n\n  ID  Modified  Bytes  Mode  Name  File\n");
@@ -514,7 +529,7 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
             name_len=utf8_complete_prefix(q->name,name_len);path_len=utf8_complete_prefix(path,path_len);
             n+=(size_t)snprintf(out+n,cap-n,"%4d  %c  %zu  %s  %.*s  %.*s\n",q->id,q->state!=q->saved_state?'*':' ',text_size(&q->text),q->mode,(int)name_len,q->name,(int)path_len,path);
         }
-        show_text(e,"*Buffer List*",out);free(out);return true;
+        bool ok=show_text(e,"*Buffer List*",out);free(out);return ok;
     }
     if(CMD("split-window-below") || CMD("split-window-right")) {
         if(e->pane_count>=CP_MAX_PANES){editor_message(e,"Window limit reached");return false;}
@@ -547,9 +562,9 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
     }
     if(CMD("describe-bindings")) {
         size_t cap=128+e->binding_count*(sizeof(Binding)+4);char *out=xmalloc(cap);size_t n=(size_t)snprintf(out,cap,"Key bindings\n\n");
-        for(size_t i=0;i<e->binding_count;i++){Binding *k=&e->bindings[i];n+=(size_t)snprintf(out+n,cap-n,"%-16s %-45s %s\n",k->key,k->command,k->mode);}show_text(e,"*Help*",out);free(out);return true;
+        for(size_t i=0;i<e->binding_count;i++){Binding *k=&e->bindings[i];n+=(size_t)snprintf(out+n,cap-n,"%-16s %-45s %s\n",k->key,k->command,k->mode);}bool ok=show_text(e,"*Help*",out);free(out);return ok;
     }
-    if(CMD("describe-mode")){editor_message(e,"%s | TAB: %d spaces | auto-indent: %s | syntax: %s",b->mode,b->indent_width,b->auto_indent?"on":"off",b->syntax.name);return true;}
+    if(CMD("describe-mode")){editor_message(e,"%s | indentation: %s | step: %d | tab width: %d | auto-indent: %s | syntax: %s",b->mode,b->indent_tabs_mode?"tabs":"spaces",b->indent_width,b->tab_width,b->auto_indent?"on":"off",b->syntax.name);return true;}
     if(CMD("auto-fill-mode")){editor_message(e,"Auto-fill is not implemented; no setting changed");return false;}
     if(plugins_command(e,cmd,arg,count))return true;
     if(!*e->message)editor_message(e,"Unknown command: %s",cmd);return false;
@@ -619,7 +634,7 @@ static void complete_input(Editor *e) {
     json_object *names=NULL;
     if(!strcmp(e->prompt_command,"execute-extended-command"))names=editor_command_names(e);
     else if(!strcmp(e->prompt_command,"switch-to-buffer") || !strcmp(e->prompt_command,"kill-buffer")){names=json_object_new_array();for(size_t i=0;i<e->buffer_count;i++)if(*e->buffers[i]->name)json_object_array_add(names,json_object_new_string(e->buffers[i]->name));}
-    else if(!strcmp(e->prompt_command,"find-file") || !strcmp(e->prompt_command,"write-file")) {
+    else if(!strcmp(e->prompt_command,"find-file") || !strcmp(e->prompt_command,"write-file") || !strcmp(e->prompt_command,"close-save-file")) {
         char directory[CP_PROMPT_MAX],prefix[CP_PROMPT_MAX],expanded[CP_PROMPT_MAX*2];
         const char *slash=strrchr(e->input,'/');size_t n=slash?(size_t)(slash-e->input+1):0;
         memcpy(prefix,e->input,n);prefix[n]=0;snprintf(directory,sizeof directory,"%s",n?prefix:".");
@@ -647,15 +662,7 @@ static void complete_input(Editor *e) {
 static bool prompt_key(Editor *e,const char *key) {
     e->message[0]=0;
     bool search=!strncmp(e->prompt_command,"isearch-",8);
-    if(!strcmp(e->prompt_command,"kill-confirm")) {
-        if(!strcmp(key,"y")){Buffer *b=editor_by_id(e,e->pending_buffer);prompt_clear(e);if(b)editor_drop_buffer(e,b);return true;}
-        if(!strcmp(key,"n")||!strcmp(key,"C-g")||!strcmp(key,"RET")){prompt_clear(e);editor_message(e,"Kill canceled");}return true;
-    }
-    if(!strcmp(e->prompt_command,"quit-confirm")) {
-        if(!strcmp(key,"y")){prompt_clear(e);e->quit=true;return true;}
-        if(!strcmp(key,"s")){int current=e->current;for(size_t i=0;i<e->buffer_count;i++){Buffer *b=e->buffers[i];if(b->state!=b->saved_state){editor_switch(e,b);if(!editor_save(e,NULL,false)){prompt_clear(e);return false;}}}editor_switch(e,e->buffers[current]);prompt_clear(e);e->quit=true;return true;}
-        if(!strcmp(key,"n")||!strcmp(key,"C-g")||!strcmp(key,"RET")){prompt_clear(e);editor_message(e,"Quit canceled");}return true;
-    }
+    bool handled=false;bool close_ok=editor_close_key(e,key,&handled);if(handled)return close_ok;
     if(!strcmp(e->prompt_command,"query-step")) {
         if(!strcmp(key,"q")||!strcmp(key,"RET")||!strcmp(key,"C-g")){prompt_clear(e);editor_buffer(e)->mark_active=false;editor_message(e,"Query replace stopped (%zu replaced)",e->replace_count);return true;}
         if(!strcmp(key,"y")||!strcmp(key,"!")){
@@ -768,7 +775,7 @@ bool editor_paste(Editor *e,const char *s) {
     if(!length)return true;
     if(*e->prompt_command) {
         e->message[0]=0;
-        if(strstr(e->prompt_command,"confirm") || !strcmp(e->prompt_command,"query-step")){
+        if(editor_close_blocks_paste(e) || strstr(e->prompt_command,"confirm") || !strcmp(e->prompt_command,"query-step")){
             editor_message(e,"Answer confirmation prompts with individual keys");return false;
         }
         if(!input_insert(e,s))return false;

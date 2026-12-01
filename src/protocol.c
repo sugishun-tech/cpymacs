@@ -132,7 +132,7 @@ json_object *editor_request(Editor *e,json_object *req) {
     }else if(!strcmp(op,"point")) {
         if(!field_type(req,"byte",json_type_int,true))return failure("byte must be an integer");
         Buffer *b=editor_buffer(e);int64_t at=json_int(req,"byte",-1);
-        if(at<0 || !text_boundary(&b->text,(size_t)at))return failure("Point must be a valid UTF-8 byte boundary");finish_text_prompt(e);b->point=(size_t)at;b->goal_valid=false;
+        if(at<0 || !text_boundary(&b->text,(size_t)at))return failure("Point must be a valid UTF-8 byte boundary");finish_text_prompt(e);e->last_command[0]=0;b->point=(size_t)at;b->goal_valid=false;
     }else if(!strcmp(op,"hit_test")) {
         int pane;Buffer *b;size_t at;if(!coordinates(e,req,"pane",&pane,&b,&at))return failure("Invalid hit-test coordinates");
         size_t point=pane==e->active_pane?b->point:e->panes[pane].point;
@@ -147,6 +147,7 @@ json_object *editor_request(Editor *e,json_object *req) {
         int pane;Buffer *b;size_t at;if(!coordinates(e,req,"pane",&pane,&b,&at))return failure("Invalid click coordinates");
         finish_text_prompt(e);
         if(*e->prompt_command)return failure("Finish or cancel the minibuffer before selecting buffer text");
+        e->last_command[0]=0;
         if(b!=editor_buffer(e))e->last_kind=0;
         e->panes[e->active_pane].point=editor_buffer(e)->point;
         if(pane!=e->active_pane)b->point=e->panes[pane].point;

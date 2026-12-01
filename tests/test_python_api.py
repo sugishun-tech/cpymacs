@@ -39,7 +39,7 @@ class PythonAPITests(unittest.TestCase):
             class InvalidBoolean:
                 def __bool__(self):
                     raise ValueError("cannot convert boolean")
-            for option in ("auto_indent", "read_only", "line_numbers", "highlight"):
+            for option in ("auto_indent", "indent_tabs_mode", "read_only", "line_numbers", "highlight"):
                 api.set_option(option, True)
                 try:
                     api.set_option(option, InvalidBoolean())
@@ -55,7 +55,7 @@ class PythonAPITests(unittest.TestCase):
 
     def test_option_getter_reads_every_supported_scope(self):
         self.check_config('''
-            values = {"tab_width": 7, "indent_width": 3, "auto_indent": True,
+            values = {"tab_width": 7, "indent_width": 3, "indent_tabs_mode": True, "auto_indent": True,
                       "read_only": True, "line_numbers": True, "highlight": False}
             for name, value in values.items():
                 api.set_option(name, value)

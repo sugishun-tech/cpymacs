@@ -41,6 +41,8 @@ typedef struct {
     Edit *history;
     size_t history_len, history_cap, history_pos;
     int tab_width, indent_width;
+    bool indent_tabs_mode;
+    void *indent_cache;
     bool auto_indent;
     char mode[80];
     Syntax syntax;
@@ -73,7 +75,15 @@ typedef struct Editor {
     size_t yank_start, yank_end;
     int last_kind; /* 1=kill, 2=yank, 3=undo */
     char message[2048], last_command[100], key_prefix[100];
-    char prompt[100], prompt_command[100], input[CP_PROMPT_MAX];
+    char prompt[CP_PROMPT_MAX+256], prompt_command[100], input[CP_PROMPT_MAX];
+    /* Resumable save/close query: IDs survive filename prompts; Emacs-style
+       previews keep the save question active and restore the window layout. */
+    int close_mode, close_origin_buffer, close_origin_pane;
+    Pane close_origin_views[CP_MAX_PANES];
+    int close_origin_count, close_preview_pane;
+    int close_ids[CP_MAX_BUFFERS];
+    size_t close_count, close_index;
+    bool close_all, close_stop, close_origin_vertical;
     size_t input_point, search_origin;
     bool search_backward, search_failed, search_wrapped;
     size_t search_match_start, search_match_end, search_limit;

@@ -14,6 +14,63 @@ class EditorAPI:
     argument_count: int = 1
     argument: str | None = None
 
+    def __init__(self) -> None:
+        self._mode_options: dict[str, dict[str, Any]] = {}
+        self._mode_defaults: dict[str, dict[str, Any]] = {}
+
+    @staticmethod
+    def _mode_name(mode: str) -> str:
+        if not isinstance(mode, str) or not mode or "\0" in mode:
+            raise ValueError("Mode must be a nonempty name")
+        if len(mode.encode("utf-8")) >= 80:
+            raise ValueError("Mode name is too long")
+        return "python-mode" if mode == "python-ts-mode" else mode
+
+    @staticmethod
+    def _editing_options(**options: Any) -> dict[str, Any]:
+        values = {name: value for name, value in options.items() if value is not None}
+        for name, value in values.items():
+            if name in {"indent_width", "tab_width"}:
+                if isinstance(value, bool) or not isinstance(value, int):
+                    raise TypeError(f"{name} must be an integer")
+                if not 1 <= value <= 64:
+                    raise ValueError(f"{name} must be between 1 and 64")
+            elif name in {"indent_tabs_mode", "auto_indent"}:
+                if not isinstance(value, bool):
+                    raise TypeError(f"{name} must be a bool")
+            else:
+                raise ValueError(f"Unknown mode option: {name}")
+        return values
+
+    def configure_mode(self, mode: str, *, indent_width: int | None = None,
+                       indent_tabs_mode: bool | None = None,
+                       tab_width: int | None = None,
+                       auto_indent: bool | None = None) -> None:
+        """Remember per-mode editing options and update the active matching buffer.
+
+        Options are applied whenever that mode is activated, including file
+        detection and M-x mode commands. None leaves an existing setting alone.
+        The Python tree-sitter command is an alias of python-mode.
+        """
+        name = self._mode_name(mode)
+        values = self._editing_options(indent_width=indent_width,
+                                       indent_tabs_mode=indent_tabs_mode,
+                                       tab_width=tab_width, auto_indent=auto_indent)
+        self._mode_options.setdefault(name, {}).update(values)
+        if self._mode_name(self.buffer["mode"]) == name:
+            for option, value in values.items():
+                self.set_option(option, value)
+
+    def _configure_mode_defaults(self, mode: str, **options: Any) -> None:
+        """Bundled profiles supply defaults below explicit user overrides."""
+        name = self._mode_name(mode)
+        values = self._editing_options(**options)
+        self._mode_defaults.setdefault(name, {}).update(values)
+        if self._mode_name(self.buffer["mode"]) == name:
+            explicit = self._mode_options.get(name, {})
+            for option, value in values.items():
+                self.set_option(option, explicit.get(option, value))
+
     @property
     def buffer(self) -> dict[str, Any]:
         return _native.info()
@@ -88,8 +145,19 @@ class EditorAPI:
         _native.set_theme(name, colors)
 
     def set_mode(self, name: str, syntax: str, kind: int,
-                 keywords: str = "", builtins: str = "") -> None:
+                 keywords: str = "", builtins: str = "", *,
+                 tab_width: int = 4, indent_width: int = 4,
+                 indent_tabs_mode: bool = False, auto_indent: bool = False) -> None:
+        """Activate syntax and editing defaults, then apply mode configuration."""
+        canonical = self._mode_name(name)
+        options = self._editing_options(tab_width=tab_width, indent_width=indent_width,
+                                        indent_tabs_mode=indent_tabs_mode,
+                                        auto_indent=auto_indent)
         _native.set_mode(name, syntax, kind, keywords, builtins)
+        options.update(self._mode_defaults.get(canonical, {}))
+        options.update(self._mode_options.get(canonical, {}))
+        for option, value in options.items():
+            self.set_option(option, value)
 
     def status(self, message: str) -> None:
         _native.message(message)

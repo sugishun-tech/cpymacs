@@ -10,10 +10,8 @@ CYTHON_KEYWORDS = " cdef cpdef cimport ctypedef extern public readonly struct un
 def activate(api, *, cython=False):
     api.set_mode("cython-mode" if cython else "python-mode",
                  "cython" if cython else "python", 1,
-                 KEYWORDS + (CYTHON_KEYWORDS if cython else ""), BUILTINS)
-    api.set_option("tab_width", 4)
-    api.set_option("indent_width", 4)
-    api.set_option("auto_indent", True)
+                 KEYWORDS + (CYTHON_KEYWORDS if cython else ""), BUILTINS,
+                 auto_indent=True)
 
 
 def install(api):
