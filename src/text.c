@@ -189,13 +189,19 @@ bool text_insert(Text *t,size_t at,const char *s,size_t n) {
     if(!n) return true;
     size_t end=t->added_len+n;
     if(end+1>t->added_cap) {
+        /* Callers may insert a slice of the existing append store. Retain its
+           offset before realloc invalidates the old source pointer. */
+        uintptr_t address=(uintptr_t)s,base=(uintptr_t)t->added;
+        bool aliases=t->added && address>=base && address-base<t->added_len;
+        size_t source_offset=aliases?(size_t)(address-base):0;
         size_t cap=t->added_cap ? t->added_cap : 4096;
         while(cap<end+1) { if(cap>SIZE_MAX/2) { cap=end+1; break; } cap*=2; }
         t->added=xrealloc(t->added,cap); t->added_cap=cap;
+        if(aliases)s=t->added+source_offset;
     }
     memcpy(t->added+t->added_len,s,n); t->added[end]=0;
     Piece *a,*b;size_t offset=t->added_len;t->added_len=end;
-    if(!append_at(t->root,at,offset,s,n)) {
+    if(!append_at(t->root,at,offset,t->added+offset,n)) {
         split(t,t->root,at,&a,&b);
         t->root=merge(merge(a,pieces(t,1,offset,n)),b);
     }
@@ -448,18 +454,30 @@ typedef struct {
     char converted[16384];
     size_t used;
 } TextWriter;
+static bool flush_writer(TextWriter *writer) {
+    if(writer->used && fwrite(writer->converted,1,writer->used,writer->file)!=writer->used)return false;
+    writer->used=0;return true;
+}
 static bool write_piece(const Text *t,const Piece *p,TextWriter *writer) {
     if(!p) return true;
     if(!write_piece(t,p->left,writer)) return false;
     const char *s=data(t,p);
-    if(!writer->crlf) { if(fwrite(s,1,p->length,writer->file)!=p->length) return false; }
+    if(!writer->crlf) {
+        /* Retained edits can leave tens of thousands of tiny pieces. Pack
+           those writes while streaming full-size original blocks directly. */
+        if(p->length>=4096) {
+            if(!flush_writer(writer) || fwrite(s,1,p->length,writer->file)!=p->length)return false;
+        } else {
+            if(writer->used+p->length>sizeof writer->converted && !flush_writer(writer))return false;
+            memcpy(writer->converted+writer->used,s,p->length);writer->used+=p->length;
+        }
+    }
     else {
         /* Clipboard text may already contain CRLF, including a pair split
            between pieces. Convert only bare LF and stream in bounded chunks. */
         for(size_t i=0;i<p->length;i++) {
             if(writer->used+2>sizeof writer->converted) {
-                if(fwrite(writer->converted,1,writer->used,writer->file)!=writer->used)return false;
-                writer->used=0;
+                if(!flush_writer(writer))return false;
             }
             if(s[i]=='\n' && !writer->previous_cr)writer->converted[writer->used++]='\r';
             writer->converted[writer->used++]=s[i];writer->previous_cr=s[i]=='\r';
@@ -469,7 +487,7 @@ static bool write_piece(const Text *t,const Piece *p,TextWriter *writer) {
 }
 bool text_write(const Text *t,FILE *f,bool crlf) {
     TextWriter writer={.file=f,.crlf=crlf};
-    return write_piece(t,t->root,&writer) && (!writer.used || fwrite(writer.converted,1,writer.used,f)==writer.used);
+    return write_piece(t,t->root,&writer) && flush_writer(&writer);
 }
 uint32_t utf8_decode(const char *s,size_t n,size_t *used) {
     *used=1; if(!n) return 0;

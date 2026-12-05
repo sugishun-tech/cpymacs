@@ -68,9 +68,10 @@ static bool drag_selection(Editor *e,json_object *req) {
         text[length]=0;
     }
     e->panes[e->active_pane].point=editor_buffer(e)->point;e->active_pane=target;editor_switch(e,b);e->group++;e->last_kind=0;
-    bool ok=editor_replace(e,from,to-from,text,length);free(text);
+    bool ok=editor_replace_deferred(e,from,to-from,text,length);free(text);
     if(ok){b->point=destination+n;b->mark=destination;b->has_mark=b->mark_active=true;b->selection_origin=CP_SELECTION_MOUSE;b->goal_valid=false;
-        if(b->history_pos){Edit *d=&b->history[b->history_pos-1];d->after_point=b->point;d->after_mark=b->mark;}}
+        if(b->history_pos){Edit *d=&b->history[b->history_pos-1];d->after_point=b->point;d->after_mark=b->mark;}
+        plugins_event(e,"text_changed");}
     return ok;
 }
 json_object *editor_request(Editor *e,json_object *req) {
@@ -104,7 +105,9 @@ json_object *editor_request(Editor *e,json_object *req) {
         for(size_t i=0;i<json_object_array_length(keys);i++){
             json_object *key=json_object_array_get_idx(keys,i);
             if(!json_object_is_type(key,json_type_string))return failure("Every key must be a string");
-            int length=json_object_get_string_len(key);if(length<1 || length>80)return failure("Every key must contain 1 to 80 UTF-8 bytes");
+            int length=json_object_get_string_len(key);
+            if(!editor_key_valid(json_object_get_string(key),(size_t)length))
+                return failure("Every key must contain 1 to 80 UTF-8 bytes and use canonical control-key names");
         }
         for(size_t i=0;i<json_object_array_length(keys) && !e->quit && !e->detach;i++)if(!editor_key(e,json_object_get_string(json_object_array_get_idx(keys,i))))ok=false;
     }else if(!strcmp(op,"insert") || !strcmp(op,"terminal_paste")) {

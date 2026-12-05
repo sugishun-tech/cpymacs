@@ -94,17 +94,21 @@ static void paint_text(Paint *p, const char *text, size_t length, int face) {
         size_t n = mbrtowc(&wc, text+i, length-i, &state);
         bool invalid = n == (size_t)-1 || n == (size_t)-2 || !n;
         if (invalid) { memset(&state, 0, sizeof state); n = 1; wc = L'?'; }
-        int width = wcwidth(wc);
-        if (width < 0) width = 2;
+        int width = wcwidth(wc);bool escaped=width<0;
+        if (escaped) width = wc<32 || wc==127?2:1;
         if (p->used + width > p->limit || (p->used == p->limit && width > 0)) break;
         if (!width && !p->used) { i += n; continue; }
         bool cursor = width == 0 ? p->last_cursor :
             software_cursor && p->cursor >= p->used && p->cursor < p->used+width;
         paint_face(p, cursor ? TERM_CURSOR_FACE : face);
         if (invalid) fputc('?', p->out);
-        else if (wcwidth(wc) < 0) {
-            fputc('^', p->out);
-            fputc(wc == 127 ? '?' : (int)((unsigned)wc+64)%128, p->out);
+        else if (escaped) {
+            /* Only ASCII controls have a two-cell caret representation.
+               Reducing a Unicode scalar modulo 128 can itself emit ESC or
+               another terminal control, as well as disagreeing with backend
+               cursor columns. The stored character remains untouched. */
+            if(wc<32 || wc==127){fputc('^',p->out);fputc(wc==127?'?':(int)wc+64,p->out);}
+            else fputc('?',p->out);
         } else fwrite(text+i, 1, n, p->out);
         p->used += width; i += n; p->last_cursor = cursor;
     }
@@ -116,7 +120,7 @@ static void paint_scrolled(Paint *p,const char *text,size_t length,int face,int 
     while(at<length && *skip>0) {
         wchar_t wc;size_t n=mbrtowc(&wc,text+at,length-at,&state);
         if(n==(size_t)-1 || n==(size_t)-2 || !n){memset(&state,0,sizeof state);n=1;wc=L'?';}
-        int width=wcwidth(wc);if(width<0)width=2;
+        int width=wcwidth(wc);if(width<0)width=wc<32 || wc==127?2:1;
         at+=n;
         if(width>*skip) {
             int visible=width-*skip;*skip=0;
@@ -138,7 +142,7 @@ static int text_columns(const char *text, size_t length, int limit) {
         if (n == (size_t)-1 || n == (size_t)-2 || !n) {
             memset(&state, 0, sizeof state); n = 1; wc = L'?';
         }
-        int width = wcwidth(wc); if (width < 0) width = 2;
+        int width = wcwidth(wc); if (width < 0) width = wc<32 || wc==127?2:1;
         if (columns+width > limit) break;
         columns += width; i += n;
     }
@@ -351,6 +355,7 @@ typedef struct {
     char *paste_text;
     size_t paste_length, paste_capacity, paste_encoded;
     bool paste, capture, paste_rejected, discard_sequence;
+    unsigned char control_string;
     int64_t escape_since;
     int escape_timeout;
 } Input;
@@ -495,6 +500,16 @@ static bool capture_event(Input *input,InputEvent *event) {
     if(!append_paste(input,s,1))input->paste_rejected=true;consume(input,1);return false;
 }
 static bool sequence_number(const char **cursor,unsigned *value);
+/* Reports are asynchronous terminal metadata, never editor key presses. In
+ * particular, dispatching an unknown report would cancel C-x and allow its
+ * suffix (o, 0, 1, ...) to be inserted as ordinary text. */
+static bool terminal_report(const char *seq) {
+    size_t n=strlen(seq);if(n<2)return false;
+    char final=seq[n-1];
+    if(final=='c' || final=='n' || final=='t' || final=='R')return true;
+    if(final=='y' && n>2 && seq[n-2]=='$')return true;
+    return final=='u' && seq[0]=='?';
+}
 static void sequence_key(const char *seq,char *key) {
     const char *mapped=NULL;
     if(!strcmp(seq,"A"))mapped="<up>";else if(!strcmp(seq,"B"))mapped="<down>";
@@ -567,7 +582,7 @@ static void scalar_key(unsigned code,char *key) {
 static void modified_character(unsigned code,unsigned modifier,char *key) {
     unsigned bits=modifier-1;char base[80];
     /* Lock state is metadata; unsupported Super/Hyper must not insert text. */
-    if((bits&(8u|16u)) || (code>=57344 && code<=63743)){strcpy(key,"<unknown>");return;}
+    if((bits&(8u|16u)) || (code>=128 && code<160) || (code>=57344 && code<=63743)){strcpy(key,"<unknown>");return;}
     bool control=(bits&4)!=0,meta=(bits&(2u|32u))!=0;
     if(control) {
         if(code>='a' && code<='z')code-='a'-1;
@@ -579,7 +594,7 @@ static void modified_character(unsigned code,unsigned modifier,char *key) {
         else if(code=='^' || code=='~' || code=='6')code=30;
         else if(code=='_' || code=='/' || code=='7')code=31;
         else if(code=='?' || code=='8')code=127;
-        else if(code>=32 && code!=127 && code!='0' && code!='1' && code!='9') {
+        else if(code>=32 && code!=127) {
             char character[8];scalar_key(code,character);
             snprintf(key,80,"%sC-%s",meta?"M-":"",character);return;
         }
@@ -645,11 +660,55 @@ static int extended_sequence(const char *seq,InputEvent *event) {
     else if(((modifier-1)&1) && shifted)code=shifted;
     modified_character(code,modifier,event->key);return 1;
 }
+/* ESC ]/P/_ can also name a user-bound Meta key. Recognize actual terminal
+ * response headers before entering string mode, rather than swallowing every
+ * character typed after those Meta bindings. -1 means a fragmented header. */
+static int terminal_string_prefix(const unsigned char *s,size_t n) {
+    if(s[1]!=']' && s[1]!='P' && s[1]!='_')return 0;
+    if(n<3)return -1;
+    if(s[1]==']') {
+        if(s[2]=='l' || s[2]=='L')return 1; /* Window/icon title response. */
+        size_t at=2;
+        while(at<n && at<CPYMACS_INPUT_SEQUENCE_MAX && s[at]>='0' && s[at]<='9')at++;
+        if(at==2)return 0;
+        if(at==CPYMACS_INPUT_SEQUENCE_MAX)return 1;
+        if(at==n)return -1;
+        return s[at]==';';
+    }
+    if(s[1]=='_')return s[2]=='G'; /* Kitty graphics reply. */
+    size_t at=2;
+    while(at<n && at<CPYMACS_INPUT_SEQUENCE_MAX && s[at]>=0x30 && s[at]<=0x3f)at++;
+    while(at<n && at<CPYMACS_INPUT_SEQUENCE_MAX && s[at]>=0x20 && s[at]<=0x2f)at++;
+    if(at==CPYMACS_INPUT_SEQUENCE_MAX)return 1;
+    if(at==n)return -1;
+    return at>2 && (s[at]=='r' || s[at]=='|' || s[at]=='~');
+}
 static bool next_event(Input *input,InputEvent *event) {
     memset(event,0,sizeof *event);
     for(;;) {
         if(!input->length)return false;
         const unsigned char *s=input->bytes+input->start;size_t n=input->length;
+        if(input->control_string) {
+            /* Drain OSC/DCS/APC incrementally, without retaining an
+               unbounded response or ever treating its payload as text. A
+               split ST must remain intact across reads. C-g/CAN/SUB allow
+               immediate recovery from an unterminated response. */
+            size_t take=0;
+            while(take<n) {
+                if(s[take]==27) {
+                    if(take+1==n)break;
+                    if(s[take+1]=='\\'){take+=2;input->control_string=0;break;}
+                }
+                if(s[take]==7 && input->control_string==']'){
+                    take++;input->control_string=0;break;
+                }
+                if(s[take]==7 || s[take]==24 || s[take]==26){input->control_string=0;break;}
+                take++;
+            }
+            consume(input,take);
+            if(input->control_string)return false;
+            continue;
+        }
         if(input->discard_sequence) {
             size_t take=0;while(take<n && s[take]>=0x20 && s[take]<0x40)take++;
             if(take<n) {
@@ -685,7 +744,21 @@ static bool next_event(Input *input,InputEvent *event) {
                 if(now-input->escape_since<input->escape_timeout)return false;
                 consume(input,1);strcpy(event->key,"ESC");return true;
             }
+            int string_prefix=terminal_string_prefix(s,n);
+            if(string_prefix) {
+                /* Retain isolated Meta bindings. Once payload follows a
+                   string introducer, it belongs to that terminal response. */
+                if(string_prefix<0) {
+                    if(n>2){input->escape_since=0;return false;}
+                    int64_t now=milliseconds();if(!input->escape_since)input->escape_since=now;
+                    if(now-input->escape_since<input->escape_timeout)return false;
+                } else {input->control_string=s[1];consume(input,2);continue;}
+            }
             if(s[1]=='[' || s[1]=='O') {
+                /* A lone ESC is ambiguous only until its introducer arrives.
+                   Leaving that expired timer active makes poll spin at 100%
+                   CPU while a slow SSH packet finishes the sequence. */
+                input->escape_since=0;
                 size_t end=2;
                 if(n>2 && s[1]=='[' && s[2]=='[')end++;
                 while(end<n && end<CPYMACS_INPUT_SEQUENCE_MAX && s[end]>=0x20 && s[end]<0x40)end++;
@@ -699,13 +772,14 @@ static bool next_event(Input *input,InputEvent *event) {
                     event->x=(int)s[4]-33;event->y=(int)s[5]-33;
                     event->release=(event->button&3)==3;consume(input,6);return true;
                 }
+                bool csi=s[1]=='[';
                 char seq[CPYMACS_INPUT_SEQUENCE_MAX+1];size_t length=end-1;memcpy(seq,s+2,length);seq[length]=0;consume(input,end+1);
-                if(!strcmp(seq,"200~") || !strcmp(seq,"19~")) {
+                if(csi && (!strcmp(seq,"200~") || !strcmp(seq,"19~"))) {
                     input->capture=!strcmp(seq,"19~");input->paste=!input->capture;
                     input->paste_length=input->paste_encoded=0;input->paste_rejected=false;
                     event->type=EVENT_PASTE_START;event->paste_manual=input->capture;return true;
                 }
-                if(s[1]=='[' && seq[0]=='<') {
+                if(csi && seq[0]=='<') {
                     const char *at=seq+1;unsigned button=0,x=0,y=0;
                     bool valid=sequence_number(&at,&button) && *at==';';
                     if(valid){at++;valid=sequence_number(&at,&x) && *at==';';}
@@ -715,8 +789,8 @@ static bool next_event(Input *input,InputEvent *event) {
                     }
                 }
                 /* Focus reports and a stray paste closer are not key presses. */
-                if(!strcmp(seq,"I")||!strcmp(seq,"O")||!strcmp(seq,"201~"))continue;
-                int extended=extended_sequence(seq,event);
+                if(csi && (!strcmp(seq,"I")||!strcmp(seq,"O")||!strcmp(seq,"201~")||terminal_report(seq)))continue;
+                int extended=csi?extended_sequence(seq,event):0;
                 if(extended==2)continue;
                 if(!extended)sequence_key(seq,event->key);
                 if(event->type==EVENT_KEY && !strcmp(event->key,"<f8>")) {
@@ -727,14 +801,21 @@ static bool next_event(Input *input,InputEvent *event) {
                 return true;
             }
             if(s[1]==27){consume(input,1);strcpy(event->key,"ESC");return true;}
+            input->escape_since=0;
             bool invalid=false;size_t length=character_length(s+1,n-1,&invalid);
             if(!length)return false;
             if(invalid){consume(input,length+1);event->type=EVENT_NOTICE;event->notice="Invalid UTF-8 input discarded; select UTF-8 in the terminal";return true;}
+            if(length==2 && s[1]==0xc2 && s[2]>=0x80 && s[2]<0xa0) {
+                consume(input,length+1);event->type=EVENT_NOTICE;event->notice="Control character input discarded; use paste for literal text";return true;
+            }
             char base[80];if(length==1)base_key(s[1],base);else{memcpy(base,s+1,length);base[length]=0;}
             snprintf(event->key,sizeof event->key,"M-%.70s",base);consume(input,length+1);return true;
         }
         bool invalid=false;size_t length=character_length(s,n,&invalid);if(!length)return false;
         if(invalid){consume(input,length);event->type=EVENT_NOTICE;event->notice="Invalid UTF-8 input discarded; select UTF-8 in the terminal";return true;}
+        if(length==2 && s[0]==0xc2 && s[1]>=0x80 && s[1]<0xa0) {
+            consume(input,length);event->type=EVENT_NOTICE;event->notice="Control character input discarded; use paste for literal text";return true;
+        }
         if(length==1)base_key(s[0],event->key);else{memcpy(event->key,s,length);event->key[length]=0;}
         consume(input,length);return true;
     }

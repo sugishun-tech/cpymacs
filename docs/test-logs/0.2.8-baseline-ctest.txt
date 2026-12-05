@@ -1,0 +1,47 @@
+Test project /workspace/scratch/4ee59342c127/baseline/build
+      Start  2: terminal_colors
+      Start  3: terminal_input
+      Start  4: render_protocol
+ 1/21 Test  #4: render_protocol ..................   Passed    1.12 sec
+      Start  5: search_ui
+ 2/21 Test  #5: search_ui ........................   Passed    0.20 sec
+      Start  6: core_regressions
+ 3/21 Test  #6: core_regressions .................   Passed    0.27 sec
+      Start  7: view_randomized
+ 4/21 Test  #7: view_randomized ..................   Passed    0.32 sec
+      Start  8: window_layout
+ 5/21 Test  #8: window_layout ....................   Passed    1.65 sec
+      Start  9: emacs_window_reference
+ 6/21 Test  #9: emacs_window_reference ...........   Passed    0.32 sec
+      Start 10: python_api
+ 7/21 Test #10: python_api .......................   Passed    0.73 sec
+      Start 11: frontends
+ 8/21 Test #11: frontends ........................   Passed    0.41 sec
+      Start 13: backend_framing
+ 9/21 Test #13: backend_framing ..................   Passed    0.06 sec
+      Start 14: syntax_state
+10/21 Test #14: syntax_state .....................   Passed    0.20 sec
+      Start 15: storage_regressions
+11/21 Test #15: storage_regressions ..............   Passed    0.09 sec
+      Start 16: editing_regressions
+12/21 Test #16: editing_regressions ..............   Passed    1.47 sec
+      Start 17: indentation
+13/21 Test #17: indentation ......................   Passed    1.73 sec
+      Start 18: mode_settings
+14/21 Test #18: mode_settings ....................   Passed    0.56 sec
+      Start 19: exit_prompts
+15/21 Test #19: exit_prompts .....................   Passed    1.52 sec
+      Start 20: integration
+16/21 Test #20: integration ......................   Passed    4.23 sec
+      Start 12: text_properties
+17/21 Test #12: text_properties ..................   Passed    0.85 sec
+      Start  1: terminal_palette
+18/21 Test  #1: terminal_palette .................   Passed    0.13 sec
+      Start 21: documentation
+19/21 Test #21: documentation ....................   Passed    0.05 sec
+20/21 Test  #3: terminal_input ...................   Passed   17.51 sec
+21/21 Test  #2: terminal_colors ..................   Passed   18.07 sec
+
+100% tests passed out of 21
+
+Total Test time (real) =  18.08 sec

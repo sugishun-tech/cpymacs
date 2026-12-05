@@ -45,6 +45,8 @@ def viewport(text, offset, left, width, faces, selected, selection_face):
             cells, display = 4 - column % 4, None
         elif char in '\x01\x7f':
             cells, display = 2, '^A' if char == '\x01' else '^?'
+        elif char in '\u0085\u009b\ufdd0\uffff':
+            cells, display = 1, '?'
         elif char in '\u0301\u200b':
             cells, display = 0, char
         else:
@@ -158,7 +160,7 @@ class ViewModelTests(unittest.TestCase):
 
     def test_random_utf8_tabs_controls_selection_and_viewports(self):
         rng = random.Random(690218)
-        atoms = ['a', 'b', ' ', 'x', 'y', 'z', 'e\u0301', 'é', '日', '本', '🙂', '\t', '\x01', '\x7f']
+        atoms = ['a', 'b', ' ', 'x', 'y', 'z', 'e\u0301', 'é', '日', '本', '🙂', '\t', '\x01', '\x7f', '\u0085', '\u009b', '\ufdd0', '\uffff']
         for case in range(100):
             document = ''
             for _ in range(rng.randrange(1, 11)):

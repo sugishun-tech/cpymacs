@@ -170,6 +170,28 @@ static void dense_line_maps(void) {
     }
     free(reference);
 }
+static void insert_owned_slice(void) {
+    /* Self-copy is valid even when growing added moves its allocation. The
+       source must be rebased before copying or updating node statistics. */
+    const size_t length=4095;char *source=xmalloc(length+1);
+    for(size_t at=0;at<length;at+=5)memcpy(source+at,"日\r\n",5);
+    source[length]=0;
+    for(unsigned mode=0;mode<3;mode++) {
+        Text t;
+        if(mode==0)text_init(&t,source,length);
+        else {text_init(&t,"",0);CHECK(text_insert(&t,0,source,length));}
+        size_t at=mode==2?2030:length,offset=10,amount=100;
+        const char *slice=mode==0?t.original+offset:t.added+offset;
+        char *expected=xmalloc(length+amount+1);
+        memcpy(expected,source,at);memcpy(expected+at,source+offset,amount);
+        memcpy(expected+at+amount,source+at,length-at+1);
+        CHECK(text_insert(&t,at,slice,amount));CHECK(text_check(&t));
+        char *actual=text_slice(&t,0,text_size(&t));CHECK(!memcmp(actual,expected,length+amount+1));
+        CHECK(text_lines(&t)==reference_lines(expected,length+amount,length+amount,NULL,NULL)+1);
+        free(actual);free(expected);text_free(&t);
+    }
+    free(source);
+}
 int main(void) {
     Text t;text_init(&t,"",0);char *reference=malloc(1);reference[0]=0;size_t n=0;
     const char *samples[]={"a","\n"," ","123","\xce\xbb","\xe6\x97\xa5","\xf0\x9f\x98\x80","\t","\xe3\x81\x82\nxyz","\r","\r\n"};
@@ -224,6 +246,6 @@ int main(void) {
         text_free(&t);
     }
     text_init(&t,"A\rX\nB",5);CHECK(text_delete(&t,2,1));check_line_map(&t,"A\r\nB",4);text_free(&t);
-    large_mixed_edits();dense_fragmentation();validator_boundaries();search_piece_boundaries();search_skipped_piece_tails();dense_line_maps();
-    printf("PASS: 60000 randomized UTF-8/CR/LF edits, %zu property checks, 6000 large-buffer edits, 50000 contiguous inserts, dense fragmentation, 39 dense/sparse EOL maps, raw EOL/seam/UTF-8 checks\n",checks);return 0;
+    large_mixed_edits();dense_fragmentation();validator_boundaries();search_piece_boundaries();search_skipped_piece_tails();dense_line_maps();insert_owned_slice();
+    printf("PASS: 60000 randomized UTF-8/CR/LF edits, %zu property checks, 6000 large-buffer edits, 50000 contiguous inserts, dense fragmentation, 39 dense/sparse EOL maps, raw EOL/seam/UTF-8 checks, aliased inserts across allocation growth\n",checks);return 0;
 }

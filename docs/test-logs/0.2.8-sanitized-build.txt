@@ -1,0 +1,22 @@
+[  3%] Built target cpymacs_term_style
+[  7%] Built target cpymacs_transport
+[ 11%] Built target cpymacs_text
+[ 15%] Built target bench_palette
+[ 18%] Built target test_text
+[ 26%] Built target test_term_style
+[ 41%] Built target cpymacs_core
+[ 45%] Built target bench_line_map
+[ 49%] Built target bench_text
+[ 52%] Built target bench_write
+[ 56%] Built target bench_tui
+[ 60%] Built target test_backend
+[ 66%] Built target cpymacs
+[ 69%] Built target test_syntax_state
+[ 73%] Built target bench_backend
+[ 77%] Built target bench_open
+[ 81%] Built target bench_motion
+[ 84%] Built target bench_search_syntax
+[ 88%] Built target bench_syntax_words
+[ 92%] Built target bench_indent
+[ 96%] Built target bench_viewport
+[100%] Built target bench_keys

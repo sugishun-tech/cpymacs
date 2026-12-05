@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.8 - 2026-12-05
+
+- Prevent recognized OSC/DCS/APC and CSI terminal responses from becoming document text or cancelling pending C-x prefixes. Preserve fragmented replies, literal bracketed paste, manual F8 capture and unrelated Meta bindings.
+- Stop busy polling after a lone ESC becomes a fragmented CSI/SS3/Meta UTF-8 sequence. Keep Ctrl-0/Ctrl-1/Ctrl-9 modifiers; reject accidental C0/C1 key-token bytes before a key batch can partly execute.
+- Render nonprintable Unicode safely as one-cell placeholders instead of generating terminal controls. Stream through long combining-character runs so later visible text remains visible, with a bounded display-only zero-width budget and original byte offsets preserved.
+- Fix append-store source aliases across allocation growth and retain owned replacement input. Add randomized/property and sanitizer regression coverage.
+- Finalize kill/yank/open-line/transpose/case-conversion/drag cursor and history state before text_changed hooks. Preserve hook edits and disable stale yank-pop ranges. Protect user-edited diagnostic buffers from refresh overwrites.
+- Include ctime in external-file conflict detection, preventing same-size edits with restored mtime from being silently overwritten.
+- Skip irrelevant key-binding scans without changing custom bindings or prefixes, avoid temporary single-key copies, batch small fragmented writes, and reuse theme color quantization. Record workload-specific alternating measurements against 0.2.7.
+- Verify all 21 CTest groups in Release and ASan/UBSan builds: 356 Python cases (353 pass, three environment-dependent skips), native properties and lexical checks. Add installation/relocation validation and reproducible benchmark harnesses; see docs/review-0.2.8.md.
+
 ## 0.2.7 - 2026-12-01
 
 - Replace the uniform single-orientation layout with a fixed-capacity window tree. Split only the selected window in half, preserve odd-cell rounding and display-order cycling, and delete locally into an adjacent sibling. Compare 46 geometry stages against an actual GNU Emacs 30.1 run.

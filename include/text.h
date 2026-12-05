@@ -21,6 +21,7 @@ void text_free(Text *t);
 size_t text_size(const Text *t);
 size_t text_lines(const Text *t);
 size_t text_chars(const Text *t);
+/* s may reference a valid slice of original or added, including across growth. */
 bool text_insert(Text *t, size_t at, const char *s, size_t n);
 bool text_delete(Text *t, size_t at, size_t n);
 char *text_slice(const Text *t, size_t at, size_t n);

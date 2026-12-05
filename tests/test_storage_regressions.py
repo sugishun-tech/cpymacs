@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read actual file bytes even when stat cannot provide their length."""
 from pathlib import Path
+import os
 import tempfile
 import unittest
 
@@ -8,6 +9,30 @@ from test_integration import Session
 
 
 class StorageRegressions(unittest.TestCase):
+    def test_same_size_external_edit_with_restored_mtime_is_not_overwritten(self):
+        with tempfile.TemporaryDirectory(prefix='cpymacs-storage-') as directory:
+            path = Path(directory) / 'preserved-timestamp.txt'
+            path.write_bytes(b'first')
+            session = Session('--no-python', path)
+            try:
+                original_stat = path.stat()
+                session.request('insert', text='local ')
+                path.write_bytes(b'other')
+                os.utime(path, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
+                changed_stat = path.stat()
+                self.assertEqual(changed_stat.st_ino, original_stat.st_ino)
+                self.assertEqual(changed_stat.st_size, original_stat.st_size)
+                self.assertEqual(changed_stat.st_mtime_ns, original_stat.st_mtime_ns)
+                if changed_stat.st_ctime_ns == original_stat.st_ctime_ns:
+                    self.skipTest('filesystem cannot distinguish this metadata change')
+                session.request('save', expected=False)
+                self.assertEqual(path.read_bytes(), b'other')
+                self.assertEqual(session.text(), 'local first')
+                session.request('save', force=True)
+                self.assertEqual(path.read_bytes(), b'local first')
+            finally:
+                session.close()
+
     def test_zero_stat_size_regular_file_is_read_to_eof(self):
         path = Path('/proc/version')
         if not path.is_file() or path.stat().st_size != 0:

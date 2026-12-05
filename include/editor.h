@@ -85,6 +85,7 @@ typedef struct Editor {
     WindowLayout layout;
     Binding *bindings;
     size_t binding_count, binding_cap;
+    bool binding_initials[256];
     char *kill_ring[CP_KILL_RING];
     int kill_count, yank_index;
     uint64_t kill_generation;
@@ -137,12 +138,16 @@ void editor_switch(Editor *e,Buffer *b);
 bool editor_open(Editor *e,const char *path);
 bool editor_save(Editor *e,const char *path,bool force);
 bool editor_replace(Editor *e,size_t at,size_t count,const char *text,size_t length);
+/* Finalize command-specific cursor/history metadata before notifying hooks. */
+bool editor_replace_deferred(Editor *e,size_t at,size_t count,const char *text,size_t length);
 void editor_relocate_panes(Editor *e,Buffer *b,size_t at,size_t removed,size_t added);
 bool editor_set_text(Editor *e,const char *text,size_t length);
 /* Internal transaction helper: caller finalizes metadata, then emits exactly
  * one text_changed event when content actually changed. */
 bool editor_set_text_deferred(Editor *e,const char *text,size_t length);
 bool editor_command(Editor *e,const char *command,const char *arg,long count,bool explicit_count);
+/* Keys use canonical names for controls; literal text belongs to insert/paste. */
+bool editor_key_valid(const char *key,size_t length);
 bool editor_key(Editor *e,const char *key);
 void editor_finish_search(Editor *e,bool cancel);
 bool editor_insert(Editor *e,const char *s,size_t n);

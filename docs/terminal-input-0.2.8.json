@@ -1,0 +1,55 @@
+{
+  "benchmark": "fragmented-terminal-input-wait",
+  "cpu_accounting_ticks_per_second": 100,
+  "notes": "Zero means below process-accounting resolution; CPU fraction can exceed 1 slightly due to tick rounding.",
+  "results": [
+    {
+      "version": "before",
+      "scenario": "csi",
+      "wall_seconds": 0.500288,
+      "frontend_cpu_seconds": 0.5,
+      "cpu_fraction": 0.9994,
+      "text": "abc"
+    },
+    {
+      "version": "before",
+      "scenario": "ss3",
+      "wall_seconds": 0.500328,
+      "frontend_cpu_seconds": 0.5,
+      "cpu_fraction": 0.9993,
+      "text": "abc"
+    },
+    {
+      "version": "before",
+      "scenario": "meta_utf8",
+      "wall_seconds": 0.500304,
+      "frontend_cpu_seconds": 0.51,
+      "cpu_fraction": 1.0194,
+      "text": "abc"
+    },
+    {
+      "version": "after",
+      "scenario": "csi",
+      "wall_seconds": 0.505506,
+      "frontend_cpu_seconds": 0.0,
+      "cpu_fraction": 0.0,
+      "text": "abc"
+    },
+    {
+      "version": "after",
+      "scenario": "ss3",
+      "wall_seconds": 0.500278,
+      "frontend_cpu_seconds": 0.0,
+      "cpu_fraction": 0.0,
+      "text": "abc"
+    },
+    {
+      "version": "after",
+      "scenario": "meta_utf8",
+      "wall_seconds": 0.501973,
+      "frontend_cpu_seconds": 0.0,
+      "cpu_fraction": 0.0,
+      "text": "abc"
+    }
+  ]
+}

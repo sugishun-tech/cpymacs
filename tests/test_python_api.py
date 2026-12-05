@@ -248,6 +248,68 @@ class PythonAPITests(unittest.TestCase):
                 assert path.read_text() == "retained log"
         ''')
 
+    def test_modified_diagnostic_log_preserves_user_edits_and_undo(self):
+        self.check_config('''
+            api.log("*diagnostic*", "generated log")
+            api.run_command("switch-to-buffer", "*diagnostic*")
+            api.set_option("read_only", False)
+            api.point = api.buffer["size"]
+            api.insert(" with my notes")
+            before = api.buffer
+            try:
+                api.log("*diagnostic*", "replacement")
+            except RuntimeError as exc:
+                assert "editing buffer" in str(exc)
+            else:
+                raise AssertionError("a modified log must retain user edits")
+            assert api.buffer == before
+            assert api.get_text() == "generated log with my notes"
+            api.run_command("undo")
+            assert api.get_text() == "generated log"
+            assert not api.buffer["modified"]
+            api.run_command("switch-to-buffer", "*scratch*")
+            api.log("*diagnostic*", "replacement")
+            api.run_command("switch-to-buffer", "*diagnostic*")
+            assert api.get_text() == "replacement"
+        ''')
+
+    def test_edit_commands_notify_hooks_after_cursor_and_history_are_final(self):
+        cases = (
+            ("upcase-word", 0, "ABC", 3, ""),
+            ("transpose-chars", 2, "acb", 3, ""),
+            ("open-line", 2, "ab\nc", 2, ""),
+            ("kill-line", 1, "a", 1, ""),
+            ("yank", 0, "abcabc", 3,
+             'api.run_command("mark-whole-buffer"); api.run_command("copy-region-as-kill")'),
+        )
+        for command, point, changed, final_point, setup in cases:
+            for action in ('api.set_text("")', 'api.run_command("undo")'):
+                with self.subTest(command=command, action=action):
+                    self.check_config(f'''
+                        api.insert("abc")
+                        {setup or 'pass'}
+                        api.point = {point}
+                        seen = []
+                        def changed(api):
+                            seen.append((api.get_text(), api.point))
+                            if len(seen) == 1:
+                                {action}
+                        api.on("text_changed", changed)
+                        api.run_command({command!r})
+                        assert seen == [({changed!r}, {final_point})], repr(seen)
+                        expected = {'""' if 'set_text' in action else '"abc"'}
+                        assert api.get_text() == expected
+                        assert 0 <= api.point <= api.buffer["size"], repr(api.buffer)
+                        assert api.point == {0 if 'set_text' in action else point}, repr(api.buffer)
+                        if {command!r} == "yank":
+                            try:
+                                api.run_command("yank-pop")
+                            except RuntimeError:
+                                pass
+                            else:
+                                raise AssertionError("hook changed the text; yank range is stale")
+                    ''')
+
     def test_unicode_theme_name_is_truncated_at_boundary(self):
         state = self.check_config('''
             api.set_theme("xy" + "🙂" * 20, [0x123456] * 21)

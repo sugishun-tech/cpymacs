@@ -37,6 +37,7 @@ json_object *editor_command_names(Editor *e) {
 }
 void editor_bind(Editor *e,const char *key,const char *command,const char *mode) {
     if(strlen(key)>=100 || strlen(command)>=100 || (mode && strlen(mode)>=80)) return;
+    e->binding_initials[(unsigned char)key[0]]=true;
     for(size_t i=0;i<e->binding_count;i++) if(!strcmp(e->bindings[i].key,key) && !strcmp(e->bindings[i].mode,mode?mode:"")) { strcpy(e->bindings[i].command,command); return; }
     if(e->binding_count==e->binding_cap) { e->binding_cap=e->binding_cap?e->binding_cap*2:128; e->bindings=xrealloc(e->bindings,e->binding_cap*sizeof(Binding)); }
     Binding *b=&e->bindings[e->binding_count++]; strcpy(b->key,key); strcpy(b->command,command); strcpy(b->mode,mode?mode:"");
@@ -159,9 +160,9 @@ static bool kill_range(Editor *e,size_t a,size_t z,bool backward,bool only_copy,
     Buffer *b=editor_buffer(e); if(z<a) { size_t t=a;a=z;z=t; }
     if(a==z) return true;
     char *s=text_slice(&b->text,a,z-a);
-    if(!only_copy && !editor_replace(e,a,z-a,"",0)) { free(s); return false; }
+    if(!only_copy && !editor_replace_deferred(e,a,z-a,"",0)) { free(s); return false; }
     push_kill(e,s,backward,append); b->mark_active=false;
-    if(!only_copy) b->point=a; return true;
+    if(!only_copy){b->point=a;plugins_event(e,"text_changed");} return true;
 }
 static void prompt(Editor *e,const char *label,const char *cmd,const char *initial) {
     snprintf(e->prompt,sizeof e->prompt,"%s",label); snprintf(e->prompt_command,sizeof e->prompt_command,"%s",cmd);
@@ -387,10 +388,15 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
             memset(s+newline_width+indent+extra_tabs,' ',extra_spaces);
             for(size_t i=step;i<length;i+=step)memcpy(s+i,s,step);
         }
-        bool ok=editor_insert(e,s,length);free(s);if(!ok)return false;
-        if(CMD("open-line")) {
+        bool opening=CMD("open-line");
+        size_t removed=opening && mouse_selection && length?
+            (b->point>b->mark?b->point-b->mark:b->mark-b->point):0;
+        bool ok=opening?editor_replace_deferred(e,old,removed,s,length):editor_insert(e,s,length);
+        free(s);if(!ok)return false;
+        if(opening) {
             b->point=old;
             if(length && b->history_pos)b->history[b->history_pos-1].after_point=old;
+            if(length)plugins_event(e,"text_changed");
         }
         return true;
     }
@@ -448,9 +454,16 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
             }
         }
         const char *s=e->kill_ring[e->yank_index];
-        if(!editor_replace(e,e->yank_start,removed,s,strlen(s))) return false;
-        b->point=e->yank_start+strlen(s);b->mark=e->yank_start;b->has_mark=true;b->selection_origin=CP_SELECTION_KEYBOARD;
-        e->yank_end=b->point;e->last_kind=2;return true;
+        size_t length=strlen(s);uint64_t revision=b->revision;
+        if(!editor_replace_deferred(e,e->yank_start,removed,s,length)) return false;
+        b->point=e->yank_start+length;b->mark=e->yank_start;b->has_mark=true;b->selection_origin=CP_SELECTION_KEYBOARD;
+        e->yank_end=b->point;e->last_kind=2;
+        if(b->history_pos){Edit *d=&b->history[b->history_pos-1];d->after_point=b->point;d->after_mark=b->mark;}
+        if(b->revision!=revision){
+            revision=b->revision;plugins_event(e,"text_changed");
+            if(b->revision!=revision)e->last_kind=0;
+        }
+        return true;
     }
     if(CMD("undo") || CMD("undo-only") || CMD("redo") || CMD("undo-redo")) { e->last_kind=3;return undo(e,CMD("redo")||CMD("undo-redo"),count); }
     if(CMD("transpose-chars")) {
@@ -463,9 +476,10 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
             size_t a=move_char(b,p,-1),z=move_char(b,p,1),left=p-a,right=z-p;
             char *s=text_slice(&b->text,a,z-a),*out=xmalloc(z-a);memcpy(out,s+left,right);memcpy(out+right,s,left);
             size_t history=b->history_pos;
-            bool ok=editor_replace(e,a,z-a,out,z-a);free(s);free(out);if(!ok){if(!i)b->point=original_point;return false;}
+            bool ok=editor_replace_deferred(e,a,z-a,out,z-a);free(s);free(out);if(!ok){if(!i)b->point=original_point;return false;}
             b->point=count>0?z:a;
             if(b->history_pos>history){Edit *edit=&b->history[history];if(!i)edit->before_point=original_point;edit->after_point=b->point;}
+            plugins_event(e,"text_changed");
         }return true;
     }
     if(CMD("delete-horizontal-space")) {
@@ -483,8 +497,8 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
             char tmp[MB_LEN_MAX];mbstate_t st={0};size_t n=wcrtomb(tmp,(wchar_t)c,&st);
             if(n==(size_t)-1) { n=k;memcpy(tmp,s+i-k,k); }memcpy(out+used,tmp,n);used+=n;
         }
-        bool ok=editor_replace(e,a,z-a,out,used);free(s);free(out);
-        if(ok){b->point=a+used;if(b->history_pos)b->history[b->history_pos-1].after_point=b->point;}
+        bool ok=editor_replace_deferred(e,a,z-a,out,used);free(s);free(out);
+        if(ok){b->point=a+used;if(b->history_pos)b->history[b->history_pos-1].after_point=b->point;plugins_event(e,"text_changed");}
         return ok;
     }
     if(CMD("find-file")) { if(!arg){prompt(e,"Find file: ",cmd,"");return true;}return editor_open(e,arg); }
@@ -711,8 +725,17 @@ static bool prompt_key(Editor *e,const char *key) {
     else {editor_message(e,"Key not available in minibuffer: %s",key);return false;}
     if(search && changed)search_update(e,false);return true;
 }
+bool editor_key_valid(const char *key,size_t length) {
+    if(!key || !length || length>80 || !utf8_valid(key,length))return false;
+    for(size_t i=0;i<length;) {
+        size_t used;uint32_t c=utf8_decode(key+i,length-i,&used);
+        if(c<32 || (c>=127 && c<=159))return false;
+        i+=used;
+    }
+    return true;
+}
 bool editor_key(Editor *e,const char *key) {
-    if(!key || !*key || strlen(key)>80){editor_message(e,"Invalid key token");return false;}
+    if(!key || !editor_key_valid(key,strlen(key))){editor_message(e,"Invalid key token; use canonical control-key names");return false;}
     if(e->macro_recording && !e->macro_playing) {
         if(e->macro_len>=10000){e->macro_recording=false;editor_message(e,"Macro size limit reached");return false;}
         if(e->macro_len==e->macro_cap){e->macro_cap=e->macro_cap?e->macro_cap*2:64;e->macro_keys=xrealloc(e->macro_keys,e->macro_cap*sizeof(char*));}e->macro_keys[e->macro_len++]=xstrdup(key);
@@ -739,7 +762,9 @@ bool editor_key(Editor *e,const char *key) {
     if(prefix_len){memcpy(full,e->key_prefix,prefix_len);full[prefix_len]=' ';memcpy(full+prefix_len+1,key,key_len+1);}
     else memcpy(full,key,key_len+1);
     const char *command=NULL;bool is_prefix=false;size_t len=strlen(full);Buffer *b=editor_buffer(e);
-    for(int pass=0;pass<2;pass++)for(size_t i=0;i<e->binding_count;i++) {
+    /* Ordinary typing usually cannot match any binding. Keep this index in
+       editor_bind so custom literal keys and prefixes retain full precedence. */
+    if(e->binding_initials[(unsigned char)full[0]])for(int pass=0;pass<2;pass++)for(size_t i=0;i<e->binding_count;i++) {
         Binding *k=&e->bindings[i];if(k->key[0]!=full[0] || (pass==0?*k->mode!=0:strcmp(k->mode,b->mode)!=0))continue;
         if(!strcmp(k->key,full))command=k->command;
         if(!strncmp(k->key,full,len) && k->key[len]==' ')is_prefix=true;
@@ -757,6 +782,7 @@ bool editor_key(Editor *e,const char *key) {
         long n=e->prefix_set?e->prefix_value:1;if(e->prefix_negative)n=-n;e->prefix_set=e->prefix_digits=e->prefix_negative=false;
         if(n<0 || n>100000){editor_message(e,"Invalid insertion count");return false;}
         e->group++;e->last_kind=0;e->message[0]=0;
+        if(n==1)return editor_insert(e,key,key_len);
         size_t lenkey=strlen(key),lenall=lenkey*(size_t)n;char *s=xmalloc(lenall);for(long i=0;i<n;i++)memcpy(s+(size_t)i*lenkey,key,lenkey);
         bool ok=editor_insert(e,s,lenall);free(s);return ok;
     }

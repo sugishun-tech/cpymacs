@@ -1,0 +1,735 @@
+{
+  "version": "0.2.8",
+  "baseline": "0.2.7",
+  "date": "2026-12-05",
+  "method": "Same machine, same harness and matching flags for each before/after pair; timings are workload-specific.",
+  "key_dispatch": {
+    "workload": "100000 native editor_key calls retaining undo; no Python, JSON transport, snapshot, terminal painting or startup",
+    "compiler": "GCC 14.2 -O3 -DNDEBUG -flto (Release/LTO)",
+    "warmups_per_binary": 1,
+    "paired_runs": 9,
+    "order": "alternates baseline/updated and updated/baseline",
+    "concurrency": "run after test suites completed; no concurrent editor benchmark or build",
+    "validation": "exact text byte/character counts, native invariants, undo and redo checked after measurement",
+    "medians": {
+      "baseline": {
+        "ascii": {
+          "cpu_ms": 23.911002,
+          "wall_ms": 23.913993
+        },
+        "unicode": {
+          "cpu_ms": 22.6421,
+          "wall_ms": 22.645324
+        }
+      },
+      "updated": {
+        "ascii": {
+          "cpu_ms": 17.907428,
+          "wall_ms": 17.910627
+        },
+        "unicode": {
+          "cpu_ms": 14.118039,
+          "wall_ms": 14.122779
+        }
+      }
+    },
+    "raw": {
+      "baseline": [
+        {
+          "ascii": {
+            "keys": 100000,
+            "cpu_ms": 29.049007,
+            "wall_ms": 29.052489
+          },
+          "unicode": {
+            "keys": 100000,
+            "cpu_ms": 24.402942,
+            "wall_ms": 24.406661
+          }
+        },
+        {
+          "ascii": {
+            "keys": 100000,
+            "cpu_ms": 23.486573,
+            "wall_ms": 23.489818
+          },
+          "unicode": {
+            "keys": 100000,
+            "cpu_ms": 26.743252,
+            "wall_ms": 26.746409
+          }
+        },
+        {
+          "ascii": {
+            "keys": 100000,
+            "cpu_ms": 26.603775,
+            "wall_ms": 26.606456
+          },
+          "unicode": {
+            "keys": 100000,
+            "cpu_ms": 23.456828,
+            "wall_ms": 23.460734
+          }
+        },
+        {
+          "ascii": {
+            "keys": 100000,
+            "cpu_ms": 23.340696,
+            "wall_ms": 23.343677
+          },
+          "unicode": {
+            "keys": 100000,
+            "cpu_ms": 22.290548,
+            "wall_ms": 22.295041
+          }
+        },
+        {
+          "ascii": {
+            "keys": 100000,
+            "cpu_ms": 29.23682,
+            "wall_ms": 29.239829
+          },
+          "unicode": {
+            "keys": 100000,
+            "cpu_ms": 25.036391,
+            "wall_ms": 25.039353
+          }
+        },
+        {
+          "ascii": {
+            "keys": 100000,
+            "cpu_ms": 23.003466,
+            "wall_ms": 23.006734
+          },
+          "unicode": {
+            "keys": 100000,
+            "cpu_ms": 22.6421,
+            "wall_ms": 22.645324
+          }
+        },
+        {
+          "ascii": {
+            "keys": 100000,
+            "cpu_ms": 23.911002,
+            "wall_ms": 23.913993
+          },
+          "unicode": {
+            "keys": 100000,
+            "cpu_ms": 21.141704,
+            "wall_ms": 21.145164
+          }
+        },
+        {
+          "ascii": {
+            "keys": 100000,
+            "cpu_ms": 25.184651,
+            "wall_ms": 25.198034
+          },
+          "unicode": {
+            "keys": 100000,
+            "cpu_ms": 22.442244,
+            "wall_ms": 22.445871
+          }
+        },
+        {
+          "ascii": {
+            "keys": 100000,
+            "cpu_ms": 23.465521,
+            "wall_ms": 23.468787
+          },
+          "unicode": {
+            "keys": 100000,
+            "cpu_ms": 22.435654,
+            "wall_ms": 22.439061
+          }
+        }
+      ],
+      "updated": [
+        {
+          "ascii": {
+            "keys": 100000,
+            "cpu_ms": 66.069066,
+            "wall_ms": 66.073742
+          },
+          "unicode": {
+            "keys": 100000,
+            "cpu_ms": 15.758911,
+            "wall_ms": 15.76232
+          }
+        },
+        {
+          "ascii": {
+            "keys": 100000,
+            "cpu_ms": 18.995391,
+            "wall_ms": 18.99827
+          },
+          "unicode": {
+            "keys": 100000,
+            "cpu_ms": 14.22676,
+            "wall_ms": 14.229521
+          }
+        },
+        {
+          "ascii": {
+            "keys": 100000,
+            "cpu_ms": 16.201718,
+            "wall_ms": 16.204714
+          },
+          "unicode": {
+            "keys": 100000,
+            "cpu_ms": 14.45642,
+            "wall_ms": 14.460783
+          }
+        },
+        {
+          "ascii": {
+            "keys": 100000,
+            "cpu_ms": 18.157889,
+            "wall_ms": 18.160607
+          },
+          "unicode": {
+            "keys": 100000,
+            "cpu_ms": 12.772012,
+            "wall_ms": 12.795741
+          }
+        },
+        {
+          "ascii": {
+            "keys": 100000,
+            "cpu_ms": 14.373116,
+            "wall_ms": 14.375673
+          },
+          "unicode": {
+            "keys": 100000,
+            "cpu_ms": 14.118039,
+            "wall_ms": 14.122779
+          }
+        },
+        {
+          "ascii": {
+            "keys": 100000,
+            "cpu_ms": 15.47492,
+            "wall_ms": 15.478249
+          },
+          "unicode": {
+            "keys": 100000,
+            "cpu_ms": 12.908825,
+            "wall_ms": 12.911637
+          }
+        },
+        {
+          "ascii": {
+            "keys": 100000,
+            "cpu_ms": 13.378721,
+            "wall_ms": 13.382384
+          },
+          "unicode": {
+            "keys": 100000,
+            "cpu_ms": 13.111786,
+            "wall_ms": 13.114947
+          }
+        },
+        {
+          "ascii": {
+            "keys": 100000,
+            "cpu_ms": 77.131743,
+            "wall_ms": 77.137221
+          },
+          "unicode": {
+            "keys": 100000,
+            "cpu_ms": 19.639557,
+            "wall_ms": 19.643542
+          }
+        },
+        {
+          "ascii": {
+            "keys": 100000,
+            "cpu_ms": 17.907428,
+            "wall_ms": 17.910627
+          },
+          "unicode": {
+            "keys": 100000,
+            "cpu_ms": 12.863648,
+            "wall_ms": 12.86686
+          }
+        }
+      ]
+    }
+  },
+  "fragmented_serialization": {
+    "benchmark": "Native text_write raw serialization; /dev/null with fflush, no fsync/disk/UI",
+    "compiler": "gcc -O3 -DNDEBUG -std=c11",
+    "comparison": "attachment baseline vs current storage fixes only; 9 alternating paired runs",
+    "median": {
+      "baseline": {
+        "unfragmented": {
+          "bytes": 2097152,
+          "passes": 100,
+          "cpu_ms": 6.546639,
+          "wall_ms": 6.549046
+        },
+        "fragmented": {
+          "bytes": 2247152,
+          "passes": 100,
+          "cpu_ms": 128.856664,
+          "wall_ms": 128.862531
+        }
+      },
+      "review": {
+        "unfragmented": {
+          "bytes": 2097152,
+          "passes": 100,
+          "cpu_ms": 6.458659,
+          "wall_ms": 6.460476
+        },
+        "fragmented": {
+          "bytes": 2247152,
+          "passes": 100,
+          "cpu_ms": 79.410812,
+          "wall_ms": 79.414377
+        }
+      }
+    },
+    "raw": {
+      "baseline": [
+        {
+          "unfragmented": {
+            "bytes": 2097152,
+            "passes": 100,
+            "cpu_ms": 6.584555,
+            "wall_ms": 6.587277
+          },
+          "fragmented": {
+            "bytes": 2247152,
+            "passes": 100,
+            "cpu_ms": 128.856664,
+            "wall_ms": 128.862531
+          }
+        },
+        {
+          "unfragmented": {
+            "bytes": 2097152,
+            "passes": 100,
+            "cpu_ms": 6.698034,
+            "wall_ms": 6.700788
+          },
+          "fragmented": {
+            "bytes": 2247152,
+            "passes": 100,
+            "cpu_ms": 135.867793,
+            "wall_ms": 135.873657
+          }
+        },
+        {
+          "unfragmented": {
+            "bytes": 2097152,
+            "passes": 100,
+            "cpu_ms": 6.108409,
+            "wall_ms": 6.11127
+          },
+          "fragmented": {
+            "bytes": 2247152,
+            "passes": 100,
+            "cpu_ms": 165.162703,
+            "wall_ms": 171.522384
+          }
+        },
+        {
+          "unfragmented": {
+            "bytes": 2097152,
+            "passes": 100,
+            "cpu_ms": 6.139185,
+            "wall_ms": 6.141205
+          },
+          "fragmented": {
+            "bytes": 2247152,
+            "passes": 100,
+            "cpu_ms": 123.055451,
+            "wall_ms": 123.060246
+          }
+        },
+        {
+          "unfragmented": {
+            "bytes": 2097152,
+            "passes": 100,
+            "cpu_ms": 6.583253,
+            "wall_ms": 6.584563
+          },
+          "fragmented": {
+            "bytes": 2247152,
+            "passes": 100,
+            "cpu_ms": 121.57153,
+            "wall_ms": 121.576011
+          }
+        },
+        {
+          "unfragmented": {
+            "bytes": 2097152,
+            "passes": 100,
+            "cpu_ms": 6.355155,
+            "wall_ms": 6.356745
+          },
+          "fragmented": {
+            "bytes": 2247152,
+            "passes": 100,
+            "cpu_ms": 129.112304,
+            "wall_ms": 129.129932
+          }
+        },
+        {
+          "unfragmented": {
+            "bytes": 2097152,
+            "passes": 100,
+            "cpu_ms": 6.33837,
+            "wall_ms": 6.34702
+          },
+          "fragmented": {
+            "bytes": 2247152,
+            "passes": 100,
+            "cpu_ms": 122.651883,
+            "wall_ms": 122.657979
+          }
+        },
+        {
+          "unfragmented": {
+            "bytes": 2097152,
+            "passes": 100,
+            "cpu_ms": 6.82383,
+            "wall_ms": 6.825315
+          },
+          "fragmented": {
+            "bytes": 2247152,
+            "passes": 100,
+            "cpu_ms": 127.293116,
+            "wall_ms": 127.313803
+          }
+        },
+        {
+          "unfragmented": {
+            "bytes": 2097152,
+            "passes": 100,
+            "cpu_ms": 6.546639,
+            "wall_ms": 6.549046
+          },
+          "fragmented": {
+            "bytes": 2247152,
+            "passes": 100,
+            "cpu_ms": 139.471337,
+            "wall_ms": 139.47876
+          }
+        }
+      ],
+      "review": [
+        {
+          "unfragmented": {
+            "bytes": 2097152,
+            "passes": 100,
+            "cpu_ms": 6.468443,
+            "wall_ms": 6.471213
+          },
+          "fragmented": {
+            "bytes": 2247152,
+            "passes": 100,
+            "cpu_ms": 79.343203,
+            "wall_ms": 79.359184
+          }
+        },
+        {
+          "unfragmented": {
+            "bytes": 2097152,
+            "passes": 100,
+            "cpu_ms": 6.458659,
+            "wall_ms": 6.460476
+          },
+          "fragmented": {
+            "bytes": 2247152,
+            "passes": 100,
+            "cpu_ms": 80.193483,
+            "wall_ms": 80.196685
+          }
+        },
+        {
+          "unfragmented": {
+            "bytes": 2097152,
+            "passes": 100,
+            "cpu_ms": 6.06168,
+            "wall_ms": 6.079893
+          },
+          "fragmented": {
+            "bytes": 2247152,
+            "passes": 100,
+            "cpu_ms": 79.410812,
+            "wall_ms": 79.414377
+          }
+        },
+        {
+          "unfragmented": {
+            "bytes": 2097152,
+            "passes": 100,
+            "cpu_ms": 6.691805,
+            "wall_ms": 6.69489
+          },
+          "fragmented": {
+            "bytes": 2247152,
+            "passes": 100,
+            "cpu_ms": 84.015582,
+            "wall_ms": 84.020081
+          }
+        },
+        {
+          "unfragmented": {
+            "bytes": 2097152,
+            "passes": 100,
+            "cpu_ms": 6.307515,
+            "wall_ms": 6.309804
+          },
+          "fragmented": {
+            "bytes": 2247152,
+            "passes": 100,
+            "cpu_ms": 77.13736,
+            "wall_ms": 77.142117
+          }
+        },
+        {
+          "unfragmented": {
+            "bytes": 2097152,
+            "passes": 100,
+            "cpu_ms": 6.424107,
+            "wall_ms": 6.42622
+          },
+          "fragmented": {
+            "bytes": 2247152,
+            "passes": 100,
+            "cpu_ms": 76.102666,
+            "wall_ms": 76.107116
+          }
+        },
+        {
+          "unfragmented": {
+            "bytes": 2097152,
+            "passes": 100,
+            "cpu_ms": 6.770311,
+            "wall_ms": 6.779997
+          },
+          "fragmented": {
+            "bytes": 2247152,
+            "passes": 100,
+            "cpu_ms": 80.240883,
+            "wall_ms": 80.24557
+          }
+        },
+        {
+          "unfragmented": {
+            "bytes": 2097152,
+            "passes": 100,
+            "cpu_ms": 6.67538,
+            "wall_ms": 6.677181
+          },
+          "fragmented": {
+            "bytes": 2247152,
+            "passes": 100,
+            "cpu_ms": 77.902265,
+            "wall_ms": 77.907462
+          }
+        },
+        {
+          "unfragmented": {
+            "bytes": 2097152,
+            "passes": 100,
+            "cpu_ms": 6.422766,
+            "wall_ms": 6.424648
+          },
+          "fragmented": {
+            "bytes": 2247152,
+            "passes": 100,
+            "cpu_ms": 80.434882,
+            "wall_ms": 80.439855
+          }
+        }
+      ]
+    }
+  },
+  "palette_update": {
+    "scope": "2000 theme/palette updates; not steady-state editing",
+    "samples_ms": {
+      "before": [
+        393.628698,
+        405.442825,
+        389.20486,
+        388.220489,
+        405.165185
+      ],
+      "after": [
+        99.238518,
+        91.101117,
+        88.433696,
+        90.78336,
+        92.293595
+      ]
+    },
+    "median_ms": {
+      "before": 393.628698,
+      "after": 91.101117
+    },
+    "ratio": 4.320788931709806,
+    "identical_palette_and_escape_bytes": true,
+    "checksum": "712a2f955a08f6c9",
+    "flags": "gcc -O3 -DNDEBUG -std=c11"
+  },
+  "viewport_guard": {
+    "workload": "4000 warmed 40x100 Python viewport snapshots including JSON construction, no startup, pipe transport, terminal painting or cold lexing",
+    "compiler": "GCC 14.2 Release/LTO",
+    "warmups_per_binary": 1,
+    "paired_runs": 5,
+    "order": "alternating",
+    "medians_ms": {
+      "baseline": 1052.107014,
+      "updated": 1047.245906
+    },
+    "raw": {
+      "baseline": [
+        {
+          "input_bytes": 1520000,
+          "frames": 4000,
+          "rows": 40,
+          "columns": 100,
+          "viewport_ms": 1052.107014,
+          "checksum": 152000
+        },
+        {
+          "input_bytes": 1520000,
+          "frames": 4000,
+          "rows": 40,
+          "columns": 100,
+          "viewport_ms": 1034.087386,
+          "checksum": 152000
+        },
+        {
+          "input_bytes": 1520000,
+          "frames": 4000,
+          "rows": 40,
+          "columns": 100,
+          "viewport_ms": 1126.661646,
+          "checksum": 152000
+        },
+        {
+          "input_bytes": 1520000,
+          "frames": 4000,
+          "rows": 40,
+          "columns": 100,
+          "viewport_ms": 1026.384577,
+          "checksum": 152000
+        },
+        {
+          "input_bytes": 1520000,
+          "frames": 4000,
+          "rows": 40,
+          "columns": 100,
+          "viewport_ms": 1053.297776,
+          "checksum": 152000
+        }
+      ],
+      "updated": [
+        {
+          "input_bytes": 1520000,
+          "frames": 4000,
+          "rows": 40,
+          "columns": 100,
+          "viewport_ms": 1111.450859,
+          "checksum": 152000
+        },
+        {
+          "input_bytes": 1520000,
+          "frames": 4000,
+          "rows": 40,
+          "columns": 100,
+          "viewport_ms": 1047.245906,
+          "checksum": 152000
+        },
+        {
+          "input_bytes": 1520000,
+          "frames": 4000,
+          "rows": 40,
+          "columns": 100,
+          "viewport_ms": 1042.170131,
+          "checksum": 152000
+        },
+        {
+          "input_bytes": 1520000,
+          "frames": 4000,
+          "rows": 40,
+          "columns": 100,
+          "viewport_ms": 1043.076222,
+          "checksum": 152000
+        },
+        {
+          "input_bytes": 1520000,
+          "frames": 4000,
+          "rows": 40,
+          "columns": 100,
+          "viewport_ms": 1061.791467,
+          "checksum": 152000
+        }
+      ]
+    }
+  },
+  "fragmented_input_wait": {
+    "benchmark": "fragmented-terminal-input-wait",
+    "cpu_accounting_ticks_per_second": 100,
+    "notes": "Zero means below process-accounting resolution; CPU fraction can exceed 1 slightly due to tick rounding.",
+    "results": [
+      {
+        "version": "before",
+        "scenario": "csi",
+        "wall_seconds": 0.500288,
+        "frontend_cpu_seconds": 0.5,
+        "cpu_fraction": 0.9994,
+        "text": "abc"
+      },
+      {
+        "version": "before",
+        "scenario": "ss3",
+        "wall_seconds": 0.500328,
+        "frontend_cpu_seconds": 0.5,
+        "cpu_fraction": 0.9993,
+        "text": "abc"
+      },
+      {
+        "version": "before",
+        "scenario": "meta_utf8",
+        "wall_seconds": 0.500304,
+        "frontend_cpu_seconds": 0.51,
+        "cpu_fraction": 1.0194,
+        "text": "abc"
+      },
+      {
+        "version": "after",
+        "scenario": "csi",
+        "wall_seconds": 0.505506,
+        "frontend_cpu_seconds": 0.0,
+        "cpu_fraction": 0.0,
+        "text": "abc"
+      },
+      {
+        "version": "after",
+        "scenario": "ss3",
+        "wall_seconds": 0.500278,
+        "frontend_cpu_seconds": 0.0,
+        "cpu_fraction": 0.0,
+        "text": "abc"
+      },
+      {
+        "version": "after",
+        "scenario": "meta_utf8",
+        "wall_seconds": 0.501973,
+        "frontend_cpu_seconds": 0.0,
+        "cpu_fraction": 0.0,
+        "text": "abc"
+      }
+    ]
+  },
+  "reverted_experiments": [
+    "Changing fixed span-array allocation capacities showed no reliable gain and was reverted.",
+    "A linear piece-tree construction prototype showed no reliable gain and was reverted."
+  ]
+}

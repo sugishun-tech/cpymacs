@@ -228,6 +228,58 @@ class RenderProtocolTests(unittest.TestCase):
     def test_leading_zero_width_run_does_not_hide_visible_text(self):
         self.set('\u0301'*500+'visible')
         self.assertEqual(self.pane['lines'][0]['text'],'visible')
+    def test_long_internal_zero_width_run_keeps_following_visible_text(self):
+        for marks in ('\u0301'*500, '\u200b'*500, '\u0301\u200b'*300):
+            with self.subTest(mark=marks[:2]):
+                document='e'+marks+'日本 tail'
+                self.set(document)
+                self.assertEqual(self.pane['lines'][0]['text'],document)
+                self.req('point',byte=len(document.encode()))
+                self.assertEqual(self.pane['cursor_col'],10)
+                self.assertEqual(self.text(),document)
+    def test_long_right_edge_combining_run_is_retained(self):
+        marks='\u0301'*500
+        self.set('a'*19+'e'+marks+'X')
+        self.assertEqual(self.pane['lines'][0]['text'],'a'*19+'e'+marks)
+        self.req('point',byte=len(('a'*19+'e'+marks+'X').encode()))
+        self.assertEqual(self.pane['left'],2)
+        self.assertEqual(self.pane['lines'][0]['text'],'a'*17+'e'+marks+'X')
+    def test_long_combining_run_keeps_lexical_faces_across_refills(self):
+        self.req('command',name='python-mode')
+        document='"e'+'\u0301'*500+'" + len("x")'
+        self.set(document)
+        self.assertEqual(self.pane['lines'][0]['text'],document)
+        self.assertEqual(self.pane['lines'][0]['spans'],[
+            [0,1003,4],[1003,1006,0],[1006,1009,11],
+            [1009,1010,0],[1010,1013,4],[1013,1014,0]])
+    def test_pathological_zero_width_run_bounds_display_and_keeps_source_offsets(self):
+        marks='\u0301'*10000
+        document='e'+marks+'TAIL'
+        self.set(document)
+        displayed='e'+'\u0301'*2048+'TAIL'
+        self.assertEqual(self.pane['lines'][0]['text'],displayed)
+        tail=len(('e'+marks).encode())
+        hit=self.req('hit_test',pane=0,line=0,column=3,no_snapshot=True)['result']
+        self.assertEqual(hit['byte'],tail+2)
+        self.req('point',byte=tail)
+        self.req('command',name='set-mark-command')
+        self.req('point',byte=len(document.encode()))
+        self.assertEqual(self.pane['lines'][0]['spans'],[[0,4097,0],[4097,4101,32]])
+        self.assertEqual(self.req('clipboard_copy')['result'],'TAIL')
+        self.assertEqual(self.pane['cursor_col'],5)
+        self.req('key',key='C-g')
+        self.req('point',byte=0)
+        self.req('keys',keys=['C-s',*'TAIL'])
+        self.assertEqual(self.state['search']['match_start'],tail)
+        self.assertEqual(self.pane['lines'][0]['spans'],[[0,4097,0],[4097,4101,21]])
+        self.assertEqual(self.text(),document)
+    def test_nonprintable_unicode_has_safe_one_column_placeholder(self):
+        document='A\u0085\u009b\ufdd0\uffffZ'
+        self.set(document)
+        self.assertEqual(self.pane['lines'][0]['text'],'A????Z')
+        self.req('point',byte=len(document.encode()))
+        self.assertEqual(self.pane['cursor_col'],6)
+        self.assertEqual(self.text(),document)
     def test_inactive_pane_follows_relocated_point_after_large_deletion(self):
         self.req('snapshot',rows=12,cols=80)
         document=''.join(f'line{i:03}\n' for i in range(100))

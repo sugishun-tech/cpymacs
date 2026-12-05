@@ -70,41 +70,44 @@ TermColors term_colors_resolve(TermColors requested, const char *term, const cha
 void term_palette_update(TermPalette *palette, const uint32_t source[CP_COLOR_COUNT]) {
     if (palette->initialized && !memcmp(palette->source, source, sizeof palette->source)) return;
     memcpy(palette->source, source, sizeof palette->source);
+    /* All faces use these same theme colours. Quantize each source once;
+       selected faces and foreground/background reversals need no new search. */
+    unsigned indexed[CP_COLOR_COUNT];
+    for (int i = 0; i < CP_COLOR_COUNT; ++i) indexed[i] = quantize(source[i]);
     for (int i = 0; i < TERM_FACE_COUNT; ++i) {
         TermFace *f = &palette->face[i];
         bool mouse_selected = (i & CP_FACE_MOUSE_SELECTED) != 0;
         bool selected = (i & CP_FACE_SELECTION_MASK) != 0;
         int base = i & ~CP_FACE_SELECTION_MASK;
         if (base >= CP_COLOR_COUNT) base = 0;
-        f->bg = source[CP_FACE_BACKGROUND];
-        f->fg = source[base == CP_FACE_BACKGROUND ? 0 : base];
+        int bg = CP_FACE_BACKGROUND, fg = base == CP_FACE_BACKGROUND ? 0 : base;
         f->reverse = false;
         if (base == CP_FACE_REGION || base == CP_FACE_MOUSE_REGION || selected) {
-            f->bg = source[mouse_selected || base == CP_FACE_MOUSE_REGION ? CP_FACE_MOUSE_REGION : CP_FACE_REGION];
-            if (base == CP_FACE_REGION || base == CP_FACE_MOUSE_REGION) f->fg = source[0];
+            bg = mouse_selected || base == CP_FACE_MOUSE_REGION ? CP_FACE_MOUSE_REGION : CP_FACE_REGION;
+            if (base == CP_FACE_REGION || base == CP_FACE_MOUSE_REGION) fg = 0;
             f->reverse = true;
         } else if (base == CP_FACE_MODELINE) {
-            f->bg = source[CP_FACE_MODELINE]; f->fg = source[CP_COLOR_MODELINE_FG]; f->reverse = true;
+            bg = CP_FACE_MODELINE; fg = CP_COLOR_MODELINE_FG; f->reverse = true;
         } else if (base == CP_FACE_MODELINE_INACTIVE) {
-            f->bg = source[CP_FACE_MODELINE_INACTIVE]; f->fg = source[CP_COLOR_MODELINE_INACTIVE_FG]; f->reverse = true;
+            bg = CP_FACE_MODELINE_INACTIVE; fg = CP_COLOR_MODELINE_INACTIVE_FG; f->reverse = true;
         } else if (base == CP_FACE_CURSOR) {
-            f->fg = source[CP_FACE_BACKGROUND]; f->bg = source[CP_FACE_CURSOR]; f->reverse = true;
+            fg = CP_FACE_BACKGROUND; bg = CP_FACE_CURSOR; f->reverse = true;
         } else if (base == CP_FACE_SEARCH || base == CP_FACE_SEARCH_OTHER) {
-            f->bg = source[base];
-            f->fg = source[base == CP_FACE_SEARCH ? CP_FACE_BACKGROUND : CP_FACE_DEFAULT];
+            bg = base;
+            fg = base == CP_FACE_SEARCH ? CP_FACE_BACKGROUND : CP_FACE_DEFAULT;
             f->reverse = true;
         }
         /* Theme fidelity: exact RGB, nearest indexed value, no contrast rewrite. */
-        f->bg256 = quantize(f->bg);
-        f->fg256 = quantize(f->fg);
+        f->bg = source[bg]; f->fg = source[fg];
+        f->bg256 = indexed[bg]; f->fg256 = indexed[fg];
         /* Compile once per theme change. Cursor movement reuses these exact
            escape bytes instead of formatting six decimal channels per face. */
         const char *reset = f->reverse ? "\033[0;7m" : "\033[0m";
-        uint32_t fg = f->reverse ? f->bg : f->fg, bg = f->reverse ? f->fg : f->bg;
+        uint32_t foreground = f->reverse ? f->bg : f->fg, background = f->reverse ? f->fg : f->bg;
         snprintf(f->rgb_escape, sizeof f->rgb_escape,
                  "%s\033[38;2;%u;%u;%um\033[48;2;%u;%u;%um", reset,
-                 (fg >> 16) & 255, (fg >> 8) & 255, fg & 255,
-                 (bg >> 16) & 255, (bg >> 8) & 255, bg & 255);
+                 (foreground >> 16) & 255, (foreground >> 8) & 255, foreground & 255,
+                 (background >> 16) & 255, (background >> 8) & 255, background & 255);
         snprintf(f->indexed_escape, sizeof f->indexed_escape,
                  "%s\033[38;5;%um\033[48;5;%um", reset,
                  f->reverse ? f->bg256 : f->fg256,

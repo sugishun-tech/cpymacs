@@ -1,19 +1,26 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="0.2.7 performance measurements"><title>Performance measurements | cpymacs</title><link rel="stylesheet" href="style.css"></head>
-<body><a class="skip" href="#content">Skip to content</a><header><a class="brand" href="index.html">cpymacs</a><span class="version">0.2.7 / experimental</span><p>C editing engine. Python customization. Terminal frontend.</p></header>
-<div class="layout"><nav aria-label="Documentation"><a href="index.html">Overview</a><a href="getting-started.html">Getting started</a><a href="terminal-colors.html">Terminal colours</a><a href="architecture.html">Architecture</a><a href="commands.html">Commands</a><a href="api.html">Python API</a><a href="plugins.html">Plugins and modes</a><a href="migration.html">Emacs configuration port</a><a href="protocol.html">Client protocol</a><a href="compatibility.html">Compatibility</a><a href="performance.html" aria-current="page">Performance</a><a href="verification.html">Verification</a><a href="safety.html">Safety</a></nav><main id="content"><h1>0.2.7 performance measurements</h1>
-<p>Compared with the supplied 0.2.6 source using identical benchmark code and Release/LTO options. Each executable was warmed once, followed by nine alternating before/after runs; medians appear below. <a href="performance-0.2.7.json">All samples, flags and conditions</a>.</p>
-<table><thead><tr><th>Workload</th><th>0.2.6 median</th><th>0.2.7 median</th><th>Interpretation</th></tr></thead><tbody>
-<tr><td>Cold lexical-state scanning, 100,000 Python lines, three jumps</td><td>49.362 ms</td><td>15.630 ms</td><td>3.16 times faster; 68.34% less time</td></tr>
-<tr><td>4,000 warmed Python viewport snapshots, 40 × 100</td><td>981.788 ms</td><td>972.579 ms</td><td>About 0.94% difference; effectively unchanged</td></tr>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="0.2.8 performance measurements"><title>Performance measurements | cpymacs</title><link rel="stylesheet" href="style.css"></head>
+<body><a class="skip" href="#content">Skip to content</a><header><a class="brand" href="index.html">cpymacs</a><span class="version">0.2.8 / experimental</span><p>C editing engine. Python customization. Terminal frontend.</p></header>
+<div class="layout"><nav aria-label="Documentation"><a href="index.html">Overview</a><a href="getting-started.html">Getting started</a><a href="terminal-colors.html">Terminal colours</a><a href="architecture.html">Architecture</a><a href="commands.html">Commands</a><a href="api.html">Python API</a><a href="plugins.html">Plugins and modes</a><a href="migration.html">Emacs configuration port</a><a href="protocol.html">Client protocol</a><a href="compatibility.html">Compatibility</a><a href="performance.html" aria-current="page">Performance</a><a href="verification.html">Verification</a><a href="safety.html">Safety</a></nav><main id="content"><h1>0.2.8 performance measurements</h1>
+<p>Compared with the attached 0.2.7 using the same harness and matching flags per workload. Keys and serialization use nine alternating paired runs; palette and viewport generation use five. <a href="performance-0.2.8.json">Raw measurements and exact conditions</a>.</p>
+<table><thead><tr><th>Workload</th><th>0.2.7 median</th><th>0.2.8 median</th><th>Scope</th></tr></thead><tbody>
+<tr><td>100,000 ASCII key insertions</td><td>23.911 ms</td><td>17.907 ms</td><td>Native key dispatch and edits, CPU time</td></tr>
+<tr><td>100,000 Japanese key insertions</td><td>22.642 ms</td><td>14.118 ms</td><td>Native key dispatch and edits, CPU time</td></tr>
+<tr><td>100 serializations after 30,000 retained edits, 2,247,152 bytes</td><td>128.857 ms</td><td>79.411 ms</td><td>CPU time writing to /dev/null; excludes fsync and disk</td></tr>
+<tr><td>2,000 palette updates</td><td>393.629 ms</td><td>91.101 ms</td><td>Theme changes only, elapsed time</td></tr>
+<tr><td>4,000 warmed 40 by 100 Python viewport snapshots</td><td>1052.107 ms</td><td>1047.246 ms</td><td>JSON construction included; effectively unchanged</td></tr>
 </tbody></table>
-<p>The search metrics differ by approximately 0.99–1.03 times, with no substantial change. These are per-workload results, not a general editor speedup or an Emacs performance comparison. Viewport timing includes JSON construction and excludes startup, IPC, terminal painting and cold lexing.</p>
-<h2>Implementation</h2><p>Offscreen lines need only the lexical state at the eventual viewport. In ordinary lexical state, the cold scanner skips characters that cannot begin strings or comments instead of classifying identifiers, numbers and other faces. The optimized path agrees with the full colored scanner in 101,592 comparisons across eight dialects, all nine lexical states, unterminated inputs, random lines and long-line boundaries.</p>
+<p>A fragmented CSI/SS3/Meta UTF-8 wait formerly consumed 0.50–0.51 CPU seconds during a 0.5-second pause. All three corrected waits stayed below this host's 10 ms process-accounting resolution. This fixes busy polling, not general typing latency. <a href="terminal-input-0.2.8.json">PTY measurement</a>.</p>
+<h2>Implementation</h2><p>A first-byte binding index skips impossible key scans while respecting dynamic bindings and prefixes. Single-key insertion avoids a temporary copy. Small retained text pieces are serialized in bounded batches, while large original blocks stream directly. Each theme color is quantized once and reused across faces; a checksum verifies identical palette and escape output.</p>
+<p>These measurements do not imply an overall editor speedup or a disk/SSH latency guarantee. Unfragmented serialization and warmed viewport generation remain effectively unchanged. Array-capacity and tree-construction experiments without reliable gains were reverted.</p>
 <h2>Reproduce</h2><pre><code>cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
-build/bench_search_syntax
-build/bench_viewport python</code></pre>
-<p>Build both source versions with the same compiler and options, use the same harness, warm each executable once and alternate execution order for nine runs. The source of each harness is included under bench/. Timings depend on workload and host; they are not latency guarantees for SSH or the display.</p>
-<h2>Historical measurements</h2><p><a href="performance-0.2.6.json">0.2.6</a>; <a href="performance-0.2.5.json">0.2.5</a>; <a href="performance-0.2.4.json">0.2.4</a>; <a href="performance-0.2.3.json">0.2.3</a>. <a href="indent-performance-0.2.6.json">Indentation workload introduced in 0.2.6</a>.</p>
+build/bench_keys
+build/bench_write
+build/bench_palette
+build/bench_viewport python
+python3 bench/bench_terminal_input.py --baseline /path/to/old/cpymacs --candidate build/cpymacs --output input-cpu.json</code></pre>
+<p>Use the exact same benchmark source against each version's headers and libraries, matching flags. Warm each executable and alternate the order. The benchmark programs validate document invariants, counts or palette checksums as appropriate.</p>
+<h2>Historical measurements</h2><p><a href="performance-0.2.7.json">0.2.7</a>; <a href="performance-0.2.6.json">0.2.6</a>; <a href="performance-0.2.5.json">0.2.5</a>; <a href="performance-0.2.4.json">0.2.4</a>; <a href="performance-0.2.3.json">0.2.3</a>.</p>
 </main></div>
-<footer>cpymacs 0.2.7 · MIT-licensed editor implementation · Updated December 1, 2026.<br>GNU Emacs is a separate project. Basic face colors follow cyberpunk-theme 1.22; complete Emacs compatibility is not claimed.</footer></body></html>
+<footer>cpymacs 0.2.8 · MIT-licensed editor implementation · Updated December 5, 2026.<br>GNU Emacs is a separate project. Basic face colors follow cyberpunk-theme 1.22; complete Emacs compatibility is not claimed.</footer></body></html>

@@ -90,6 +90,52 @@ class CoreRegressions(unittest.TestCase):
         session.set('"continued' + "\\" + '\ninside"\nreturn 42\n')
         self.assertIn(4, [span[2] for span in session.pane["lines"][1]["spans"]])
 
+    def test_raw_control_keys_cannot_insert_hidden_bytes_or_change_prompts(self):
+        session = self.session("--no-python")
+        controls = [chr(c) for c in range(1, 32)] + [chr(c) for c in range(127, 160)]
+        for control in controls:
+            with self.subTest(control=repr(control)):
+                session.request("key", key=control, expected=False)
+                # Validate the complete batch before executing its first key.
+                session.request("keys", keys=["x", control], expected=False)
+        self.assertEqual(session.text(), "")
+        session.keys("日", "e", "\u0301", "RET", "TAB")
+        self.assertEqual(session.text(), "日e\u0301\n    ")
+        session.command("goto-line")
+        session.request("key", key="\r", expected=False)
+        self.assertEqual(session.state["prompt"], "Goto line: ")
+        self.assertEqual(session.state["input"], "")
+        session.keys("C-g")
+        # Clipboard/programmatic text retains intentional control characters.
+        session.request("insert", text="\x1b\t\r\n\u0085")
+        self.assertTrue(session.text().endswith("\x1b\t\r\n\u0085"))
+
+    def test_literal_bindings_and_prefixes_update_after_typing_and_rebinding(self):
+        config = self.directory / "literal-keys.py"
+        config.write_text(
+            'from cpymacs import api\n'
+            'def install(editor):\n'
+            '    editor.bind_key("q", "end-of-line")\n'
+            '    editor.bind_key("日 x", "beginning-of-line")\n'
+            '    editor.bind_key("q", "backward-char", mode="fundamental-mode")\n'
+            'def rebind(editor):\n'
+            '    editor.bind_key("q", "forward-char", mode="fundamental-mode")\n'
+            'api.add_command("install-literal-bindings", install)\n'
+            'api.add_command("rebind-literal-key", rebind)\n'
+        )
+        session = self.session("--config", config)
+        session.keys("q", "日")
+        self.assertEqual(session.text(), "q日")
+        session.command("install-literal-bindings")
+        session.keys("q")
+        self.assertEqual(session.pane["point"], 1)
+        session.command("rebind-literal-key")
+        session.keys("q")
+        self.assertEqual(session.pane["point"], 4)
+        session.keys("日", "x")
+        self.assertEqual(session.pane["point"], 0)
+        self.assertEqual(session.text(), "q日")
+
     def test_cold_lexing_preserves_strings_across_mixed_eol_and_chunk_seams(self):
         session = self.session(self.directory / "large.py")
         # Exercise chunks ending before CR, between CR/LF, and inside UTF-8.

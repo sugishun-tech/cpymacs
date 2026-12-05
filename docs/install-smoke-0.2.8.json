@@ -1,0 +1,740 @@
+{
+  "version": "0.2.8",
+  "source": "/workspace/scratch/4ee59342c127/cpymacs-work/cpymacs",
+  "build": "/workspace/scratch/4ee59342c127/cpymacs-work/cpymacs/build-review",
+  "workdir": "/workspace/scratch/4ee59342c127/install-smoke-0.2.8-tnk3oq7k",
+  "initial_prefix": "/workspace/scratch/4ee59342c127/install-smoke-0.2.8-tnk3oq7k/original-prefix",
+  "relocated_prefix": "/workspace/scratch/4ee59342c127/install-smoke-0.2.8-tnk3oq7k/relocated-prefix",
+  "runtime_cwd": "/workspace/scratch/4ee59342c127/install-smoke-0.2.8-tnk3oq7k/outside-source",
+  "removed_environment": [
+    "CPYMACS_PYTHON_DIR",
+    "PYTHONHOME",
+    "PYTHONPATH",
+    "LD_LIBRARY_PATH"
+  ],
+  "checks": [
+    {
+      "check": "cmake install into fresh prefix",
+      "passed": true,
+      "detail": true
+    },
+    {
+      "check": "prefix moved before launch",
+      "passed": true,
+      "detail": "/workspace/scratch/4ee59342c127/install-smoke-0.2.8-tnk3oq7k/relocated-prefix"
+    },
+    {
+      "check": "installed version",
+      "passed": true,
+      "detail": "cpymacs 0.2.8"
+    },
+    {
+      "check": "installed help",
+      "passed": true,
+      "detail": true
+    },
+    {
+      "check": "installed executable runs without loader environment",
+      "passed": true,
+      "detail": [
+        "0x000000000000001d (RUNPATH)            Library runpath: [/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib]"
+      ]
+    },
+    {
+      "check": "Python API and plugins load from relocated prefix",
+      "passed": true,
+      "detail": "/workspace/scratch/4ee59342c127/install-smoke-0.2.8-tnk3oq7k/relocated-prefix/share/cpymacs/python/cpymacs.py"
+    },
+    {
+      "check": "installed Python file-mode detection",
+      "passed": true,
+      "detail": "python-mode"
+    },
+    {
+      "check": "terminal paste and save preserve BOM, tabs, CRLF, blank lines and trailing whitespace",
+      "passed": true,
+      "detail": {
+        "bytes": 46,
+        "sha256": "2f2ba3e0584387b9f4e233c24940d0cab43c4d2bf31cf17b3e9287055123509b"
+      }
+    },
+    {
+      "check": "paste is one undo group; redo restores exact saved bytes and clean state",
+      "passed": true,
+      "detail": true
+    },
+    {
+      "check": "programmatic insert and save preserve mixed raw newline bytes",
+      "passed": true,
+      "detail": true
+    },
+    {
+      "check": "dynamic ASCII and Unicode literal bindings",
+      "passed": true,
+      "detail": "<x1><x2><JP>y"
+    },
+    {
+      "check": "saved CRLF/BOM file reopens after relocation",
+      "passed": true,
+      "detail": true
+    }
+  ],
+  "protocol": [
+    {
+      "request": {
+        "op": "hello",
+        "rows": 10,
+        "cols": 80
+      },
+      "response": {
+        "ok": true,
+        "state": {
+          "protocol": 1,
+          "kill_generation": 0,
+          "rows": 10,
+          "cols": 80,
+          "message": "Opened /workspace/scratch/4ee59342c127/install-smoke-0.2.8-tnk3oq7k/outside-source/saved.py",
+          "prompt": "",
+          "input": "",
+          "input_point": 0,
+          "prompt_face": 18,
+          "input_face": 0,
+          "prefix": "",
+          "quit": false,
+          "detach": false,
+          "theme": "cyberpunk",
+          "colors": [
+            13882323,
+            0,
+            9144713,
+            9539985,
+            6409788,
+            5014527,
+            16716947,
+            9882622,
+            8324927,
+            3355443,
+            14474444,
+            5014527,
+            11524271,
+            16738740,
+            16506413,
+            1710618,
+            5066061,
+            5014527,
+            6409788,
+            10470815,
+            6250335,
+            16766815,
+            3816031,
+            16736095
+          ],
+          "search": {
+            "active": false
+          },
+          "panes": [
+            {
+              "index": 0,
+              "id": 2,
+              "x": 0,
+              "y": 0,
+              "width": 80,
+              "height": 9,
+              "gutter": 0,
+              "top": 0,
+              "left": 0,
+              "point": 0,
+              "mark": 0,
+              "size": 6,
+              "characters": 6,
+              "line_count": 2,
+              "revision": 0,
+              "cursor_row": 0,
+              "cursor_col": 0,
+              "modeline_visible": true,
+              "separator_width": 0,
+              "tab_width": 4,
+              "indent_width": 4,
+              "indent_tabs_mode": false,
+              "name": "saved.py",
+              "path": "/workspace/scratch/4ee59342c127/install-smoke-0.2.8-tnk3oq7k/outside-source/saved.py",
+              "mode": "python-mode",
+              "active": true,
+              "modified": false,
+              "mark_active": false,
+              "readonly": false,
+              "selection_origin": "keyboard",
+              "auto_indent": true,
+              "modeline": "-- > saved.py  1:0  python-mode  CRLF",
+              "lines": [
+                {
+                  "text": "base",
+                  "line": 0,
+                  "offset": 0,
+                  "spans": [
+                    [
+                      0,
+                      4,
+                      0
+                    ]
+                  ],
+                  "eol_selected": false
+                },
+                {
+                  "text": "",
+                  "line": 1,
+                  "offset": 6,
+                  "spans": [],
+                  "eol_selected": false
+                },
+                {
+                  "text": "",
+                  "line": -1,
+                  "spans": []
+                },
+                {
+                  "text": "",
+                  "line": -1,
+                  "spans": []
+                },
+                {
+                  "text": "",
+                  "line": -1,
+                  "spans": []
+                },
+                {
+                  "text": "",
+                  "line": -1,
+                  "spans": []
+                },
+                {
+                  "text": "",
+                  "line": -1,
+                  "spans": []
+                },
+                {
+                  "text": "",
+                  "line": -1,
+                  "spans": []
+                }
+              ]
+            }
+          ],
+          "state_id": 3867791627399739647
+        }
+      }
+    },
+    {
+      "request": {
+        "op": "command",
+        "name": "smoke-path"
+      },
+      "response": {
+        "ok": true,
+        "state": {
+          "protocol": 1,
+          "kill_generation": 0,
+          "rows": 10,
+          "cols": 80,
+          "message": "/workspace/scratch/4ee59342c127/install-smoke-0.2.8-tnk3oq7k/relocated-prefix/share/cpymacs/python/cpymacs.py",
+          "prompt": "",
+          "input": "",
+          "input_point": 0,
+          "prompt_face": 18,
+          "input_face": 0,
+          "prefix": "",
+          "quit": false,
+          "detach": false,
+          "theme": "cyberpunk",
+          "colors": [
+            13882323,
+            0,
+            9144713,
+            9539985,
+            6409788,
+            5014527,
+            16716947,
+            9882622,
+            8324927,
+            3355443,
+            14474444,
+            5014527,
+            11524271,
+            16738740,
+            16506413,
+            1710618,
+            5066061,
+            5014527,
+            6409788,
+            10470815,
+            6250335,
+            16766815,
+            3816031,
+            16736095
+          ],
+          "search": {
+            "active": false
+          },
+          "panes": [
+            {
+              "index": 0,
+              "id": 2,
+              "x": 0,
+              "y": 0,
+              "width": 80,
+              "height": 9,
+              "gutter": 0,
+              "top": 0,
+              "left": 0,
+              "point": 0,
+              "mark": 0,
+              "size": 6,
+              "characters": 6,
+              "line_count": 2,
+              "revision": 0,
+              "cursor_row": 0,
+              "cursor_col": 0,
+              "modeline_visible": true,
+              "separator_width": 0,
+              "tab_width": 4,
+              "indent_width": 4,
+              "indent_tabs_mode": false,
+              "name": "saved.py",
+              "path": "/workspace/scratch/4ee59342c127/install-smoke-0.2.8-tnk3oq7k/outside-source/saved.py",
+              "mode": "python-mode",
+              "active": true,
+              "modified": false,
+              "mark_active": false,
+              "readonly": false,
+              "selection_origin": "keyboard",
+              "auto_indent": true,
+              "modeline": "-- > saved.py  1:0  python-mode  CRLF",
+              "lines": [
+                {
+                  "text": "base",
+                  "line": 0,
+                  "offset": 0,
+                  "spans": [
+                    [
+                      0,
+                      4,
+                      0
+                    ]
+                  ],
+                  "eol_selected": false
+                },
+                {
+                  "text": "",
+                  "line": 1,
+                  "offset": 6,
+                  "spans": [],
+                  "eol_selected": false
+                },
+                {
+                  "text": "",
+                  "line": -1,
+                  "spans": []
+                },
+                {
+                  "text": "",
+                  "line": -1,
+                  "spans": []
+                },
+                {
+                  "text": "",
+                  "line": -1,
+                  "spans": []
+                },
+                {
+                  "text": "",
+                  "line": -1,
+                  "spans": []
+                },
+                {
+                  "text": "",
+                  "line": -1,
+                  "spans": []
+                },
+                {
+                  "text": "",
+                  "line": -1,
+                  "spans": []
+                }
+              ]
+            }
+          ],
+          "state_id": 4976698973891261762
+        }
+      }
+    },
+    {
+      "request": {
+        "op": "command",
+        "name": "end-of-buffer",
+        "no_snapshot": true
+      },
+      "response": {
+        "ok": true
+      }
+    },
+    {
+      "request": {
+        "op": "terminal_paste",
+        "text": "\tdef f():\r\n\t\treturn '日'\r\n\r\n  tail\t ",
+        "no_snapshot": true
+      },
+      "response": {
+        "ok": true
+      }
+    },
+    {
+      "request": {
+        "op": "get_text",
+        "no_snapshot": true
+      },
+      "response": {
+        "ok": true,
+        "result": "base\r\n\tdef f():\r\n\t\treturn '日'\r\n\r\n  tail\t "
+      }
+    },
+    {
+      "request": {
+        "op": "save",
+        "no_snapshot": true
+      },
+      "response": {
+        "ok": true
+      }
+    },
+    {
+      "request": {
+        "op": "command",
+        "name": "undo",
+        "no_snapshot": true
+      },
+      "response": {
+        "ok": true
+      }
+    },
+    {
+      "request": {
+        "op": "get_text",
+        "no_snapshot": true
+      },
+      "response": {
+        "ok": true,
+        "result": "base\r\n"
+      }
+    },
+    {
+      "request": {
+        "op": "command",
+        "name": "redo",
+        "no_snapshot": true
+      },
+      "response": {
+        "ok": true
+      }
+    },
+    {
+      "request": {
+        "op": "get_text",
+        "no_snapshot": true
+      },
+      "response": {
+        "ok": true,
+        "result": "base\r\n\tdef f():\r\n\t\treturn '日'\r\n\r\n  tail\t "
+      }
+    },
+    {
+      "request": {
+        "op": "snapshot"
+      },
+      "response": {
+        "ok": true,
+        "state": {
+          "protocol": 1,
+          "kill_generation": 0,
+          "rows": 10,
+          "cols": 80,
+          "message": "Redo",
+          "prompt": "",
+          "input": "",
+          "input_point": 0,
+          "prompt_face": 18,
+          "input_face": 0,
+          "prefix": "",
+          "quit": false,
+          "detach": false,
+          "theme": "cyberpunk",
+          "colors": [
+            13882323,
+            0,
+            9144713,
+            9539985,
+            6409788,
+            5014527,
+            16716947,
+            9882622,
+            8324927,
+            3355443,
+            14474444,
+            5014527,
+            11524271,
+            16738740,
+            16506413,
+            1710618,
+            5066061,
+            5014527,
+            6409788,
+            10470815,
+            6250335,
+            16766815,
+            3816031,
+            16736095
+          ],
+          "search": {
+            "active": false
+          },
+          "panes": [
+            {
+              "index": 0,
+              "id": 2,
+              "x": 0,
+              "y": 0,
+              "width": 80,
+              "height": 9,
+              "gutter": 0,
+              "top": 0,
+              "left": 0,
+              "point": 43,
+              "mark": 0,
+              "size": 43,
+              "characters": 41,
+              "line_count": 5,
+              "revision": 3,
+              "cursor_row": 4,
+              "cursor_col": 9,
+              "modeline_visible": true,
+              "separator_width": 0,
+              "tab_width": 4,
+              "indent_width": 4,
+              "indent_tabs_mode": false,
+              "name": "saved.py",
+              "path": "/workspace/scratch/4ee59342c127/install-smoke-0.2.8-tnk3oq7k/outside-source/saved.py",
+              "mode": "python-mode",
+              "active": true,
+              "modified": false,
+              "mark_active": false,
+              "readonly": false,
+              "selection_origin": "keyboard",
+              "auto_indent": true,
+              "modeline": "-- > saved.py  5:9  python-mode  CRLF",
+              "lines": [
+                {
+                  "text": "base",
+                  "line": 0,
+                  "offset": 0,
+                  "spans": [
+                    [
+                      0,
+                      4,
+                      0
+                    ]
+                  ],
+                  "eol_selected": false
+                },
+                {
+                  "text": "    def f():",
+                  "line": 1,
+                  "offset": 6,
+                  "spans": [
+                    [
+                      0,
+                      4,
+                      0
+                    ],
+                    [
+                      4,
+                      7,
+                      5
+                    ],
+                    [
+                      7,
+                      8,
+                      0
+                    ],
+                    [
+                      8,
+                      9,
+                      6
+                    ],
+                    [
+                      9,
+                      12,
+                      0
+                    ]
+                  ],
+                  "eol_selected": false
+                },
+                {
+                  "text": "        return '日'",
+                  "line": 2,
+                  "offset": 17,
+                  "spans": [
+                    [
+                      0,
+                      8,
+                      0
+                    ],
+                    [
+                      8,
+                      14,
+                      5
+                    ],
+                    [
+                      14,
+                      15,
+                      0
+                    ],
+                    [
+                      15,
+                      20,
+                      4
+                    ]
+                  ],
+                  "eol_selected": false
+                },
+                {
+                  "text": "",
+                  "line": 3,
+                  "offset": 33,
+                  "spans": [],
+                  "eol_selected": false
+                },
+                {
+                  "text": "  tail   ",
+                  "line": 4,
+                  "offset": 35,
+                  "spans": [
+                    [
+                      0,
+                      9,
+                      0
+                    ]
+                  ],
+                  "eol_selected": false
+                },
+                {
+                  "text": "",
+                  "line": -1,
+                  "spans": []
+                },
+                {
+                  "text": "",
+                  "line": -1,
+                  "spans": []
+                },
+                {
+                  "text": "",
+                  "line": -1,
+                  "spans": []
+                }
+              ]
+            }
+          ],
+          "state_id": 1157933165325293033
+        }
+      }
+    },
+    {
+      "request": {
+        "op": "open",
+        "path": "/workspace/scratch/4ee59342c127/install-smoke-0.2.8-tnk3oq7k/outside-source/raw-mixed.txt",
+        "no_snapshot": true
+      },
+      "response": {
+        "ok": true
+      }
+    },
+    {
+      "request": {
+        "op": "insert",
+        "text": "LF\n\tCRLF\r\nCR\rtail\t ",
+        "no_snapshot": true
+      },
+      "response": {
+        "ok": true
+      }
+    },
+    {
+      "request": {
+        "op": "save",
+        "no_snapshot": true
+      },
+      "response": {
+        "ok": true
+      }
+    },
+    {
+      "request": {
+        "op": "command",
+        "name": "switch-to-buffer",
+        "argument": "*binding-smoke*",
+        "no_snapshot": true
+      },
+      "response": {
+        "ok": true
+      }
+    },
+    {
+      "request": {
+        "op": "key",
+        "key": "x",
+        "no_snapshot": true
+      },
+      "response": {
+        "ok": true
+      }
+    },
+    {
+      "request": {
+        "op": "command",
+        "name": "smoke-rebind",
+        "no_snapshot": true
+      },
+      "response": {
+        "ok": true
+      }
+    },
+    {
+      "request": {
+        "op": "keys",
+        "keys": [
+          "x",
+          "日",
+          "y"
+        ],
+        "no_snapshot": true
+      },
+      "response": {
+        "ok": true
+      }
+    },
+    {
+      "request": {
+        "op": "get_text",
+        "no_snapshot": true
+      },
+      "response": {
+        "ok": true,
+        "result": "<x1><x2><JP>y"
+      }
+    }
+  ],
+  "binary_sha256": "01eaa8c776d6b20a212f982e7a3b96e42870351d199c939d78286d4ea0de74a6",
+  "dynamic_path": [
+    "0x000000000000001d (RUNPATH)            Library runpath: [/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib]"
+  ],
+  "passed": true
+}

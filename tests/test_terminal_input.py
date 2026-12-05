@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import pty
 import random
+import re
 import select
 import struct
 import subprocess
@@ -85,6 +86,9 @@ class TerminalInputTests(unittest.TestCase):
             'api.add_command("test-delay", lambda editor: time.sleep(0.08))\n'
             'api.bind_key("<f5>", "test-delay")\n'
             'api.bind_key("C-c z", "end-of-buffer")\n'
+            'api.bind_key("M-]", "beginning-of-buffer")\n'
+            'api.bind_key("M-P", "beginning-of-buffer")\n'
+            'api.bind_key("M-_", "beginning-of-buffer")\n'
             'api.set_option("line_numbers", False)\n'
             'api.on("text_changed", observe)\n'
             'api.on("after_open", observe)\n'
@@ -337,6 +341,32 @@ class TerminalInputTests(unittest.TestCase):
         until(lambda: self.text() == "a日bc")
         self.assertEqual(self.point(), 4)
 
+    def test_fragmented_escape_wait_does_not_spin_cpu(self):
+        stat = Path(f"/proc/{self.terminal.pid}/stat")
+        if not stat.exists():
+            self.skipTest("Linux process CPU accounting is unavailable")
+
+        def cpu_seconds():
+            fields = stat.read_text().rsplit(")", 1)[1].split()
+            return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+
+        for prefix, tail in ((b"[", b"D"), (b"O", b"D"),
+                             (b"\xe6", b"\x97\xa5")):
+            with self.subTest(prefix=prefix):
+                self.seed("abc", point=2)
+                self.write(b"\x1b")
+                time.sleep(0.04)  # Start the lone-ESC ambiguity timer.
+                self.write(prefix)
+                time.sleep(0.3)   # The old timer now expires during a packet gap.
+                before = cpu_seconds()
+                time.sleep(0.3)
+                consumed = cpu_seconds() - before
+                self.write(tail)
+                self.assertEqual(self.text(), "abc")
+                # Allow ample scheduler/accounting noise; the regression used
+                # an entire core throughout this otherwise idle interval.
+                self.assertLess(consumed, 0.15)
+
     def test_rapid_window_shortcuts_remain_ordered_across_batches_and_delays(self):
         self.seed("unchanged")
         # Each group returns to one window. This crosses the frontend's
@@ -414,6 +444,102 @@ class TerminalInputTests(unittest.TestCase):
         self.assertEqual(self.text(), "aaA日🙂")
         self.write(b"\x1b[1;1:1D")
         self.assertEqual(self.point(), point - len("🙂".encode()))
+
+    def test_extended_control_digits_do_not_insert_literal_digits(self):
+        self.seed("unchanged")
+        for digit in "019":
+            for encoding in (
+                f"\x1b[{ord(digit)};5u",
+                f"\x1b[27;5;{ord(digit)}~",
+            ):
+                with self.subTest(encoding=encoding):
+                    self.write(encoding.encode())
+                    self.assertEqual(self.text(), "unchanged")
+        # Unmodified digits must still be inserted normally.
+        self.write(b"019")
+        self.assertEqual(self.text(), "019unchanged")
+
+    def test_typed_c1_controls_do_not_discard_neighboring_input(self):
+        self.seed("")
+        self.write(b"A\xc2\x85\x1b[133uB\xc2\x9b\x1b[155uC")
+        self.assertEqual(self.text(), "ABC")
+        self.write(b"D\x1b\xc2\x85E\x1b\xc2\x9bF")
+        self.assertEqual(self.text(), "ABCDEF")
+        # Literal paste is a separate channel and preserves those characters.
+        self.paste("\u0085\u009b".encode())
+        self.assertEqual(self.text(), "ABCDEF\u0085\u009b")
+
+    def test_terminal_string_replies_never_become_buffer_text(self):
+        replies = (
+            b"\x1b]11;rgb:0000/1111/2222\x07",
+            b"\x1b]52;c;YWJjZA==\x1b\\",
+            b"\x1bP1$r0m\x1b\\",
+            b"\x1bP>|terminal-version\x1b\\",
+            b"\x1b_Gi=31;OK\x1b\\",
+        )
+        for reply in replies:
+            with self.subTest(reply=reply):
+                self.seed("unchanged")
+                self.write(b"\x18" + reply + b"1")
+                self.assertEqual(self.text(), "unchanged")
+                # Packet boundaries, including the string terminator, do not
+                # change how a terminal response is decoded.
+                self.write(b"\x18" + reply[:2])
+                time.sleep(0.02)
+                self.write(reply[2:-1])
+                time.sleep(0.02)
+                self.write(reply[-1:] + b"1")
+                self.assertEqual(self.text(), "unchanged")
+        self.write(b"ok")
+        self.assertEqual(self.text(), "okunchanged")
+
+    def test_terminal_status_replies_preserve_key_prefix(self):
+        self.seed("unchanged")
+        for reply in (b"\x1b[?1;2c", b"\x1b[>0;136;0c", b"\x1b[0n",
+                      b"\x1b[12;34R", b"\x1b[8;24;80t", b"\x1b[?2004;1$y",
+                      b"\x1b[?15u"):
+            with self.subTest(reply=reply):
+                self.write(b"\x18" + reply + b"1")
+                self.assertEqual(self.text(), "unchanged")
+
+    def test_terminal_reply_decoder_preserves_unrelated_meta_bindings(self):
+        for key in (b"\x1b]", b"\x1bP", b"\x1b_"):
+            with self.subTest(key=key):
+                self.seed("abc", point=3)
+                self.write(key + b"z\x07")
+                self.assertEqual(self.text(), "zabc")
+                self.seed("abc", point=3)
+                self.write(key)
+                time.sleep(0.3)
+                self.write(b"z")
+                self.assertEqual(self.text(), "zabc")
+
+    def test_terminal_string_discard_is_bounded_cancelable_and_paste_is_literal(self):
+        self.seed("original", point=8)
+        reply = b"\x1b]52;c;" + b"YQ==" * 20000 + b"\x1b\\"
+        self.write(reply + b"A")
+        self.assertEqual(self.text(), "originalA")
+        self.write(b"\x1bP1$rbroken response\x07B")
+        self.assertEqual(self.text(), "originalAB")
+        self.write(b"\x1b]52;c;broken response\x18\x13")
+        self.assertEqual(self.text(), "originalAB")
+        self.assertEqual((self.directory / "test.py").read_bytes(), b"originalAB")
+        literal = b"\x1b]11;rgb:0000/0000/0000\x07\x1bP1$r0m\x1b\\"
+        self.paste(literal)
+        self.assertEqual(self.text().encode(), b"originalAB" + literal)
+
+    def test_nonprintable_unicode_never_emits_raw_terminal_controls(self):
+        self.seed("A\ufdd0\ufddb\u009b\u2028B")
+        self.request("point", byte=len("A\ufdd0\ufddb\u009b\u2028".encode()))
+        self.assertEqual(self.text(), "A\ufdd0\ufddb\u009b\u2028B")
+        self.write(b"\x18\x06")
+        self.paste("/tmp/\ufdd0\ufddb\u009b\u2028-tail.py".encode())
+        until(lambda: b"-tail.py" in self.output)
+        rendered = re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", bytes(self.output))
+        self.assertFalse([byte for byte in rendered if byte < 32 or byte == 127],
+                         "Unicode display fallbacks must contain printable bytes only")
+        self.write(b"\x07")
+        self.assertEqual(self.text(), "A\ufdd0\ufddb\u009b\u2028B")
 
     def test_overlong_or_overflowing_escape_sequences_do_not_leak_digits(self):
         self.seed("")

@@ -119,7 +119,7 @@ static bool replace_text(Editor *e,size_t at,size_t count,const char *s,size_t n
     checkpoint_before_edit(b,&b->column_cache,at,count);
     checkpoint_before_edit(b,&b->seek_cache,at,count);
     editor_lex_invalidate(b,at);
-    text_delete(&b->text,at,count); text_insert(&b->text,at,s,n);
+    text_delete(&b->text,at,count); text_insert(&b->text,at,d->added,n);
     editor_relocate_panes(e,b,at,count,n);
     b->point=relocate(b->point,at,count,n,true); b->mark=relocate(b->mark,at,count,n,false);
     d->after_point=b->point; d->after_mark=b->mark;
@@ -129,6 +129,9 @@ static bool replace_text(Editor *e,size_t at,size_t count,const char *s,size_t n
 }
 bool editor_replace(Editor *e,size_t at,size_t count,const char *s,size_t n) {
     return replace_text(e,at,count,s,n,true);
+}
+bool editor_replace_deferred(Editor *e,size_t at,size_t count,const char *s,size_t n) {
+    return replace_text(e,at,count,s,n,false);
 }
 bool editor_insert(Editor *e,const char *s,size_t n) {
     Buffer *b=editor_buffer(e);size_t at=b->point,removed=0;
@@ -258,7 +261,11 @@ bool editor_open(Editor *e,const char *path) {
     plugins_event(e,"after_open"); editor_message(e,"%s%s",known ? "Opened " : "New file: ",p); return true;
 }
 static bool same_file_state(const struct stat *a,const struct stat *b) {
-    return a->st_dev==b->st_dev && a->st_ino==b->st_ino && a->st_size==b->st_size && a->st_mtim.tv_sec==b->st_mtim.tv_sec && a->st_mtim.tv_nsec==b->st_mtim.tv_nsec;
+    /* Copy/sync tools can restore mtime after replacing bytes in place.
+       ctime still changes and prevents silently overwriting those edits. */
+    return a->st_dev==b->st_dev && a->st_ino==b->st_ino && a->st_size==b->st_size
+        && a->st_mtim.tv_sec==b->st_mtim.tv_sec && a->st_mtim.tv_nsec==b->st_mtim.tv_nsec
+        && a->st_ctim.tv_sec==b->st_ctim.tv_sec && a->st_ctim.tv_nsec==b->st_ctim.tv_nsec;
 }
 bool editor_save(Editor *e,const char *path,bool force) {
     if(plugins_in_hook()){editor_message(e,"Cannot recursively save from an editor hook");return false;}

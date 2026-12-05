@@ -109,6 +109,7 @@ static unsigned char *search_styles(const SearchPaint *paint,Buffer *b,size_t at
     free(raw);return faces;
 }
 static json_object *visible_line(Editor *e,Buffer *b,size_t row,size_t left,int cols,size_t point,const SearchPaint *search) {
+    enum { ZERO_WIDTH_BYTES=4096, EXTRA_CHUNK_BYTES=4096 };
     json_object *result=json_object_new_object(),*styles=json_object_new_array();
     size_t line_start=text_line_start(&b->text,row),eol_end=text_line_start(&b->text,row+1),end=eol_end;
     if(end>line_start && text_byte(&b->text,end-1)=='\n')end--;
@@ -118,10 +119,10 @@ static json_object *visible_line(Editor *e,Buffer *b,size_t row,size_t left,int 
        up to 4 KiB per visible row before rendering even began. Non-ASCII line
        starts retain the seek so leading zero-width characters are skipped. */
     bool seek=left || text_byte(&b->text,line_start)>=128;
-    size_t column=0,at=seek?editor_at_column_ex(b,row,left,&column):line_start,rawlen=end-at;
+    size_t column=0,at=seek?editor_at_column_ex(b,row,left,&column):line_start,view_at=at,rawlen=end-at;
     if(rawlen>(size_t)cols*8+8)rawlen=(size_t)cols*8+8;
     while(rawlen && !text_boundary(&b->text,at+rawlen))rawlen--;
-    char *raw=text_slice(&b->text,at,rawlen),*display=xmalloc(rawlen+(size_t)cols+32);size_t out=0,i=0;
+    char *raw=text_slice(&b->text,at,rawlen),*display=xmalloc(rawlen+(size_t)cols+32);size_t out=0,i=0,zero_width_bytes=0;
     int eol_face=0;
     unsigned char *matches=search_styles(search,b,at,rawlen,end,eol_end,&eol_face);size_t match_end=0;int match_face=0;
     json_object *lex=NULL;size_t spanindex=0;
@@ -131,7 +132,19 @@ static json_object *visible_line(Editor *e,Buffer *b,size_t row,size_t left,int 
     size_t span_count=lex?json_object_array_length(lex):0;
     size_t sel_a=b->mark<point?b->mark:point,sel_z=b->mark>point?b->mark:point;
     bool visible_base=false;size_t right=left+(size_t)cols;
-    while(i<rawlen) {
+    for(;;) {
+        if(i==rawlen) {
+            if(at+rawlen==end)break;
+            /* A cell can contain arbitrarily many combining characters. The
+               ordinary byte budget is only a fast first read, not a clipping
+               boundary. Continue in bounded chunks when zero-width text used
+               it up, including marks attached to the rightmost visible cell. */
+            at+=rawlen;rawlen=end-at;if(rawlen>EXTRA_CHUNK_BYTES)rawlen=EXTRA_CHUNK_BYTES;
+            while(rawlen && !text_boundary(&b->text,at+rawlen))rawlen--;
+            raw=xrealloc(raw,rawlen+1);text_copy(&b->text,at,rawlen,raw);raw[rawlen]=0;i=0;
+            display=xrealloc(display,(size_t)cols*4+ZERO_WIDTH_BYTES+32);
+            if(matches){free(matches);matches=search_styles(search,b,at,rawlen,end,eol_end,&eol_face);match_end=0;}
+        }
         int style=0;size_t rel=at+i-line_start,style_end=rawlen;
         if(lex) {
             while(spanindex<span_count && (size_t)json_object_get_int64(json_object_array_get_idx(json_object_array_get_idx(lex,spanindex),1))<=rel)spanindex++;
@@ -164,19 +177,25 @@ static json_object *visible_line(Editor *e,Buffer *b,size_t row,size_t left,int 
             size_t run=next-i;memcpy(display+out,raw+i,run);color_span(styles,out,out+run,style);
             out+=run;column+=run;i=next;visible_base=true;continue;
         }
-        size_t k;uint32_t ch=utf8_decode(raw+i,rawlen-i,&k);int width=wcwidth((wchar_t)ch);if(width<0)width=ch<32||ch==127?2:1;
+        size_t k;uint32_t ch=utf8_decode(raw+i,rawlen-i,&k);int width=wcwidth((wchar_t)ch);bool printable=width>=0;if(width<0)width=ch<32||ch==127?2:1;
         if(ch=='\t')width=b->tab_width-(int)(column%(size_t)b->tab_width);
         if(width>0 && column>=right)break;
         size_t old=out;
-        if(width==0){if(visible_base){memcpy(display+out,raw+i,k);out+=k;}}
+        /* Rendering a pathological grapheme must not create an unbounded JSON
+           row. Only surplus zero-width display bytes are omitted; keep reading
+           them so later visible text and cursor columns remain correct. The
+           document and copied/saved text retain every original byte. */
+        if(width==0){if(visible_base && k<=ZERO_WIDTH_BYTES-zero_width_bytes){memcpy(display+out,raw+i,k);out+=k;zero_width_bytes+=k;}}
         else if(ch=='\t') {for(int w=0;w<width;w++)if(column+(size_t)w>=left && column+(size_t)w<right)display[out++]=' ';visible_base=false;}
         else if(column>=left && column+(size_t)width<=right) {
-            if(ch<32 || ch==127){display[out++]='^';display[out++]=ch==127?'?':(char)(ch+64);}else{memcpy(display+out,raw+i,k);out+=k;}
+            if(ch<32 || ch==127){display[out++]='^';display[out++]=ch==127?'?':(char)(ch+64);}
+            else if(!printable)display[out++]='?';
+            else{memcpy(display+out,raw+i,k);out+=k;}
             visible_base=true;
         } else {size_t a=column>left?column:left,z=column+(size_t)width<right?column+(size_t)width:right;while(a++<z)display[out++]=' ';visible_base=false;}
         color_span(styles,old,out,style);column+=(size_t)width;i+=k;
     }
-    display[out]=0;json_set_string(result,"text",display);json_set_int(result,"line",(int64_t)row);json_set_int(result,"offset",(int64_t)at);json_object_object_add(result,"spans",styles);
+    display[out]=0;json_set_string(result,"text",display);json_set_int(result,"line",(int64_t)row);json_set_int(result,"offset",(int64_t)view_at);json_object_object_add(result,"spans",styles);
     /* Mouse highlighting covers document glyphs only. A selected newline still
        belongs to the copied text, but never paints the row's UI padding. */
     json_object_object_add(result,"eol_selected",json_object_new_boolean(b->mark_active && b->selection_origin!=CP_SELECTION_MOUSE && sel_a<=end && sel_z>end));

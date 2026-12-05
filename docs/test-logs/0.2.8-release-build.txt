@@ -1,0 +1,26 @@
+[  3%] Built target cpymacs_text
+[  7%] Built target cpymacs_term_style
+[ 11%] Built target cpymacs_transport
+[ 15%] Built target test_term_style
+[ 18%] Built target test_text
+[ 22%] Built target bench_line_map
+[ 26%] Built target bench_text
+[ 30%] Built target bench_palette
+[ 32%] Building C object CMakeFiles/bench_tui.dir/bench/bench_tui.c.o
+[ 50%] Built target cpymacs_core
+[ 54%] Built target bench_write
+[ 56%] Building C object CMakeFiles/test_backend.dir/tests/test_backend.c.o
+[ 62%] Built target cpymacs
+[ 66%] Built target test_syntax_state
+[ 69%] Built target bench_backend
+[ 73%] Built target bench_open
+[ 77%] Built target bench_motion
+[ 81%] Built target bench_search_syntax
+[ 84%] Built target bench_viewport
+[ 88%] Built target bench_syntax_words
+[ 92%] Built target bench_indent
+[ 96%] Built target bench_keys
+[ 98%] Linking C executable test_backend
+[100%] Linking C executable bench_tui
+[100%] Built target bench_tui
+[100%] Built target test_backend
