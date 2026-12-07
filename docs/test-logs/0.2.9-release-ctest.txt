@@ -1,0 +1,27 @@
+ 1/25 Test #25: documentation ....................   Passed    0.08 sec
+ 2/25 Test #18: safety_cli .......................   Passed    3.01 sec
+ 3/25 Test #24: integration ......................   Passed    4.40 sec
+ 4/25 Test #20: editing_regressions ..............   Passed    2.56 sec
+ 5/25 Test #21: indentation ......................   Passed    1.75 sec
+ 6/25 Test  #8: window_layout ....................   Passed    1.41 sec
+ 7/25 Test #23: exit_prompts .....................   Passed    1.44 sec
+ 8/25 Test  #4: render_protocol ..................   Passed    1.40 sec
+ 9/25 Test #10: python_api .......................   Passed    1.09 sec
+10/25 Test #17: text_safety ......................   Passed    0.59 sec
+11/25 Test #12: text_properties ..................   Passed    0.58 sec
+12/25 Test #22: mode_settings ....................   Passed    0.55 sec
+13/25 Test #19: recovery .........................   Passed    0.56 sec
+14/25 Test #16: storage_safety ...................   Passed    0.59 sec
+15/25 Test #11: frontends ........................   Passed    0.53 sec
+16/25 Test  #6: core_regressions .................   Passed    0.32 sec
+17/25 Test  #7: view_randomized ..................   Passed    0.30 sec
+18/25 Test  #5: search_ui ........................   Passed    0.21 sec
+19/25 Test #14: syntax_state .....................   Passed    0.21 sec
+20/25 Test #13: backend_framing ..................   Passed    0.26 sec
+21/25 Test  #9: emacs_window_reference ...........   Passed    0.13 sec
+22/25 Test  #1: terminal_palette .................   Passed    0.07 sec
+23/25 Test #15: storage_regressions ..............   Passed    0.10 sec
+24/25 Test  #2: terminal_colors ..................   Passed   18.35 sec
+25/25 Test  #3: terminal_input ...................   Passed   24.92 sec
+100% tests passed out of 25
+Total Test time (real) =  24.92 sec

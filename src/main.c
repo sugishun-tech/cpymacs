@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "editor.h"
+#include "recovery.h"
 #include "transport.h"
 #include "term_style.h"
 #include <sys/socket.h>
@@ -25,7 +26,7 @@
 static volatile sig_atomic_t interrupted;
 static void stop_handler(int signal_number){(void)signal_number;interrupted=1;}
 static void usage(void) {
-    puts("cpymacs 0.2.8\nUsage: cpymacs [OPTIONS] [FILE ...]\n"
+    puts("cpymacs 0.2.9\nUsage: cpymacs [OPTIONS] [FILE ...]\n"
          "  --tui-colors MODE           Terminal colours: auto (default), truecolor, 256, mono\n"
          "  --tui-cursor MODE           Terminal cursor: block (default), terminal\n"
          "  --tui-mouse MODE            Mouse owner: terminal (default), editor\n"
@@ -55,10 +56,9 @@ static char *python_path(const char *exe) {
     snprintf(test,n+30,"%s/cpymacs.py",CPYMACS_PYTHON_DIR);
     if(access(test,R_OK)==0){free(test);return xstrdup(CPYMACS_PYTHON_DIR);}free(test);return xstrdup(CPYMACS_INSTALL_DATA);
 }
-/* json-c strict-mode Unicode handling differs between supported releases.
- * Normalize raw non-ASCII scalars to JSON escapes before strict parsing. This
- * leaves the common ASCII command path allocation-free and retains strict JSON
- * syntax checks instead of enabling the permissive parser. */
+/* Some supported json-c releases reject raw UTF-8 in strict mode. This ASCII
+ * copy is used only to validate JSON syntax, never as the source of Unicode
+ * editor contents: those releases can also corrupt valid surrogate pairs. */
 static char *strict_json_ascii(const char *line,size_t n,size_t *length,bool *valid) {
     *valid=true;
     bool nonascii=false;for(size_t i=0;i<n;i++)if((unsigned char)line[i]>=128){nonascii=true;break;}
@@ -83,13 +83,111 @@ static json_tokener *request_parser(void) {
     if(!tok){fputs("cpymacs: out of memory\n",stderr);exit(1);}
     json_tokener_set_flags(tok,JSON_TOKENER_STRICT);return tok;
 }
+static bool json_hex_quad(const char *s,unsigned *value) {
+    unsigned n=0;
+    for(unsigned i=0;i<4;i++) {
+        unsigned char c=(unsigned char)s[i];unsigned digit;
+        if(c>='0' && c<='9')digit=c-'0';
+        else if(c>='a' && c<='f')digit=c-'a'+10;
+        else if(c>='A' && c<='F')digit=c-'A'+10;
+        else return false;
+        n=(n<<4)|digit;
+    }
+    *value=n;return true;
+}
+/* json-c can replace unpaired UTF-16 escapes with U+FFFD, truncate an object
+ * key at an escaped NUL, and saturate overflowing integers. Those conversions
+ * must not turn malformed input into a different edit. Validate the original
+ * spelling before parsing; legitimate U+FFFD and literal "\\ud800" text still
+ * round-trip unchanged. The ordinary request path requires no allocation. */
+static bool exact_json_values(const char *line,size_t n,bool *surrogates) {
+    *surrogates=false;
+    for(size_t i=0;i<n;) {
+        if(line[i]=='"') {
+            bool closed=false;i++;
+            while(i<n) {
+                unsigned char c=(unsigned char)line[i++];
+                if(c=='"'){closed=true;break;}
+                if(c<32)return false;
+                if(c!='\\')continue;
+                if(i==n)return false;
+                c=(unsigned char)line[i++];
+                if(c!='u') {
+                    if(!strchr("\"\\/bfnrt",c))return false;
+                    continue;
+                }
+                unsigned value;if(n-i<4 || !json_hex_quad(line+i,&value))return false;i+=4;
+                if(!value || (value>=0xdc00 && value<=0xdfff))return false;
+                if(value>=0xd800 && value<=0xdbff) {
+                    unsigned low;
+                    if(n-i<6 || line[i]!='\\' || line[i+1]!='u' ||
+                       !json_hex_quad(line+i+2,&low) || low<0xdc00 || low>0xdfff)return false;
+                    i+=6;*surrogates=true;
+                }
+            }
+            if(!closed)return false;
+        } else if(line[i]=='-' || (line[i]>='0' && line[i]<='9')) {
+            bool negative=line[i]=='-';size_t start=i;if(negative)i++;
+            uint64_t value=0,limit=negative?UINT64_C(9223372036854775808):INT64_MAX;
+            bool overflow=false;
+            while(i<n && line[i]>='0' && line[i]<='9') {
+                unsigned digit=(unsigned)(line[i++]-'0');
+                if(value>(limit-digit)/10)overflow=true;
+                else if(!overflow)value=value*10+digit;
+            }
+            if(i<n && (line[i]=='.' || line[i]=='e' || line[i]=='E')) {
+                /* Nonintegral JSON values remain json-c's responsibility;
+                   typed editor fields reject doubles after parsing. */
+                while(i<n && ((line[i]>='0' && line[i]<='9') || strchr(".eE+-",line[i])))i++;
+            } else if(overflow)return false;
+            if(i==start)i++;
+        } else i++;
+    }
+    return true;
+}
+/* Called only after exact_json_values and strict syntax validation succeeded.
+ * Decode paired UTF-16 escapes ourselves: json-c 0.18 can incorrectly replace
+ * supplementary scalars whose low 16 bits are D800..DFFF with U+FFFD. Their
+ * four UTF-8 bytes cannot introduce JSON punctuation or change its structure.
+ * Copy other escapes as pairs so literal "\\ud836\\udeb5" stays literal. */
+static char *decode_json_pairs(const char *line,size_t n,size_t *length) {
+    char *out=xmalloc(n+1);size_t j=0;
+    for(size_t i=0;i<n;) {
+        if(line[i]=='\\' && i+1<n) {
+            unsigned high=0,low=0;
+            if(line[i+1]=='u' && n-i>=12 && json_hex_quad(line+i+2,&high) && high>=0xd800 && high<=0xdbff &&
+               line[i+6]=='\\' && line[i+7]=='u' && json_hex_quad(line+i+8,&low) && low>=0xdc00 && low<=0xdfff) {
+                uint32_t cp=0x10000+((high-0xd800)<<10)+(low-0xdc00);
+                out[j++]=(char)(0xf0|(cp>>18));out[j++]=(char)(0x80|((cp>>12)&63));
+                out[j++]=(char)(0x80|((cp>>6)&63));out[j++]=(char)(0x80|(cp&63));i+=12;continue;
+            }
+            out[j++]=line[i++];out[j++]=line[i++];continue;
+        }
+        out[j++]=line[i++];
+    }
+    out[j]=0;*length=j;return out;
+}
 static json_object *parse_request(Editor *e,json_tokener *tok,const char *line,size_t n) {
     if(!utf8_valid(line,n)){json_object *bad=json_object_new_object();json_object_object_add(bad,"ok",json_object_new_boolean(false));json_set_string(bad,"error","Invalid UTF-8 request");return bad;}
+    bool surrogates;
+    if(!exact_json_values(line,n,&surrogates)){json_object *bad=json_object_new_object();json_object_object_add(bad,"ok",json_object_new_boolean(false));json_set_string(bad,"error","Invalid JSON value: use Unicode scalar strings without NUL and signed 64-bit integers");return bad;}
     json_tokener_reset(tok);
     size_t parse_len;bool valid;char *ascii=strict_json_ascii(line,n,&parse_len,&valid);
     if(!valid){json_object *bad=json_object_new_object();json_object_object_add(bad,"ok",json_object_new_boolean(false));json_set_string(bad,"error","Invalid JSON escape");return bad;}
+    bool unicode=ascii!=NULL || surrogates;
     json_object *request=json_tokener_parse_ex(tok,ascii?ascii:line,(int)parse_len);free(ascii);
     enum json_tokener_error err=json_tokener_get_error(tok);
+    if(err==json_tokener_success && unicode) {
+        /* Strict validation has already rejected comments, trailing commas,
+           malformed escapes and extra data. Discard its decoded values in
+           their entirety, then decode the same structure with literal UTF-8.
+           The ASCII-only interactive command path remains a single parse. */
+        if(request)json_object_put(request);
+        size_t decoded_len=n;char *decoded=surrogates?decode_json_pairs(line,n,&decoded_len):NULL;
+        json_tokener_reset(tok);json_tokener_set_flags(tok,0);
+        request=json_tokener_parse_ex(tok,decoded?decoded:line,(int)decoded_len);
+        err=json_tokener_get_error(tok);json_tokener_set_flags(tok,JSON_TOKENER_STRICT);free(decoded);
+    }
     json_object *response;
     if(err!=json_tokener_success){response=json_object_new_object();json_object_object_add(response,"ok",json_object_new_boolean(false));json_set_string(response,"error",json_tokener_error_desc(err));}
     else response=editor_request(e,request);
@@ -218,7 +316,7 @@ int main(int argc,char **argv) {
             else{if(config_count==32){fputs("Too many configuration files\n",stderr);return 2;}forward[forward_count++]=argv[i];configs[config_count++]=argv[++i];forward[forward_count++]=argv[i];}
         }else if(!positional && (!strcmp(s,"--no-user-config")||!strcmp(s,"-q"))){no_user=true;forward[forward_count++]=argv[i];}
         else if(!positional && !strcmp(s,"--no-python")){no_python=true;forward[forward_count++]=argv[i];}
-        else if(!positional && !strcmp(s,"--version")){puts("cpymacs 0.2.8");return 0;}
+        else if(!positional && !strcmp(s,"--version")){puts("cpymacs 0.2.9");return 0;}
         else if(!positional && !strcmp(s,"--help")){usage();return 0;}
         else if(!positional && s[0]=='-'){fprintf(stderr,"cpymacs: unknown option: %s\n",s);return 2;}
         else{files[file_count++]=argv[i];forward[forward_count++]=argv[i];}
@@ -232,8 +330,8 @@ int main(int argc,char **argv) {
         char *python=python_path(exe);if(!no_python && !plugins_init(&e,python,!no_user))fprintf(stderr,"cpymacs: %s\n",e.message);free(python);
         for(int i=0;i<file_count;i++)if(!editor_open(&e,files[i]))fprintf(stderr,"cpymacs: %s\n",e.message);
         struct sigaction action={0};action.sa_handler=stop_handler;sigemptyset(&action.sa_mask);
-        sigaction(SIGTERM,&action,NULL);sigaction(SIGINT,&action,NULL);
-        int status=server?backend_server(&e,server):backend_stdio(&e);editor_destroy(&e);free(files);free(forward);free(exe);return status;
+        sigaction(SIGTERM,&action,NULL);sigaction(SIGINT,&action,NULL);sigaction(SIGHUP,&action,NULL);
+        int status=server?backend_server(&e,server):backend_stdio(&e);editor_recovery_finish(&e,e.quit);editor_destroy(&e);free(files);free(forward);free(exe);return status;
     }
     TermColors checked_mode;
     if(!term_colors_parse(color_policy,&checked_mode)) {fputs("cpymacs: --tui-colors must be auto, truecolor, 256, or mono\n",stderr);return 2;}

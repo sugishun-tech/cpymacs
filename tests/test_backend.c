@@ -19,7 +19,20 @@ static void parser_recovery(void) {
         "{\"op\":\"insert\",\"text\":\"x\"} garbage", "{\"text\":\"\xff\"}",
         "{\"op\":\"insert\",\"text\":\"\\é\",\"no_snapshot\":true}",
         "{\"op\":\"insert\",\"text\":\"\\日\",\"no_snapshot\":true}",
-        "{\"op\":\"insert\",\"text\":\"\\🙂\",\"no_snapshot\":true}"};
+        "{\"op\":\"insert\",\"text\":\"\\🙂\",\"no_snapshot\":true}",
+        "{\"op\":\"insert\",\"text\":\"prefix\\ud800suffix\",\"no_snapshot\":true}",
+        "{\"op\":\"insert\",\"text\":\"\\udc00\",\"no_snapshot\":true}",
+        "{\"op\":\"insert\",\"text\":\"\\ud800\\ud800\",\"no_snapshot\":true}",
+        "{\"op\":\"insert\",\"text\":\"\\udfff\\ud800\",\"no_snapshot\":true}",
+        "{\"op\\u0000hidden\":\"insert\",\"text\":\"x\",\"no_snapshot\":true}",
+        "{\"op\":\"insert\",\"text\\u0000hidden\":\"x\",\"no_snapshot\":true}",
+        "{\"op\":\"insert\",\"text\":\"x\",\"id\":9223372036854775808,\"no_snapshot\":true}",
+        "{\"op\":\"insert\",\"text\":\"x\",\"id\":-9223372036854775809,\"no_snapshot\":true}",
+        "{\"op\":\"insert\",\"text\":\"x\",\"id\":18446744073709551616,\"no_snapshot\":true}",
+        "{\"op\":\"insert\",\"text\":\"x\",\"force\":null,\"no_snapshot\":true}",
+        "{\"op\":\"insert\",\"text\":\"日\",\"no_snapshot\":true,}",
+        "{\"op\":\"insert\",\"text\":\"\\ud836\\udeb5\",\"no_snapshot\":true} false",
+        "{/* comment */\"op\":\"insert\",\"text\":\"日\",\"no_snapshot\":true}"};
     for(size_t i=0;i<sizeof invalid/sizeof *invalid;i++) {
         json_object *r=parse(&e,tok,invalid[i]);CHECK(!jbool(r,"ok",true));json_object_put(r);
         r=parse(&e,tok,"{\"op\":\"insert\",\"text\":\"日🙂\",\"no_snapshot\":true}");
@@ -34,7 +47,64 @@ static void parser_recovery(void) {
     CHECK(jbool(r,"ok",false));json_object_put(r);
     s=text_slice(&editor_buffer(&e)->text,count*strlen(unit),strlen(unit)+1);
     CHECK(!strcmp(s,"\\日🙂"));free(s);
+    const char *valid[]={
+        "{\"op\":\"insert\",\"text\":\"\\ud83d\\ude42\",\"id\":9223372036854775807,\"no_snapshot\":true}",
+        "{\"op\":\"insert\",\"text\":\"\\\\ud800\",\"id\":-9223372036854775808,\"no_snapshot\":true}",
+        "{\"op\":\"insert\",\"text\":\"\\ufffd\",\"no_snapshot\":true}"
+    };
+    size_t before=text_size(&editor_buffer(&e)->text);
+    for(size_t i=0;i<sizeof valid/sizeof *valid;i++) {
+        r=parse(&e,tok,valid[i]);CHECK(jbool(r,"ok",false));json_object_put(r);
+    }
+    s=text_slice(&editor_buffer(&e)->text,before,text_size(&editor_buffer(&e)->text)-before);
+    CHECK(!strcmp(s,"🙂\\ud800\xef\xbf\xbd"));free(s);
     json_tokener_free(tok);editor_destroy(&e);
+}
+
+static size_t scalar_bytes(uint32_t cp,char *out) {
+    if(cp<0x80){out[0]=(char)cp;return 1;}
+    if(cp<0x800){out[0]=(char)(0xc0+cp/64);out[1]=(char)(0x80+cp%64);return 2;}
+    if(cp<0x10000){out[0]=(char)(0xe0+cp/4096);out[1]=(char)(0x80+cp/64%64);out[2]=(char)(0x80+cp%64);return 3;}
+    out[0]=(char)(0xf0+cp/262144);out[1]=(char)(0x80+cp/4096%64);
+    out[2]=(char)(0x80+cp/64%64);out[3]=(char)(0x80+cp%64);return 4;
+}
+static size_t scalar_escape(uint32_t cp,char *out) {
+    static const char hex[]="0123456789abcdef";
+    unsigned units[2]={cp,0};size_t count=1;
+    if(cp>=0x10000){units[0]=0xd800+(cp-0x10000)/1024;units[1]=0xdc00+(cp-0x10000)%1024;count=2;}
+    for(size_t i=0;i<count;i++) {
+        out[6*i]='\\';out[6*i+1]='u';
+        for(unsigned j=0;j<4;j++)out[6*i+2+j]=hex[(units[i]>>(12-4*j))&15];
+    }
+    return count*6;
+}
+static void every_unicode_scalar_roundtrips(void) {
+    /* Enumerate all 1,112,063 non-NUL Unicode scalars, including noncharacters.
+       This caught json-c's valid U+1D800..U+1DFFF (and every higher plane's
+       corresponding range) being silently converted to U+FFFD. */
+    const char *prefix="{\"op\":\"set_text\",\"text\":",*suffix=",\"no_snapshot\":true}";
+    size_t capacity=12u*0x110000u+128u;
+    char *raw=xmalloc(capacity),*escaped=xmalloc(capacity),*expected=xmalloc(4u*0x110000u+1u);
+    size_t raw_n=strlen(prefix),escaped_n=raw_n,length=0;
+    memcpy(raw,prefix,raw_n);memcpy(escaped,prefix,escaped_n);raw[raw_n++]='"';escaped[escaped_n++]='"';
+    for(uint32_t cp=1;cp<=0x10ffff;cp++) {
+        if(cp>=0xd800 && cp<=0xdfff)continue;
+        length+=scalar_bytes(cp,expected+length);
+        if(cp<32 || cp=='"' || cp=='\\')raw_n+=scalar_escape(cp,raw+raw_n);
+        else raw_n+=scalar_bytes(cp,raw+raw_n);
+        escaped_n+=scalar_escape(cp,escaped+escaped_n);
+    }
+    raw[raw_n++]='"';escaped[escaped_n++]='"';
+    memcpy(raw+raw_n,suffix,strlen(suffix)+1);memcpy(escaped+escaped_n,suffix,strlen(suffix)+1);
+    Editor e;editor_init(&e);json_tokener *tok=request_parser();
+    const char *requests[]={raw,escaped};
+    for(size_t i=0;i<sizeof requests/sizeof *requests;i++) {
+        json_object *r=parse(&e,tok,requests[i]);CHECK(jbool(r,"ok",false));json_object_put(r);
+        CHECK(text_size(&editor_buffer(&e)->text)==length);
+        char *actual=text_slice(&editor_buffer(&e)->text,0,length);
+        CHECK(!memcmp(actual,expected,length));free(actual);
+    }
+    free(raw);free(escaped);free(expected);json_tokener_free(tok);editor_destroy(&e);
 }
 
 static void frame_boundaries(void) {
@@ -90,7 +160,7 @@ static void half_closed_client_gets_response(void) {
 
 int main(void) {
     setlocale(LC_ALL,"C.UTF-8");signal(SIGPIPE,SIG_IGN);
-    parser_recovery();frame_boundaries();pipeline_stops_at_quit();half_closed_client_gets_response();
-    puts("PASS: strict parser recovery, maximum frames, pipelined quit and half-close reply draining");
+    parser_recovery();every_unicode_scalar_roundtrips();frame_boundaries();pipeline_stops_at_quit();half_closed_client_gets_response();
+    puts("PASS: all Unicode scalars in raw/escaped JSON, strict parser recovery, maximum frames, pipelined quit and half-close reply draining");
     return 0;
 }

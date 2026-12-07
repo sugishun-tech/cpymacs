@@ -1,0 +1,365 @@
+#!/usr/bin/env python3
+"""Recovery is independent of originals and never silently restores them."""
+from pathlib import Path
+import hashlib
+import json
+import os
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from test_integration import Session, BINARY, ROOT
+
+RECOVER = ROOT / 'tools' / 'recover.py'
+MAGIC = b'CPYMACS-RECOVERY-1\n'
+
+CLOCK_SHIM = r'''
+#define _GNU_SOURCE
+#include <time.h>
+#include <unistd.h>
+#include <stdlib.h>
+#include <dlfcn.h>
+#include <sys/stat.h>
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <limits.h>
+#include <sys/syscall.h>
+static int enabled_flag(const char *name) {
+    const char *path=getenv(name);return path && access(path,F_OK)==0;
+}
+int fsync(int fd) {
+    struct stat st;
+    if(enabled_flag("CPYMACS_TEST_FAIL_DIRSYNC_FLAG") && syscall(SYS_fstat,fd,&st)==0 && S_ISDIR(st.st_mode)) {errno=EIO;return -1;}
+    return (int)syscall(SYS_fsync,fd);
+}
+ssize_t write(int fd,const void *data,size_t count) {
+    const char *directory=getenv("CPYMACS_RECOVERY_DIR");char name[80],path[PATH_MAX];
+    snprintf(name,sizeof name,"/proc/self/fd/%d",fd);ssize_t length=readlink(name,path,sizeof path-1);
+    if(length>0)path[length]=0;
+    if(count && length>0 && directory && !strncmp(path,directory,strlen(directory))
+       && enabled_flag("CPYMACS_TEST_CORRUPT_RECOVERY_FLAG")) {
+        unsigned char *copy=malloc(count);if(!copy){errno=ENOMEM;return -1;}
+        memcpy(copy,data,count);copy[0]^=1;ssize_t result=(ssize_t)syscall(SYS_write,fd,copy,count);free(copy);return result;
+    }
+    return (ssize_t)syscall(SYS_write,fd,data,count);
+}
+int clock_gettime(clockid_t clock,struct timespec *now) {
+    /* ASan itself calls clock_gettime during allocator initialization. Avoid
+     * dlsym here: it can allocate and recursively re-enter this fixture. */
+    int result=(int)syscall(SYS_clock_gettime,clock,now);const char *flag=getenv("CPYMACS_TEST_CLOCK_FLAG");
+    if(!result && clock==CLOCK_MONOTONIC && flag && access(flag,F_OK)==0)now->tv_sec+=31;
+    return result;
+}
+'''
+
+
+class RecoveryTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.shim_temp = tempfile.TemporaryDirectory(prefix='cpymacs-recovery-clock-')
+        cls.clock = Path(cls.shim_temp.name) / 'clock.so'
+        compiler = shutil.which('cc')
+        if compiler:
+            source = Path(cls.shim_temp.name) / 'clock.c'
+            source.write_text(CLOCK_SHIM)
+            subprocess.run([compiler, '-shared', '-fPIC', '-O2', str(source), '-o', str(cls.clock), '-ldl'], check=True, capture_output=True)
+        cls.preload_prefix = ''
+        if shutil.which('ldd'):
+            linked = subprocess.run(['ldd', BINARY], text=True, capture_output=True).stdout
+            for line in linked.splitlines():
+                if 'libasan.so' in line and '=>' in line:
+                    cls.preload_prefix = line.split('=>', 1)[1].strip().split()[0] + ':'
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.shim_temp.cleanup()
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='cpymacs-recovery-test-')
+        self.directory = Path(self.temp.name)
+        self.recovery = self.directory / 'state' / 'recovery'
+        self.sessions = []
+
+    def tearDown(self):
+        try:
+            for session in self.sessions:
+                session.close()
+        finally:
+            self.temp.cleanup()
+
+    def session(self, path=None, **settings):
+        env = os.environ.copy()
+        env.update(CPYMACS_RECOVERY='1', CPYMACS_RECOVERY_DIR=str(self.recovery))
+        env.update(settings)
+        args = ['--no-python']
+        if path is not None:
+            args.append(path)
+        session = Session(*args, env=env)
+        self.sessions.append(session)
+        return session
+
+    def close(self, session):
+        session.close()
+        self.sessions.remove(session)
+
+    def checkpoints(self):
+        return sorted(self.recovery.glob('session-*.cpr')) if self.recovery.exists() else []
+
+    def payload(self, path):
+        with path.open('rb') as stream:
+            self.assertEqual(stream.readline(), MAGIC)
+            header = json.loads(stream.readline())
+            content = stream.read()
+        self.assertEqual(header['bytes'], len(content))
+        self.assertEqual(header['sha256'], hashlib.sha256(content).hexdigest())
+        return header, content
+
+    def tool(self, *args, code=0):
+        completed = subprocess.run([sys.executable, str(RECOVER), *map(str, args)], capture_output=True, text=True, timeout=10)
+        self.assertEqual(completed.returncode, code, completed.stderr)
+        return completed
+
+    def test_first_dirty_change_is_checkpointed_privately_without_touching_original(self):
+        path = self.directory / 'file.py'
+        path.write_bytes(b'original\n')
+        session = self.session(path)
+        self.assertEqual(self.checkpoints(), [])
+        session.request('insert', text='draft ')
+        records = self.checkpoints()
+        self.assertEqual(len(records), 1)
+        header, content = self.payload(records[0])
+        self.assertEqual(content, b'draft original\n')
+        self.assertEqual(header['path'], str(path))
+        self.assertEqual(path.read_bytes(), b'original\n')
+        self.assertEqual(stat.S_IMODE(self.recovery.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(records[0].stat().st_mode), 0o600)
+
+    def test_rate_limit_avoids_rewriting_on_every_edit_and_eof_saves_latest(self):
+        session = self.session()
+        session.request('insert', text='first')
+        checkpoint = self.checkpoints()[0]
+        before = checkpoint.stat()
+        session.request('insert', text=' second')
+        self.assertEqual(checkpoint.stat().st_ino, before.st_ino)
+        self.assertEqual(checkpoint.stat().st_mtime_ns, before.st_mtime_ns)
+        self.assertEqual(self.payload(checkpoint)[1], b'first')
+        self.close(session)
+        self.assertEqual(self.payload(checkpoint)[1], b'first second')
+        self.assertEqual(list(self.recovery.glob('.*.tmp')), [])
+
+    def test_next_operation_after_thirty_seconds_updates_checkpoint(self):
+        if not self.clock.exists():
+            self.skipTest('requires C compiler for monotonic clock injection')
+        flag = self.directory / 'advance-clock'
+        session = self.session(LD_PRELOAD=self.preload_prefix + str(self.clock), CPYMACS_TEST_CLOCK_FLAG=str(flag))
+        session.set('first')
+        checkpoint = self.checkpoints()[0]
+        session.set('latest')
+        self.assertEqual(self.payload(checkpoint)[1], b'first')
+        flag.touch()
+        session.request('snapshot')
+        self.assertEqual(self.payload(checkpoint)[1], b'latest')
+
+    def test_manual_checkpoint_captures_latest_immediately(self):
+        session = self.session()
+        session.set('first')
+        checkpoint = self.checkpoints()[0]
+        session.set('latest')
+        session.command('recovery-checkpoint')
+        self.assertEqual(self.payload(checkpoint)[1], b'latest')
+
+    def test_hup_and_term_checkpoint_latest_unsaved_bytes_on_exit(self):
+        for sig in (signal.SIGHUP, signal.SIGTERM):
+            with self.subTest(signal=sig):
+                session = self.session()
+                session.set(f'first {sig}')
+                before = set(self.checkpoints())
+                session.set(f'latest {sig}')
+                session.proc.send_signal(sig)
+                session.proc.wait(timeout=10)
+                self.close(session)
+                matching = [p for p in before if self.payload(p)[1] == f'latest {sig}'.encode()]
+                self.assertEqual(len(matching), 1)
+
+    def test_sigkill_leaves_last_completed_checkpoint_only(self):
+        session = self.session()
+        session.set('completed checkpoint')
+        checkpoint = self.checkpoints()[0]
+        session.set('more recent unsaved input')
+        session.proc.kill()
+        session.proc.wait(timeout=10)
+        session.proc.stdin.close()
+        session.proc.stdout.close()
+        session.errors.close()
+        self.sessions.remove(session)
+        self.assertEqual(self.payload(checkpoint)[1], b'completed checkpoint')
+
+    def test_normal_explicit_quit_discards_its_checkpoints(self):
+        session = self.session()
+        session.set('explicit discard')
+        self.assertEqual(len(self.checkpoints()), 1)
+        session.request('quit', force=True)
+        self.close(session)
+        self.assertEqual(self.checkpoints(), [])
+
+    def test_successful_save_removes_checkpoint(self):
+        path = self.directory / 'new.txt'
+        session = self.session(path)
+        session.set('draft')
+        self.assertEqual(len(self.checkpoints()), 1)
+        session.request('save')
+        self.assertEqual(path.read_bytes(), b'draft')
+        self.assertEqual(self.checkpoints(), [])
+
+    def test_explicit_kill_buffer_removes_only_its_checkpoint(self):
+        session = self.session()
+        session.command('switch-to-buffer', 'discard')
+        session.set('discard me')
+        session.command('switch-to-buffer', 'keep')
+        session.set('keep me')
+        self.assertEqual(len(self.checkpoints()), 2)
+        session.command('kill-buffer', 'discard')
+        session.keys('y', 'e', 's', 'RET')
+        self.assertEqual([self.payload(p)[1] for p in self.checkpoints()], [b'keep me'])
+
+    def test_concurrent_sessions_do_not_delete_each_others_checkpoints(self):
+        first = self.session()
+        second = self.session()
+        first.set('first process')
+        second.set('second process')
+        self.assertEqual(len(self.checkpoints()), 2)
+        first.request('quit', force=True)
+        self.close(first)
+        self.assertEqual([self.payload(p)[1] for p in self.checkpoints()], [b'second process'])
+
+    def test_bom_mixed_newlines_and_unicode_roundtrip_through_extractor(self):
+        original = b'\xef\xbb\xbf' + '日e\u0301\r\nA\rB\n\t  '.encode()
+        path = self.directory / 'original.txt'
+        path.write_bytes(original)
+        session = self.session(path)
+        session.keys('M->', '!')
+        checkpoint = self.checkpoints()[0]
+        output = self.directory / 'recovered.txt'
+        self.tool('--extract', checkpoint, '--output', output)
+        self.assertEqual(output.read_bytes(), original + b'!')
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o600)
+        records = json.loads(self.tool('--list', '--directory', self.recovery).stdout)
+        self.assertTrue(records[0]['verified'])
+        self.assertEqual(records[0]['snapshot'], str(checkpoint))
+
+    def test_extractor_refuses_corruption_existing_output_and_original_path(self):
+        path = self.directory / 'original.txt'
+        path.write_bytes(b'original')
+        session = self.session(path)
+        session.set('unsaved')
+        checkpoint = self.checkpoints()[0]
+        self.tool('--extract', checkpoint, '--output', path, code=1)
+        existing = self.directory / 'existing'
+        existing.write_bytes(b'keep')
+        self.tool('--extract', checkpoint, '--output', existing, code=1)
+        self.assertEqual(existing.read_bytes(), b'keep')
+        corrupt = self.directory / 'corrupt.cpr'
+        data = checkpoint.read_bytes()
+        corrupt.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+        output = self.directory / 'not-created'
+        result = self.tool('--extract', corrupt, '--output', output, code=1)
+        self.assertIn('SHA-256', result.stderr)
+        self.assertFalse(output.exists())
+        self.assertEqual(path.read_bytes(), b'original')
+        path.unlink()
+        self.tool('--extract', checkpoint, '--output', path, code=1)
+        self.assertFalse(path.exists())
+
+    def test_disabled_recovery_creates_no_files(self):
+        session = self.session(CPYMACS_RECOVERY='0')
+        session.set('do not checkpoint')
+        session.command('recovery-checkpoint', expected=False)
+        self.close(session)
+        self.assertFalse(self.recovery.exists())
+
+    def test_untrusted_directory_is_refused_and_warning_state_id_is_current(self):
+        self.recovery.mkdir(parents=True, mode=0o755)
+        self.recovery.chmod(0o755)
+        session = self.session()
+        response = session.request('insert', text='draft')
+        self.assertIn('recovery_warning', response)
+        self.assertIn('Recovery', response['state']['message'])
+        token = session.state['state_id']
+        session.request('insert', text=' more', expected_state_id=token)
+        self.assertEqual(session.text(), 'draft more')
+        self.assertEqual(self.checkpoints(), [])
+        session.command('recovery-checkpoint', expected=False)
+
+    def test_symlink_parent_and_relative_directory_are_refused(self):
+        real = self.directory / 'real'
+        real.mkdir()
+        link = self.directory / 'link'
+        link.symlink_to(real, target_is_directory=True)
+        for directory in (str(link / 'recovery'), 'relative-recovery-directory'):
+            with self.subTest(directory=directory):
+                session = self.session(CPYMACS_RECOVERY_DIR=directory)
+                session.set('draft')
+                response = session.command('recovery-checkpoint', expected=False)
+                self.assertIn('Recovery', response['error'])
+        self.assertEqual(list(real.iterdir()), [])
+
+    def test_failed_directory_sync_retries_even_for_revision_zero(self):
+        if not self.clock.exists():
+            self.skipTest('requires C compiler for fsync fault injection')
+        self.recovery.mkdir(parents=True, mode=0o700)
+        flag = self.directory / 'fail-directory-sync'
+        flag.touch()
+        original = self.directory / 'original.txt'
+        original.write_bytes(b'original')
+        session = self.session(original, LD_PRELOAD=self.preload_prefix + str(self.clock),
+                               CPYMACS_TEST_FAIL_DIRSYNC_FLAG=str(flag))
+        # Save As on a clean revision-0 buffer can commit before fsync fails.
+        # Both that failure and the recovery dir-fsync fail leave it dirty.
+        session.request('save', path=str(self.directory / 'copy.txt'), expected=False)
+        checkpoint = self.checkpoints()[0]
+        self.assertEqual(self.payload(checkpoint)[0]['revision'], 0)
+        old_inode = checkpoint.stat().st_ino
+        flag.unlink()
+        session.command('recovery-checkpoint')
+        self.assertNotEqual(checkpoint.stat().st_ino, old_inode)
+        self.assertEqual(self.payload(checkpoint)[1], b'original')
+        self.assertTrue(session.pane['modified'])
+
+    def test_corrupted_checkpoint_write_is_rejected_before_install(self):
+        if not self.clock.exists():
+            self.skipTest('requires C compiler for write corruption injection')
+        flag = self.directory / 'corrupt-checkpoint'
+        flag.touch()
+        path = self.directory / 'original.txt'
+        path.write_bytes(b'original')
+        session = self.session(path, LD_PRELOAD=self.preload_prefix + str(self.clock),
+                               CPYMACS_TEST_CORRUPT_RECOVERY_FLAG=str(flag))
+        response = session.request('insert', text='draft ')
+        self.assertIn('recovery_warning', response)
+        self.assertEqual(self.checkpoints(), [])
+        self.assertEqual(path.read_bytes(), b'original')
+        self.assertEqual(list(self.recovery.glob('.*.tmp')), [])
+        flag.unlink()
+        session.command('recovery-checkpoint')
+        self.assertEqual(self.payload(self.checkpoints()[0])[1], b'draft original')
+
+    def test_list_cannot_be_spoofed_by_reserved_metadata_keys(self):
+        session = self.session()
+        session.set('draft')
+        checkpoint = self.checkpoints()[0]
+        header, content = self.payload(checkpoint)
+        header.update(snapshot='fake-path', verified=False)
+        checkpoint.write_bytes(MAGIC + json.dumps(header).encode() + b'\n' + content)
+        records = json.loads(self.tool('--list', '--directory', self.recovery).stdout)
+        self.assertTrue(records[0]['verified'])
+        self.assertEqual(records[0]['snapshot'], str(checkpoint))
+
+
+if __name__ == '__main__':
+    unittest.main()

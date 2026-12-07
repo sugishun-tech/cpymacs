@@ -2,6 +2,8 @@
 #define _XOPEN_SOURCE 700
 #include "editor.h"
 #include "indent.h"
+#include "safety.h"
+#include "recovery.h"
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,6 +13,12 @@
 #include <wchar.h>
 #include <limits.h>
 #include <sys/types.h>
+#include <sys/file.h>
+#include <time.h>
+#include <openssl/evp.h>
+#ifdef __linux__
+#include <sys/xattr.h>
+#endif
 
 Buffer *editor_buffer(Editor *e) { return e->buffers[e->current]; }
 Buffer *editor_by_id(Editor *e,int id) { for(size_t i=0;i<e->buffer_count;i++) if(e->buffers[i]->id==id) return e->buffers[i]; return NULL; }
@@ -42,6 +50,7 @@ void editor_init(Editor *e) {
 }
 static void edit_free(Edit *d) { free(d->removed); free(d->added); }
 static void free_buffer(Buffer *b) {
+    editor_safety_destroy(b);
     editor_indent_destroy(b);
     editor_lex_destroy(b);
     text_free(&b->text);free(b->path);free(b->name);
@@ -58,9 +67,10 @@ void editor_drop_buffer(Editor *e,Buffer *b) {
     if(selected==b)selected=fallback;
     for(int i=0;i<e->pane_count;i++)if(e->panes[i].buffer==b->id){e->panes[i].buffer=fallback->id;e->panes[i].point=fallback->point;e->panes[i].top=e->panes[i].left=0;}
     for(size_t i=0;i<e->buffer_count;i++)if(e->buffers[i]==b){memmove(e->buffers+i,e->buffers+i+1,(e->buffer_count-i-1)*sizeof(Buffer*));e->buffer_count--;break;}
-    free_buffer(b);editor_switch(e,selected);
+    editor_recovery_forget(e,b);free_buffer(b);editor_switch(e,selected);
 }
 void editor_destroy(Editor *e) {
+    editor_recovery_destroy(e);
     plugins_shutdown(e);
     for(size_t i=0;i<e->buffer_count;i++)free_buffer(e->buffers[i]);
     for(int i=0;i<e->kill_count;i++)free(e->kill_ring[i]);
@@ -203,9 +213,214 @@ static char *absolute_path(const char *path) {
     size_t n=strlen(s)+strlen(cwd)+2; char *out=xmalloc(n); snprintf(out,n,"%s/%s",cwd,s); free(s); return out;
 }
 static bool unresolved_symlink(const char *path) {
-    /* Existing targets were already resolved by absolute_path. A symlink
-       remaining at that pathname must never be replaced by an atomic save. */
+    /* Canonical names must never become replacement symlinks on save. */
     struct stat st;return lstat(path,&st)==0 && S_ISLNK(st.st_mode);
+}
+static bool same_file_state(const struct stat *a,const struct stat *b) {
+    return a->st_dev==b->st_dev && a->st_ino==b->st_ino && a->st_size==b->st_size
+        && a->st_mode==b->st_mode && a->st_uid==b->st_uid && a->st_gid==b->st_gid
+        && a->st_nlink==b->st_nlink
+        && a->st_mtim.tv_sec==b->st_mtim.tv_sec && a->st_mtim.tv_nsec==b->st_mtim.tv_nsec
+        && a->st_ctim.tv_sec==b->st_ctim.tv_sec && a->st_ctim.tv_nsec==b->st_ctim.tv_nsec;
+}
+static bool digest_bytes(const void *data,size_t length,unsigned char digest[32]) {
+    if(EVP_Digest(data,length,digest,NULL,EVP_sha256(),NULL)==1)return true;
+    errno=EIO;return false;
+}
+static bool write_bytes(int fd,const char *s,size_t n) {
+    while(n) {
+        ssize_t done=write(fd,s,n);
+        if(done<0 && errno==EINTR)continue;
+        if(done<=0){if(!done)errno=EIO;return false;}
+        s+=(size_t)done;n-=(size_t)done;
+    }
+    return true;
+}
+/* A bounded streaming pass can fingerprint an old file and make its backup
+ * simultaneously. No second in-memory copy of the file is kept. */
+static bool copy_digest(int source,int destination,unsigned char digest[32]) {
+    if(lseek(source,0,SEEK_SET)<0)return false;
+    EVP_MD_CTX *ctx=EVP_MD_CTX_new();
+    if(!ctx){errno=ENOMEM;return false;}
+    bool ok=EVP_DigestInit_ex(ctx,EVP_sha256(),NULL)==1;int error=ok?0:EIO;
+    char block[65536];
+    while(ok) {
+        ssize_t n=read(source,block,sizeof block);
+        if(n<0 && errno==EINTR)continue;
+        if(n<0){error=errno;ok=false;break;}
+        if(!n)break;
+        if(EVP_DigestUpdate(ctx,block,(size_t)n)!=1){error=EIO;ok=false;break;}
+        if(destination>=0 && !write_bytes(destination,block,(size_t)n)){error=errno;ok=false;}
+    }
+    if(ok && EVP_DigestFinal_ex(ctx,digest,NULL)!=1){error=EIO;ok=false;}
+    EVP_MD_CTX_free(ctx);if(!ok)errno=error;return ok;
+}
+/* Byte-for-byte verification uses the piece table independently of text_write;
+ * corruption, missing BOMs, partial writes and extra trailing bytes all fail. */
+static bool verify_text_file(int fd,Buffer *b,unsigned char digest[32]) {
+    if(lseek(fd,0,SEEK_SET)<0)return false;
+    EVP_MD_CTX *ctx=EVP_MD_CTX_new();if(!ctx){errno=ENOMEM;return false;}
+    bool ok=EVP_DigestInit_ex(ctx,EVP_sha256(),NULL)==1;int error=ok?0:EIO;
+    char actual[65536],wanted[65536];size_t at=0,size=text_size(&b->text),prefix=b->bom?3:0;
+    if(size>SIZE_MAX-prefix){ok=false;error=EFBIG;}
+    size_t total=size+prefix;
+    while(ok) {
+        ssize_t got=read(fd,actual,sizeof actual);
+        if(got<0 && errno==EINTR)continue;
+        if(got<0){ok=false;error=errno;break;}
+        if(!got){if(at!=total){ok=false;error=EIO;}break;}
+        size_t n=(size_t)got;
+        if(at>total || n>total-at){ok=false;error=EIO;break;}
+        size_t bom_bytes=at<prefix?prefix-at:0;if(bom_bytes>n)bom_bytes=n;
+        if(bom_bytes)memcpy(wanted,"\xef\xbb\xbf"+at,bom_bytes);
+        if(n>bom_bytes)text_copy(&b->text,at+bom_bytes-prefix,n-bom_bytes,wanted+bom_bytes);
+        if(memcmp(actual,wanted,n) || EVP_DigestUpdate(ctx,actual,n)!=1){ok=false;error=EIO;break;}
+        at+=n;
+    }
+    if(ok && EVP_DigestFinal_ex(ctx,digest,NULL)!=1){ok=false;error=EIO;}
+    EVP_MD_CTX_free(ctx);if(!ok)errno=error;return ok;
+}
+/* Descriptor-relative O_EXCL creation pins all transaction files to the same
+ * already-open directory even if its pathname is concurrently moved. Names
+ * need not be secret: O_NOFOLLOW|O_EXCL prevents precreated-link attacks. */
+static int transaction_file(int directory,char name[96],mode_t mode) {
+    static unsigned long serial;
+    struct timespec stamp;if(clock_gettime(CLOCK_MONOTONIC,&stamp)!=0)return -1;
+    for(unsigned attempt=0;attempt<128;attempt++) {
+        snprintf(name,96,".cpymacs-%lu-%lx-%lx-%lx",(unsigned long)getpid(),
+                 (unsigned long)stamp.tv_sec,(unsigned long)stamp.tv_nsec,++serial);
+        int fd=openat(directory,name,O_RDWR|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,mode);
+        if(fd>=0 || errno!=EEXIST)return fd;
+    }
+    errno=EEXIST;return -1;
+}
+static bool preserve_metadata(int source,int target,const struct stat *original) {
+    struct stat created;if(fstat(target,&created)!=0)return false;
+    if((created.st_uid!=original->st_uid || created.st_gid!=original->st_gid)
+       && fchown(target,original->st_uid,original->st_gid)!=0)return false;
+    if(fchmod(target,original->st_mode & 07777)!=0)return false;
+#ifdef __linux__
+    /* Linux ACLs live in extended attributes as well. Fail closed if any
+     * attribute cannot be preserved instead of silently changing access. */
+    ssize_t length=flistxattr(source,NULL,0);
+    if(length<0) {
+        if(errno==ENOTSUP || errno==EOPNOTSUPP)return true;
+        return false;
+    }
+    /* Remove attributes inherited from the directory but absent from the old
+     * file, notably a newly introduced default POSIX ACL. */
+    ssize_t inherited=flistxattr(target,NULL,0);
+    if(inherited<0)return false;
+    if(inherited) {
+        char *extra=xmalloc((size_t)inherited);
+        ssize_t received=flistxattr(target,extra,(size_t)inherited);
+        if(received<0){int error=errno;free(extra);errno=error;return false;}
+        bool ok=true;size_t at=0;
+        while(ok && at<(size_t)received) {
+            const char *name=extra+at,*end=memchr(name,0,(size_t)received-at);
+            if(!end){errno=EIO;ok=false;break;}
+            if(fgetxattr(source,name,NULL,0)<0) {
+                if(errno!=ENODATA || fremovexattr(target,name)!=0){ok=false;break;}
+            }
+            at+=(size_t)(end-name)+1;
+        }
+        int error=errno;free(extra);if(!ok){errno=error;return false;}
+    }
+    if(length) {
+        char *names=xmalloc((size_t)length);
+        ssize_t received=flistxattr(source,names,(size_t)length);
+        if(received<0){int error=errno;free(names);errno=error;return false;}
+        size_t at=0;bool ok=true;
+        while(ok && at<(size_t)received) {
+            size_t remaining=(size_t)received-at;
+            const char *name=names+at;const char *end=memchr(name,0,remaining);
+            if(!end){errno=EIO;ok=false;break;}
+            ssize_t n=fgetxattr(source,name,NULL,0);
+            if(n<0){ok=false;break;}
+            void *value=xmalloc(n?(size_t)n:1);
+            ssize_t count=fgetxattr(source,name,value,(size_t)n);
+            if(count!=n){if(count>=0)errno=EBUSY;ok=false;}
+            else if(fsetxattr(target,name,value,(size_t)n,0)!=0)ok=false;
+            free(value);at+=(size_t)(end-name)+1;
+        }
+        int error=errno;free(names);if(!ok){errno=error;return false;}
+    }
+#else
+    (void)source;
+#endif
+    return true;
+}
+static bool directory_still_named(int fd,const char *path) {
+    struct stat opened,named;
+    if(fstat(fd,&opened)!=0 || lstat(path,&named)!=0)return false;
+    if(!S_ISDIR(named.st_mode) || opened.st_dev!=named.st_dev || opened.st_ino!=named.st_ino) {
+        errno=EBUSY;return false;
+    }
+    return true;
+}
+static bool source_unchanged(int source,const struct stat *before) {
+    struct stat after;if(fstat(source,&after)!=0)return false;
+    if(!same_file_state(before,&after)){errno=EBUSY;return false;}return true;
+}
+static bool backup_previous(int directory,const char *path,int source,
+                            const struct stat *original,const unsigned char *expected,
+                            unsigned char digest[32]) {
+    if(mkdirat(directory,".cpymacs-backups",0700)!=0 && errno!=EEXIST)return false;
+    int backup=openat(directory,".cpymacs-backups",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(backup<0)return false;
+    struct stat permissions;
+    if(fstat(backup,&permissions)!=0 || permissions.st_uid!=geteuid() || (permissions.st_mode&0077)) {
+        close(backup);errno=EPERM;return false;
+    }
+    char temporary[96]="";int target=transaction_file(backup,temporary,0600);bool ok=target>=0;
+    int error=ok?0:errno;
+    if(ok && !copy_digest(source,target,digest)){error=errno;ok=false;}
+    if(ok && (!source_unchanged(source,original) || (expected && memcmp(expected,digest,32)))) {
+        error=EBUSY;ok=false;
+    }
+    unsigned char backup_digest[32];
+    if(ok && (!copy_digest(target,-1,backup_digest) || memcmp(backup_digest,digest,32))){error=EIO;ok=false;}
+    if(ok && fsync(target)!=0){error=errno;ok=false;}
+    if(target>=0 && close(target)!=0 && ok){error=errno;ok=false;}
+    unsigned char identifier[32];char stem[168],older[176],newer[176];
+    if(ok && !digest_bytes(path,strlen(path),identifier)){error=errno;ok=false;}
+    if(ok) {
+        const char *base=strrchr(path,'/');base=base?base+1:path;
+        size_t length=strlen(base);if(length>96)length=utf8_complete_prefix(base,96);
+        memcpy(stem,base,length);stem[length++]='-';
+        for(size_t i=0;i<32;i++)snprintf(stem+length+i*2,3,"%02x",identifier[i]);
+        /* Failed primary saves can be retried repeatedly. Do not let identical
+         * snapshots consume all three older generations during those retries. */
+        snprintf(newer,sizeof newer,"%s.1",stem);
+        int latest=openat(backup,newer,O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC);bool duplicate=false;
+        if(latest<0 && errno!=ENOENT){error=errno;ok=false;}
+        if(latest>=0) {
+            struct stat previous;
+            if(fstat(latest,&previous)!=0){error=errno;ok=false;}
+            else if(!S_ISREG(previous.st_mode) || previous.st_uid!=geteuid() || (previous.st_mode&0077)) {
+                error=EPERM;ok=false;
+            } else if(previous.st_size==original->st_size) {
+                unsigned char prior_digest[32];
+                if(!copy_digest(latest,-1,prior_digest) || !source_unchanged(latest,&previous)){error=errno;ok=false;}
+                else duplicate=!memcmp(prior_digest,digest,32);
+            }
+            if(duplicate && fsync(latest)!=0){error=errno;ok=false;}
+            if(close(latest)!=0 && ok){error=errno;ok=false;}
+        }
+        /* Three distinct previous on-disk versions, newest .1; never follow a
+         * leaf symlink while rotating. A failed rotation aborts the save. */
+        for(int generation=2;ok && !duplicate && generation>=1;generation--) {
+            snprintf(older,sizeof older,"%s.%d",stem,generation);
+            snprintf(newer,sizeof newer,"%s.%d",stem,generation+1);
+            if(renameat(backup,older,backup,newer)!=0 && errno!=ENOENT){error=errno;ok=false;}
+        }
+        snprintf(newer,sizeof newer,"%s.1",stem);
+        if(ok && !duplicate && renameat(backup,temporary,backup,newer)!=0){error=errno;ok=false;}
+        if(ok && (fsync(backup)!=0 || fsync(directory)!=0)){error=errno;ok=false;}
+    }
+    if(*temporary)unlinkat(backup,temporary,0);
+    if(close(backup)!=0 && ok){error=errno;ok=false;}
+    if(!ok)errno=error;return ok;
 }
 bool editor_open(Editor *e,const char *path) {
     if(plugins_in_hook()){editor_message(e,"Cannot switch files from an editor hook");return false;}
@@ -213,59 +428,50 @@ bool editor_open(Editor *e,const char *path) {
     char *p=absolute_path(path);
     if(unresolved_symlink(p)){editor_message(e,"Cannot open unresolved symbolic link; create its target first");free(p);return false;}
     for(size_t i=0;i<e->buffer_count;i++) if(e->buffers[i]->path && !strcmp(p,e->buffers[i]->path)) { editor_switch(e,e->buffers[i]); free(p); return true; }
-    /* Check the opened descriptor before a blocking stdio read. In particular,
-       opening a FIFO with fopen("rb") can otherwise freeze the whole editor. */
-    int fd=open(p,O_RDONLY|O_NONBLOCK|O_CLOEXEC);char *s=NULL;size_t n=0;struct stat st;bool known=false;
+    int fd=open(p,O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC);char *s=NULL;size_t n=0;struct stat st;bool known=false;
+    unsigned char digest[32]={0};
     if(fd<0 && errno!=ENOENT) { editor_message(e,"Open failed: %s",strerror(errno)); free(p); return false; }
     if(fd>=0) {
         if(fstat(fd,&st)!=0 || !S_ISREG(st.st_mode)) { editor_message(e,"Not a regular file"); close(fd); free(p); return false; }
         if(st.st_size<0 || (uintmax_t)st.st_size>SIZE_MAX-1) { editor_message(e,"File is too large"); close(fd); free(p); return false; }
         FILE *f=fdopen(fd,"rb");if(!f){editor_message(e,"Open failed: %s",strerror(errno));close(fd);free(p);return false;}
-        /* st_size is only an allocation hint: regular /proc files often
-           report zero, and another process can append before the read. */
         size_t capacity=st.st_size?(size_t)st.st_size:4096;s=xmalloc(capacity+1);
-        bool failed=false;
+        bool failed=false;int read_error=0;
         for(;;) {
             n+=fread(s+n,1,capacity-n,f);
-            if(ferror(f)){failed=true;break;}
+            if(ferror(f)){read_error=errno;failed=true;break;}
             if(feof(f))break;
             int next=fgetc(f);
-            if(next==EOF){failed=ferror(f)!=0;break;}
-            if(capacity>SIZE_MAX/2-1){errno=EFBIG;failed=true;break;}
+            if(next==EOF){if(ferror(f)){read_error=errno;failed=true;}break;}
+            if(capacity>SIZE_MAX/2-1){read_error=EFBIG;failed=true;break;}
             capacity*=2;s=xrealloc(s,capacity+1);s[n++]=(char)next;
         }
-        int read_error=errno;if(fclose(f)!=0){read_error=errno;failed=true;}
-        if(failed){editor_message(e,"Read failed: %s",strerror(read_error));free(s);free(p);return false;}
+        struct stat current;
+        if(!failed && (!source_unchanged(fd,&st) || lstat(p,&current)!=0 || !same_file_state(&st,&current))) {
+            read_error=EBUSY;failed=true;
+        }
+        if(!failed && !digest_bytes(s,n,digest)){read_error=errno;failed=true;}
+        if(fclose(f)!=0){read_error=errno;failed=true;}
+        if(failed){editor_message(e,"Read failed: %s",strerror(read_error?read_error:EIO));free(s);free(p);return false;}
         s[n]=0; known=true;
     } else s=xstrdup("");
     bool bom=n>=3 && !memcmp(s,"\xef\xbb\xbf",3); if(bom) { memmove(s,s+3,n-3); n-=3; s[n]=0; }
     if(!utf8_valid(s,n)) { editor_message(e,"Unsupported encoding: use UTF-8 text without NUL bytes"); free(s); free(p); return false; }
     bool crlf=false,any_lf=false,any_cr=false;
-    /* LF-only files need no per-character newline classification. The libc
-       search can skip ordinary source files in wide vectorized blocks; files
-       containing CR retain the exact mixed/CRLF/CR detection below. */
     if(memchr(s,'\r',n))for(size_t i=0;i<n;i++) {
         if(s[i]=='\r') {
             if(i+1<n && s[i+1]=='\n'){crlf=true;i++;}else any_cr=true;
         } else if(s[i]=='\n')any_lf=true;
     }
-    /* Keep the actual bytes, including mixed EOLs and literal CR before CRLF.
-       This flag chooses the spelling of newly typed RET, never a save-time
-       conversion of clipboard/file content. */
     bool cr_only=any_cr && !any_lf && !crlf;crlf=crlf && !any_lf && !any_cr;
     const char *base=strrchr(p,'/'); Buffer *b=editor_new_buffer(e,base ? base+1 : p);
     if(!b) { free(s); free(p); return false; }
     text_free(&b->text); text_init_take(&b->text,s,n); b->path=p; b->bom=bom; b->crlf=crlf;b->cr_only=cr_only;
-    b->disk_known=known; if(known) { b->disk_stat=st; b->readonly=access(p,W_OK)!=0; }
+    b->disk_known=known;b->disk_digest_known=known;
+    if(known) { b->disk_stat=st;memcpy(b->disk_digest,digest,32);b->readonly=access(p,W_OK)!=0; }
+    editor_safety_baseline(b);
     editor_switch(e,b); e->panes[e->active_pane].top=e->panes[e->active_pane].left=0;
     plugins_event(e,"after_open"); editor_message(e,"%s%s",known ? "Opened " : "New file: ",p); return true;
-}
-static bool same_file_state(const struct stat *a,const struct stat *b) {
-    /* Copy/sync tools can restore mtime after replacing bytes in place.
-       ctime still changes and prevents silently overwriting those edits. */
-    return a->st_dev==b->st_dev && a->st_ino==b->st_ino && a->st_size==b->st_size
-        && a->st_mtim.tv_sec==b->st_mtim.tv_sec && a->st_mtim.tv_nsec==b->st_mtim.tv_nsec
-        && a->st_ctim.tv_sec==b->st_ctim.tv_sec && a->st_ctim.tv_nsec==b->st_ctim.tv_nsec;
 }
 bool editor_save(Editor *e,const char *path,bool force) {
     if(plugins_in_hook()){editor_message(e,"Cannot recursively save from an editor hook");return false;}
@@ -273,47 +479,161 @@ bool editor_save(Editor *e,const char *path,bool force) {
     if(b->readonly && !force) { editor_message(e,"Buffer is read-only"); return false; }
     if(!path || !*path) path=b->path;
     if(!path || !*path) { editor_message(e,"Buffer has no file name; use C-x C-w"); return false; }
-    char *p=absolute_path(path);
-    if(unresolved_symlink(p)){editor_message(e,"Refusing to replace an unresolved symbolic link; create its target first");free(p);return false;}
-    struct stat now; bool exists=stat(p,&now)==0;
-    bool same=b->path && !strcmp(b->path,p);
+    /* An already canonical buffer path must not be re-resolved through a new
+     * symlink installed while the buffer was open. Explicit Save As paths may
+     * resolve an existing symlink's target, preserving the link itself. */
+    char *p=b->path && !strcmp(path,b->path)?xstrdup(b->path):absolute_path(path);
+    if(unresolved_symlink(p)){editor_message(e,"Refusing to replace a symbolic link changed since open; create its target first");free(p);return false;}
+    char *directory=xstrdup(p),*slash=strrchr(directory,'/');
+    if(!slash || !slash[1]){editor_message(e,"Invalid save path");free(directory);free(p);return false;}
+    const char *base=strrchr(p,'/')+1;if(slash==directory)slash[1]=0;else *slash=0;
+    int dirfd=open(directory,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(dirfd<0){editor_message(e,"Cannot open save directory: %s",strerror(errno));free(directory);free(p);return false;}
+    struct stat now;bool exists=false;
+    int source=-1,fd=-1,error=0;char temporary[96]="";const char *stage="Save";bool committed=false;
+    bool same=b->path && !strcmp(b->path,p);unsigned char digest[32],old_digest[32];
+    mode_t new_mode=0;void *new_acl=NULL;
+#ifdef __linux__
+    ssize_t new_acl_length=-1;
+#endif
+    /* Nonblocking advisory coordination keeps cpymacs save transactions and
+     * their backup rotations from interleaving. Other writers must cooperate. */
+    if(flock(dirfd,LOCK_EX|LOCK_NB)!=0){error=errno;stage="Save directory is locked by another writer";goto failed;}
+    if(!directory_still_named(dirfd,directory)){error=errno;stage="Save directory changed";goto failed;}
+    exists=fstatat(dirfd,base,&now,AT_SYMLINK_NOFOLLOW)==0;
+    if(!exists && errno!=ENOENT){error=errno;goto failed;}
+    if(exists && S_ISLNK(now.st_mode)){error=ELOOP;stage="Destination became a symbolic link";goto failed;}
+    if(exists && !S_ISREG(now.st_mode)){error=EINVAL;stage="Not a regular file";goto failed;}
     if(!force && ((same && b->disk_known && (!exists || !same_file_state(&b->disk_stat,&now))) || (exists && (!same || !b->disk_known)))) {
-        editor_message(e,"Refusing to overwrite an existing or externally changed file; use M-x force-save-buffer explicitly"); free(p); return false;
+        editor_message(e,"Refusing to overwrite an existing or externally changed file; use M-x force-save-buffer explicitly");goto rejected;
     }
-    if(exists && !S_ISREG(now.st_mode)) { editor_message(e,"Not a regular file"); free(p); return false; }
-    if(!plugins_before_save(e)) { free(p); return false; }
-    /* A valid NAME_MAX-length filename must not become unsavable merely
-       because the atomic-save suffix would exceed the directory limit. */
-    const char *last_slash=strrchr(p,'/');size_t prefix=last_slash?(size_t)(last_slash-p)+1:0;
-    char *temp=xmalloc(prefix+sizeof ".cpymacs-XXXXXX");memcpy(temp,p,prefix);strcpy(temp+prefix,".cpymacs-XXXXXX");
-    int fd=mkstemp(temp);
-    if(fd<0) { editor_message(e,"Save failed: %s",strerror(errno)); free(temp); free(p); return false; }
-    if(exists) fchmod(fd,now.st_mode & 0777);
-    else { mode_t m=umask(0); umask(m); fchmod(fd,0666 & ~m); }
-    FILE *f=fdopen(fd,"wb"); bool ok=f!=NULL;
-    if(f) {
-        if(b->bom && fwrite("\xef\xbb\xbf",1,3,f)!=3) ok=false;
-        if(ok) ok=text_write(&b->text,f,false);
-        if(fflush(f)!=0 || fsync(fd)!=0) ok=false;
-        if(fclose(f)!=0) ok=false;
-    } else close(fd);
-    if(ok && !force) {
-        struct stat check; bool present=stat(p,&check)==0;
-        if(present!=exists || (exists && !same_file_state(&now,&check))) { errno=EBUSY; ok=false; }
+    if(exists && now.st_nlink>1) {
+        editor_message(e,"Refusing atomic save of a hard-linked file; use C-x C-w to save a separate copy");goto rejected;
     }
-    bool changed_to_symlink=ok && unresolved_symlink(p);
-    if(changed_to_symlink){errno=ELOOP;ok=false;}
-    if(ok && rename(temp,p)!=0) ok=false;
-    if(!ok) { int err=errno; unlink(temp); editor_message(e,"Save failed: %s",changed_to_symlink?"destination became a symbolic link":strerror(err)); free(temp); free(p); return false; }
-    free(temp);
-    char *directory=xstrdup(p), *slash=strrchr(directory,'/');
-    if(slash) { if(slash==directory) slash[1]=0; else *slash=0; int dirfd=open(directory,O_RDONLY|O_DIRECTORY); if(dirfd>=0) { fsync(dirfd); close(dirfd); } }
-    free(directory);
-    bool changed=!b->path || strcmp(b->path,p);
-    free(b->path); b->path=p; free(b->name); const char *base=strrchr(p,'/'); b->name=xstrdup(base?base+1:p);
-    b->saved_state=b->state; b->disk_known=stat(p,&b->disk_stat)==0;
-    if(changed) plugins_event(e,"after_open");
-    plugins_event(e,"after_save"); editor_message(e,"Wrote %s",p); return true;
+    if(exists) {
+        source=openat(dirfd,base,O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC);
+        if(source<0){error=errno;stage="Cannot read original for backup";goto failed;}
+        if(!source_unchanged(source,&now)){error=errno;goto failed;}
+    }
+    if(!plugins_before_save(e) || !editor_safety_before_save(e,b))goto rejected;
+    if(!directory_still_named(dirfd,directory)){error=errno;stage="Save directory changed";goto failed;}
+    /* A clean buffer still verifies the disk fingerprint, but need not rewrite
+     * its inode or consume a backup generation merely because C-x C-s ran. */
+    if(same && exists && b->state==b->saved_state && b->disk_digest_known) {
+        if(!copy_digest(source,-1,old_digest) || !source_unchanged(source,&now)){error=errno;goto failed;}
+        if(!memcmp(old_digest,b->disk_digest,32)) {
+            struct stat check;
+            if(fstatat(dirfd,base,&check,AT_SYMLINK_NOFOLLOW)!=0 || !same_file_state(&now,&check)){error=EBUSY;goto failed;}
+            b->disk_stat=now;editor_message(e,"No changes to save: %s",p);close(source);close(dirfd);free(directory);free(p);return true;
+        }
+        if(!force){error=EBUSY;stage="File contents changed externally";goto failed;}
+    }
+    if(exists) {
+        const unsigned char *expected=!force && same && b->disk_digest_known?b->disk_digest:NULL;
+        if(!backup_previous(dirfd,p,source,&now,expected,old_digest)){error=errno;stage="Backup or disk-content verification";goto failed;}
+    }
+    fd=transaction_file(dirfd,temporary,exists?0600:0666);
+    if(fd<0){error=errno;stage="Creating save temporary";goto failed;}
+    if(!exists) {
+        /* Let the kernel derive the intended new-file mode and ACL at create
+         * time. Keep the still-empty temporary private while writing, then
+         * restore that exact policy; chmod(0666 & ~umask) can widen a default
+         * ACL's inherited mask and grant access the directory never allowed. */
+        struct stat policy;
+        if(fstat(fd,&policy)!=0){error=errno;stage="Reading new-file policy";goto failed;}
+        new_mode=policy.st_mode & 07777;
+#ifdef __linux__
+        new_acl_length=fgetxattr(fd,"system.posix_acl_access",NULL,0);
+        if(new_acl_length<0 && errno!=ENODATA && errno!=ENOTSUP && errno!=EOPNOTSUPP) {
+            error=errno;stage="Reading inherited ACL";goto failed;
+        }
+        if(new_acl_length>=0) {
+            new_acl=xmalloc(new_acl_length?(size_t)new_acl_length:1);
+            if(fgetxattr(fd,"system.posix_acl_access",new_acl,(size_t)new_acl_length)!=new_acl_length) {
+                error=errno;stage="Reading inherited ACL";goto failed;
+            }
+        }
+#endif
+        if(fchmod(fd,0600)!=0){error=errno;stage="Protecting save temporary";goto failed;}
+    }
+    FILE *f=fdopen(fd,"w+b");
+    if(!f){error=errno;goto failed;}
+    bool written=true;
+    if(b->bom && fwrite("\xef\xbb\xbf",1,3,f)!=3)written=false;
+    if(written && !text_write(&b->text,f,false))written=false;
+    if(fflush(f)!=0)written=false;
+    if(!written){error=errno?errno:EIO;stage="Writing save temporary";}
+    if(written && !verify_text_file(fd,b,digest)){written=false;error=errno;stage="Saved-byte verification";}
+    if(written && exists && !preserve_metadata(source,fd,&now)){written=false;error=errno;stage="Preserving file metadata";}
+    if(written && !exists) {
+        if(fchmod(fd,new_mode)!=0){written=false;error=errno;stage="Setting file permissions";}
+#ifdef __linux__
+        if(written && new_acl_length>=0 && fsetxattr(fd,"system.posix_acl_access",new_acl,(size_t)new_acl_length,0)!=0) {
+            written=false;error=errno;stage="Restoring inherited ACL";
+        }
+#endif
+    }
+    if(written && fsync(fd)!=0){written=false;error=errno;stage="Syncing save temporary";}
+    struct stat replacement;
+    if(written && fstat(fd,&replacement)!=0){written=false;error=errno;stage="Checking save temporary";}
+    if(fclose(f)!=0 && written){written=false;error=errno;stage="Closing save temporary";}fd=-1;
+    if(!written)goto failed;
+    /* force authorizes the version observed at entry, never an edit that raced
+     * this save. The remaining final-check/rename race requires writer locking
+     * outside the editor; no POSIX replace operation is compare-and-swap. */
+    if(!directory_still_named(dirfd,directory)){error=errno;stage="Save directory changed";goto failed;}
+    struct stat check;bool present=fstatat(dirfd,base,&check,AT_SYMLINK_NOFOLLOW)==0;
+    if((!present && errno!=ENOENT) || present!=exists || (exists && !same_file_state(&now,&check))) {
+        error=EBUSY;stage="Destination changed during save";goto failed;
+    }
+    if(exists) {
+        if(renameat(dirfd,temporary,dirfd,base)!=0){error=errno;stage="Replacing destination";goto failed;}
+        temporary[0]=0;committed=true;
+    } else {
+        /* Atomic exclusive installation: an independently created file cannot
+         * be overwritten in the final check/install gap. */
+        if(linkat(dirfd,temporary,dirfd,base,0)!=0){error=errno;stage="Creating destination without overwrite";goto failed;}
+        committed=true;
+        if(unlinkat(dirfd,temporary,0)!=0){error=errno;stage="Removing installed temporary link";goto failed;}
+        temporary[0]=0;
+    }
+    if(fsync(dirfd)!=0){error=errno;stage="Directory sync after replacement";goto failed;}
+    if(!directory_still_named(dirfd,directory)){error=errno;stage="Save directory changed after replacement";goto failed;}
+    if(fstatat(dirfd,base,&check,AT_SYMLINK_NOFOLLOW)!=0) {
+        error=errno;stage="Destination verification after replacement";goto failed;
+    }
+    /* rename/link may update ctime. The other metadata and the file bytes must
+     * still identify precisely the verified replacement. */
+    if(check.st_dev!=replacement.st_dev || check.st_ino!=replacement.st_ino || check.st_size!=replacement.st_size
+       || check.st_mode!=replacement.st_mode || check.st_uid!=replacement.st_uid || check.st_gid!=replacement.st_gid
+       || check.st_nlink!=1 || check.st_mtim.tv_sec!=replacement.st_mtim.tv_sec
+       || check.st_mtim.tv_nsec!=replacement.st_mtim.tv_nsec) {
+        error=EBUSY;stage="Destination verification after replacement";goto failed;
+    }
+    fd=openat(dirfd,base,O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC);
+    if(fd<0 || !source_unchanged(fd,&check) || !verify_text_file(fd,b,digest) || !source_unchanged(fd,&check)) {
+        error=errno;stage="Saved-byte verification after replacement";goto failed;
+    }
+    if(close(fd)!=0){fd=-1;error=errno;stage="Closing verified destination";goto failed;}fd=-1;
+    {
+        bool changed=!b->path || strcmp(b->path,p);
+        free(b->path);b->path=p;p=NULL;free(b->name);b->name=xstrdup(base);
+        b->saved_state=b->state;b->disk_known=true;b->disk_stat=check;b->disk_digest_known=true;memcpy(b->disk_digest,digest,32);
+        editor_safety_baseline(b);editor_recovery_forget(e,b);
+        if(source>=0)close(source);close(dirfd);free(directory);free(new_acl);
+        if(changed)plugins_event(e,"after_open");
+        plugins_event(e,"after_save");editor_message(e,"Wrote %s%s",b->path,exists?" (3 backup generations)":"");return true;
+    }
+failed:
+    if(committed) {
+        /* The rename has already happened: do not lie that the old file is
+         * intact or mark the buffer clean when durability is unconfirmed. */
+        b->disk_known=false;b->disk_digest_known=false;b->saved_state=++e->next_state;
+        editor_message(e,"%s failed: %s; file may already contain new data; buffer remains unsaved%s",stage,strerror(error?error:EIO),exists?"; previous bytes are in .cpymacs-backups":"");
+    } else editor_message(e,"%s failed: %s; original file kept",stage,strerror(error?error:EIO));
+rejected:
+    if(fd>=0)close(fd);if(*temporary)unlinkat(dirfd,temporary,0);
+    if(source>=0)close(source);close(dirfd);free(directory);free(new_acl);free(p);return false;
 }
 /* Width scans use bounded stack storage. Checkpoints make repeated typing and
  * horizontal scrolling in a very long line incremental instead of copying the

@@ -502,6 +502,62 @@ class TerminalInputTests(unittest.TestCase):
                 self.write(b"\x18" + reply + b"1")
                 self.assertEqual(self.text(), "unchanged")
 
+    def test_raw_c1_terminal_reports_never_leak_printable_payload(self):
+        replies = (
+            b"\x9b?1;2c", b"\x9b12;34R", b"\x9b?2004;1$y",
+            b"\x9d11;rgb:0000/1111/2222\x07",
+            b"\x9d52;c;YWJjZA==\x9c",
+            b"\x901$r0m\x9c", b"\x9fGi=31;OK\x9c",
+            b"\x98ignored message\x9c", b"\x9eprivate message\x1b\\",
+        )
+        for reply in replies:
+            with self.subTest(reply=reply):
+                self.seed("unchanged")
+                self.write(b"\x18" + reply[:1])
+                time.sleep(0.02)
+                self.write(reply[1:-1])
+                time.sleep(0.02)
+                self.write(reply[-1:] + b"1")
+                self.assertEqual(self.text(), "unchanged")
+        self.write(b"ok")
+        self.assertEqual(self.text(), "okunchanged")
+
+    def test_unknown_terminal_sequences_do_not_turn_prefix_suffix_into_text(self):
+        self.seed("unchanged")
+        for reply in (b"\x1b[?998x", b"\x9b?998x", b"\x1b[31m",
+                      b"\x1b[" + b"2" * 800 + b"u"):
+            with self.subTest(reply=reply[:30]):
+                self.write(b"\x18" + reply + b"1")
+                self.assertEqual(self.text(), "unchanged")
+
+    def test_c1_string_terminators_are_not_utf8_continuation_bytes(self):
+        self.seed("unchanged")
+        # U+009C, U+00DC, U+075C and U+275C have a 0x9c continuation byte.
+        # Even a split code point inside a terminal title must not end the
+        # response and leak its remaining text into the editing buffer.
+        for text in ("\u009c", "Ü", "\u075c", "❜"):
+            for opener, closer in ((b"\x1b]l", b"\x1b\\"), (b"\x9d2;", b"\x9c")):
+                with self.subTest(text=text, opener=opener):
+                    payload = text.encode()
+                    self.write(b"\x18" + opener + payload[:-1])
+                    time.sleep(0.02)
+                    self.write(payload[-1:] + b"must not leak" + closer + b"1")
+                    self.assertEqual(self.text(), "unchanged")
+
+    def test_c1_bracketed_paste_preserves_utf8_marker_lookalikes(self):
+        for opener, closer in ((b"\x1b[200~", b"\x1b[201~"),
+                               (b"\x9b200~", b"\x9b201~")):
+            with self.subTest(opener=opener):
+                self.seed("")
+                payload = "a\u009b201~b\u009c\r\n\t終わり".encode()
+                split = len("a\u009b".encode()) - 1
+                self.write(opener + payload[:split])
+                time.sleep(0.02)
+                self.write(payload[split:] + closer)
+                self.assertEqual(self.text().encode(), payload.replace(b"\r\n", b"\n"))
+                self.request("command", name="undo")
+                self.assertEqual(self.text(), "")
+
     def test_terminal_reply_decoder_preserves_unrelated_meta_bindings(self):
         for key in (b"\x1b]", b"\x1bP", b"\x1b_"):
             with self.subTest(key=key):

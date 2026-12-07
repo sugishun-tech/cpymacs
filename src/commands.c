@@ -2,6 +2,8 @@
 #include "editor.h"
 #include "indent.h"
 #include "close.h"
+#include "safety.h"
+#include "recovery.h"
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
@@ -29,7 +31,7 @@ static const char *builtin_names[]={
  "toggle-read-only","transpose-chars","undo","undo-only","undo-redo","universal-argument",
  "upcase-word","write-file","yank","yank-pop","start-kbd-macro","end-kbd-macro",
  "call-last-kbd-macro","describe-bindings","describe-mode","detach-client",
- "capitalize-word","set-line-ending",NULL
+ "capitalize-word","set-line-ending","safety-check","safety-approve","safety-next","recovery-checkpoint",NULL
 };
 json_object *editor_command_names(Editor *e) {
     json_object *a=json_object_new_array(); for(int i=0;builtin_names[i];i++) json_object_array_add(a,json_object_new_string(builtin_names[i]));
@@ -312,6 +314,10 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
         editor_message(e,"Quit"); return true;
     }
     if(CMD("set-line-ending"))return set_line_ending(e,arg);
+    if(CMD("safety-check"))return editor_safety_check(e);
+    if(CMD("safety-approve"))return editor_safety_approve(e);
+    if(CMD("safety-next"))return editor_safety_next(e);
+    if(CMD("recovery-checkpoint"))return editor_recovery_tick(e,true);
     bool mouse_selection=b->selection_origin==CP_SELECTION_MOUSE && b->has_mark && b->mark_active && b->point!=b->mark;
     if(mouse_selection && (CMD("forward-char") || CMD("backward-char") || CMD("forward-word") || CMD("backward-word") ||
        CMD("beginning-of-line") || CMD("end-of-line") || CMD("beginning-of-buffer") || CMD("end-of-buffer") ||
@@ -683,7 +689,26 @@ static bool prompt_key(Editor *e,const char *key) {
         if(!strcmp(key,"q")||!strcmp(key,"RET")||!strcmp(key,"C-g")){prompt_clear(e);editor_buffer(e)->mark_active=false;editor_message(e,"Query replace stopped (%zu replaced)",e->replace_count);return true;}
         if(!strcmp(key,"y")||!strcmp(key,"!")){
             bool all=!strcmp(key,"!");
-            do{e->group++;if(!editor_replace(e,e->replace_at,strlen(e->replace_from),e->replace_to,strlen(e->replace_to))){prompt_clear(e);return false;}e->replace_count++;editor_buffer(e)->point=e->replace_at+strlen(e->replace_to);query_next(e);}while(all && *e->prompt_command);return true;
+            do {
+                Buffer *b=editor_buffer(e);size_t at=e->replace_at,length=strlen(e->replace_to);
+                e->group++;
+                if(!editor_replace_deferred(e,at,strlen(e->replace_from),e->replace_to,length)){prompt_clear(e);return false;}
+                b->point=at+length;
+                if(b->history_pos)b->history[b->history_pos-1].after_point=b->point;
+                e->replace_count++;
+                uint64_t revision=b->revision;size_t point=b->point;
+                plugins_event(e,"text_changed");
+                /* A hook may undo, format, or move point. Its result is now
+                   authoritative; stale replacement coordinates must neither
+                   overwrite that point nor edit another occurrence. */
+                if(b->revision!=revision || b->point!=point) {
+                    if(!strcmp(e->prompt_command,"query-step"))prompt_clear(e);
+                    editor_message(e,"Query replace stopped: a hook changed the buffer or point");return false;
+                }
+                if(strcmp(e->prompt_command,"query-step"))return true;
+                query_next(e);
+            } while(all && *e->prompt_command);
+            return true;
         }
         if(!strcmp(key,"n")){query_next(e);return true;}editor_message(e,"y: replace  n: skip  !: replace all  q: finish");return true;
     }

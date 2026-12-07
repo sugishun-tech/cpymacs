@@ -5,7 +5,7 @@
 ```sh
 sudo apt-get update
 sudo apt-get install build-essential cmake ninja-build pkg-config \
-    python3-dev libjson-c-dev
+    python3-dev libjson-c-dev libssl-dev
 
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DPython3_EXECUTABLE=/usr/bin/python3
@@ -50,3 +50,37 @@ Python設定は `~/.config/cpymacs/init.py` に置く。
 
 Python／CythonのTabは構文からインデント候補を選ぶ。初回は推奨候補、続けて押すと右の候補へ進み、右端から左端へ戻る。
 言語別のタブ／空白数は `api.configure_mode(...)` で設定できる。設定例と終了時の確認操作は [設定と操作](docs/configuration-ja.md) を参照。
+
+## 0.2.9 の保存前検査
+
+新しく入った不可視文字・制御文字・特殊な空白や、新たな改行形式の混在は保存前に止める。
+元からある特殊文字を含む行は、その行の内容が同一なら保持する。
+その行を編集した場合も再確認の対象になる。文字の削除・置換・Unicode正規化は自動では行わない。
+
+| 操作 | コマンド |
+|---|---|
+| 現在の内容を検査 | `M-x safety-check` |
+| 次の特殊文字へ移動し、文字コードと位置を表示 | `M-x safety-next` |
+| 検査した内容を意図したものとして承認 | `M-x safety-approve` → `C-x C-s` |
+| 未保存内容の回復用コピーを記録 | `M-x recovery-checkpoint` |
+
+承認は確認した編集版だけに有効。さらに編集すると失効する。`force-save-buffer` でも文字検査は省略しない。
+既存ファイルを更新すると、同じディレクトリの `.cpymacs-backups/` に直前の内容を最大3世代保存する。
+書き込み内容・バックアップ・外部変更・メタデータ・ディスク同期を検査し、失敗時は保存成功と表示しない。
+
+詳しい仕様、回復方法、性能と検証範囲は [安全機構](docs/safety-ja.md) と [今回の修正報告](REVIEW-ja.md) を参照。
+
+## エディタとは独立した検査
+
+```sh
+# Gitのステージ済み内容を検査。作業ツリーの未ステージ変更は対象外。
+python3 tools/check_text_safety.py --staged
+
+# 任意のUTF-8ファイル。Python構文検査は実行環境のPythonを使う。
+python3 tools/check_text_safety.py --syntax example.py
+
+# 全回帰テスト
+ctest --test-dir build --output-on-failure
+```
+
+Gitフックの例は `tools/pre-commit-text-safety`。既存フックを自動で上書きしない。

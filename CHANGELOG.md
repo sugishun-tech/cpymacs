@@ -1,3 +1,15 @@
+# 0.2.9 — 2026-12-07
+
+- Fix silent replacement of valid supplementary Unicode scalars during strict JSON transport. Verify raw and escaped JSON round-trips for every non-NUL Unicode scalar.
+- Reject malformed UTF-16 escapes, NUL keys/values and overflowing JSON integer values before dispatch; keep the ASCII command path to one parse.
+- Consume raw C1 terminal control sequences without leaking their payload into document text; preserve UTF-8 continuation bytes and fragmented paste framing.
+- Add revision-bound special-character review and mixed-EOL save guards, with Unicode 17.0 policy, unchanged-line baselines and `safety-check`, `safety-next`, `safety-approve` commands.
+- Verify external file contents, backup bytes and written bytes; keep three private previous versions, preserve metadata, fail on durability errors, protect hardlinks and changed symlink/directory paths, and avoid rewriting unchanged files.
+- Add separate throttled recovery checkpoints and verified extraction to a new file; normal save/discard cleans the corresponding checkpoint.
+- Fix Python callback reference lifetimes, option conversion reentry, and query-replace coordinates after modifying hooks.
+- Add an independent Git-index text-safety checker, optional non-executing Python syntax checks, a pre-commit example, pinned-data generator and Release/sanitizer CI workflow.
+- Extend regression, property/reference-model, pseudo-terminal, save fault-injection and recovery tests. See `docs/review-0.2.9.md` for measured scope and limits.
+
 # Changelog
 
 ## 0.2.8 - 2026-12-05

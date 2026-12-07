@@ -67,12 +67,20 @@ static PyObject *py_on(PyObject *self,PyObject *args) {
 }
 static PyObject *py_option(PyObject *self,PyObject *args) {
     (void)self;const char *name;PyObject *value;if(!PyArg_ParseTuple(args,"sO",&name,&value))return NULL;
-    Buffer *b=editor_buffer(active);
+    /* Numeric/boolean conversion can execute arbitrary Python (__index__ or
+       __bool__), including closing or switching the current buffer. Never
+       retain a Buffer pointer across that callback or target its replacement. */
+    int buffer_id=editor_buffer(active)->id;
     if(!strcmp(name,"tab_width") || !strcmp(name,"indent_width")) {
         long n=PyLong_AsLong(value);if(PyErr_Occurred())return NULL;if(n<1 || n>64)return error_result("Option must be between 1 and 64");
+        Buffer *b=editor_buffer(active);
+        if(b->id!=buffer_id)return error_result("Active buffer changed while converting option value");
         if(!strcmp(name,"tab_width")){b->tab_width=(int)n;b->column_cache.valid=b->seek_cache.valid=false;}else b->indent_width=(int)n;
     }else if(!strcmp(name,"auto_indent") || !strcmp(name,"indent_tabs_mode") || !strcmp(name,"line_numbers") || !strcmp(name,"highlight") || !strcmp(name,"read_only")) {
         int enabled=PyObject_IsTrue(value);if(enabled<0)return NULL;
+        Buffer *b=editor_buffer(active);
+        if(strcmp(name,"line_numbers") && strcmp(name,"highlight") && b->id!=buffer_id)
+            return error_result("Active buffer changed while converting option value");
         if(!strcmp(name,"auto_indent"))b->auto_indent=enabled!=0;
         else if(!strcmp(name,"indent_tabs_mode"))b->indent_tabs_mode=enabled!=0;
         else if(!strcmp(name,"line_numbers"))active->show_line_numbers=enabled!=0;
@@ -203,26 +211,31 @@ bool plugins_command(Editor *e,const char *name,const char *argument,long count)
     if(!e->python_enabled)return false;PyObject *func=PyDict_GetItemString((PyObject *)e->python_commands,name);if(!func)return false;
     PyObject *api=PyDict_GetItemString((PyObject *)e->python_globals,"api");
     if(!api){editor_message(e,"Python API is unavailable");return false;}
+    /* Attribute access can run custom Python and replace either dictionary
+       entry. Own both references before the first such callback. */
+    Py_INCREF(func);Py_INCREF(api);
     PyObject *old_count=PyObject_GetAttrString(api,"argument_count"),*old_argument=PyObject_GetAttrString(api,"argument");
     PyObject *n=PyLong_FromLong(count),*arg=argument?PyUnicode_FromString(argument):Py_NewRef(Py_None);
     PyObject *result=NULL;
     if(old_count && old_argument && n && arg && PyObject_SetAttrString(api,"argument_count",n)==0 && PyObject_SetAttrString(api,"argument",arg)==0){
-        Py_INCREF(func);result=PyObject_CallFunctionObjArgs(func,api,NULL);Py_DECREF(func);
+        result=PyObject_CallFunctionObjArgs(func,api,NULL);
     }
     Py_XDECREF(n);Py_XDECREF(arg);
     bool ok=result!=NULL;if(!ok)report_exception(e,name);Py_XDECREF(result);
     if(old_count && PyObject_SetAttrString(api,"argument_count",old_count)<0){report_exception(e,name);ok=false;}
     if(old_argument && PyObject_SetAttrString(api,"argument",old_argument)<0){report_exception(e,name);ok=false;}
-    Py_XDECREF(old_count);Py_XDECREF(old_argument);return ok;
+    Py_XDECREF(old_count);Py_XDECREF(old_argument);Py_DECREF(func);Py_DECREF(api);return ok;
 }
 static bool event(Editor *e,const char *name,bool strict) {
     if(!e->python_enabled || in_hook)return true;
     PyObject *list=PyDict_GetItemString((PyObject *)e->python_hooks,name);if(!list)return true;
     /* A copied list permits hooks to register further hooks safely. */
     PyObject *copy=PySequence_List(list);if(!copy){report_exception(e,name);return !strict;}
-    PyObject *api=PyDict_GetItemString((PyObject *)e->python_globals,"api");in_hook=true;bool ok=true;
+    PyObject *api=PyDict_GetItemString((PyObject *)e->python_globals,"api");
+    if(!api){Py_DECREF(copy);editor_message(e,"Python API is unavailable");return !strict;}
+    Py_INCREF(api);in_hook=true;bool ok=true;
     for(Py_ssize_t i=0;i<PyList_GET_SIZE(copy);i++){PyObject *r=PyObject_CallFunctionObjArgs(PyList_GET_ITEM(copy,i),api,NULL);if(!r){report_exception(e,name);ok=false;if(strict)break;}else Py_DECREF(r);}
-    in_hook=false;Py_DECREF(copy);return ok || !strict;
+    in_hook=false;Py_DECREF(api);Py_DECREF(copy);return ok || !strict;
 }
 void plugins_event(Editor *e,const char *name){event(e,name,false);}
 bool plugins_before_save(Editor *e){return event(e,"before_save",true);}

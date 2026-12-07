@@ -1,0 +1,39 @@
+name: Native safety checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        configuration: [release, sanitized]
+    env:
+      CPYMACS_RECOVERY: "0"
+      ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build pkg-config python3-dev libjson-c-dev libssl-dev
+      - name: Configure release
+        if: matrix.configuration == 'release'
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPython3_EXECUTABLE=/usr/bin/python3
+      - name: Configure memory and undefined-behavior checks
+        if: matrix.configuration == 'sanitized'
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCPYMACS_SANITIZERS=ON -DCMAKE_C_FLAGS=-fno-pie -DCMAKE_EXE_LINKER_FLAGS=-no-pie -DPython3_EXECUTABLE=/usr/bin/python3
+      - name: Build
+        run: cmake --build build -j 2
+      - name: Run regression, Unicode, storage and terminal tests
+        run: ctest --test-dir build --output-on-failure -j 2

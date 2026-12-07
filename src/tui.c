@@ -354,8 +354,10 @@ typedef struct {
     size_t start, length, capacity;
     char *paste_text;
     size_t paste_length, paste_capacity, paste_encoded;
+    unsigned char paste_tail[3];
+    size_t paste_tail_length;
     bool paste, capture, paste_rejected, discard_sequence;
-    unsigned char control_string;
+    unsigned char control_string, control_utf8_left;
     int64_t escape_since;
     int escape_timeout;
 } Input;
@@ -410,6 +412,18 @@ static size_t character_length(const unsigned char *s,size_t n,bool *invalid) {
     return n<need?0:need;
 }
 static bool append_paste(Input *input,const unsigned char *s,size_t n) {
+    /* Track the consumed bytes even after rejecting a payload. A later raw
+       C1 closer must still be distinguished from a UTF-8 continuation byte,
+       without retaining the oversized or allocation-failed paste itself. */
+    if(n>=sizeof input->paste_tail) {
+        memcpy(input->paste_tail,s+n-sizeof input->paste_tail,sizeof input->paste_tail);
+        input->paste_tail_length=sizeof input->paste_tail;
+    } else if(n) {
+        size_t keep=input->paste_tail_length;
+        if(keep>sizeof input->paste_tail-n)keep=sizeof input->paste_tail-n;
+        memmove(input->paste_tail,input->paste_tail+input->paste_tail_length-keep,keep);
+        memcpy(input->paste_tail+keep,s,n);input->paste_tail_length=keep+n;
+    }
     if(input->paste_rejected)return true;
     size_t encoded=0;
     /* json-c uses two-byte escapes for ordinary line endings and tabs. The
@@ -430,6 +444,23 @@ static bool append_paste(Input *input,const unsigned char *s,size_t n) {
     memcpy(input->paste_text+input->paste_length,s,n);input->paste_length+=n;
     input->paste_text[input->paste_length]=0;return true;
 }
+/* A raw C1 paste terminator must not match the continuation byte of literal
+ * UTF-8 clipboard text (for example U+009B followed by "201~"). The previous
+ * bytes may already be in paste_tail when a read divided the code point. */
+static bool paste_c1_boundary(const Input *input,const unsigned char *s,size_t at) {
+    for(size_t back=1;back<=3;back++) {
+        unsigned char c;
+        if(at>=back)c=s[at-back];
+        else {
+            if(back-at>input->paste_tail_length)return true;
+            c=input->paste_tail[input->paste_tail_length-(back-at)];
+        }
+        if(c>=0x80 && c<0xc0)continue;
+        size_t width=c>=0xc2 && c<=0xdf?2:c>=0xe0 && c<=0xef?3:c>=0xf0 && c<=0xf4?4:1;
+        return back>=width;
+    }
+    return true;
+}
 static void finish_paste(Input *input,InputEvent *event,bool cancel) {
     input->paste=input->capture=false;event->paste_end=true;
     if(cancel){event->type=EVENT_NOTICE;event->notice="Paste cancelled";}
@@ -441,7 +472,7 @@ static void finish_paste(Input *input,InputEvent *event,bool cancel) {
         event->type=EVENT_REQUEST;event->request=request_new("terminal_paste");
         json_object_object_add(event->request,"text",json_object_new_string_len(input->paste_text?input->paste_text:"",(int)input->paste_length));
     }
-    input->paste_length=input->paste_encoded=0;input->paste_rejected=false;
+    input->paste_length=input->paste_encoded=input->paste_tail_length=0;input->paste_rejected=false;
 }
 /* Literal capture is explicit: a fast typist and an unbracketed paste can send
  * identical bytes, so timing heuristics cannot safely distinguish them. F8
@@ -695,10 +726,17 @@ static bool next_event(Input *input,InputEvent *event) {
                immediate recovery from an unterminated response. */
             size_t take=0;
             while(take<n) {
+                unsigned char c=s[take];
+                if(c>=0x80 && c<0xc0 && input->control_utf8_left){input->control_utf8_left--;take++;continue;}
+                input->control_utf8_left=0;
+                if(c>=0xc2 && c<=0xf4) {
+                    input->control_utf8_left=(unsigned char)(c<0xe0?1:c<0xf0?2:3);take++;continue;
+                }
                 if(s[take]==27) {
                     if(take+1==n)break;
                     if(s[take+1]=='\\'){take+=2;input->control_string=0;break;}
                 }
+                if(s[take]==0x9c){take++;input->control_string=0;break;}
                 if(s[take]==7 && input->control_string==']'){
                     take++;input->control_string=0;break;
                 }
@@ -722,10 +760,17 @@ static bool next_event(Input *input,InputEvent *event) {
         }
         if(input->paste) {
             const unsigned char *end=memmem(s,n,"\033[201~",6);
+            const unsigned char *end8=NULL,*candidate=s;size_t remaining=n;
+            while((end8=memmem(candidate,remaining,"\233201~",5))!=NULL) {
+                if(paste_c1_boundary(input,s,(size_t)(end8-s)))break;
+                candidate=end8+1;remaining=n-(size_t)(candidate-s);
+            }
+            size_t end_width=6;
+            if(end8 && (!end || end8<end)){end=end8;end_width=5;}
             size_t take=end?(size_t)(end-s):n>5?n-5:0;
             if(!take && !end)return false;
             if(!append_paste(input,s,take)){input->paste_rejected=true;}
-            consume(input,take+(end?6:0));
+            consume(input,take+(end?end_width:0));
             if(!end)continue;
             input->paste=false;
             if(input->capture)continue;
@@ -738,13 +783,24 @@ static bool next_event(Input *input,InputEvent *event) {
             continue;
         }
         event->type=EVENT_KEY;
-        if(s[0]==27) {
-            if(n==1) {
+        /* C1 controls can arrive as raw 8-bit terminal protocol bytes. They
+           are not UTF-8 text, and dropping just their introducer would insert
+           the report's printable suffix. Decode them at byte boundaries only:
+           the two-byte UTF-8 spellings of U+0080..U+009F remain text/control
+           input and must never cause neighboring printable text to be lost. */
+        if(s[0]==0x90 || s[0]==0x98 || s[0]==0x9d || s[0]==0x9e || s[0]==0x9f) {
+            input->control_string=(unsigned char)(s[0]-0x40);input->control_utf8_left=0;consume(input,1);continue;
+        }
+        if(s[0]==0x9c){consume(input,1);continue;}
+        bool csi8=s[0]==0x9b,ss3_8=s[0]==0x8f;
+        if(s[0]==27 || csi8 || ss3_8) {
+            size_t prefix=csi8 || ss3_8?1:2;
+            if(n==1 && prefix==2) {
                 int64_t now=milliseconds();if(!input->escape_since)input->escape_since=now;
                 if(now-input->escape_since<input->escape_timeout)return false;
                 consume(input,1);strcpy(event->key,"ESC");return true;
             }
-            int string_prefix=terminal_string_prefix(s,n);
+            int string_prefix=prefix==2?terminal_string_prefix(s,n):0;
             if(string_prefix) {
                 /* Retain isolated Meta bindings. Once payload follows a
                    string introducer, it belongs to that terminal response. */
@@ -752,31 +808,31 @@ static bool next_event(Input *input,InputEvent *event) {
                     if(n>2){input->escape_since=0;return false;}
                     int64_t now=milliseconds();if(!input->escape_since)input->escape_since=now;
                     if(now-input->escape_since<input->escape_timeout)return false;
-                } else {input->control_string=s[1];consume(input,2);continue;}
+                } else {input->control_string=s[1];input->control_utf8_left=0;consume(input,2);continue;}
             }
-            if(s[1]=='[' || s[1]=='O') {
+            if(csi8 || ss3_8 || s[1]=='[' || s[1]=='O') {
                 /* A lone ESC is ambiguous only until its introducer arrives.
                    Leaving that expired timer active makes poll spin at 100%
                    CPU while a slow SSH packet finishes the sequence. */
                 input->escape_since=0;
-                size_t end=2;
-                if(n>2 && s[1]=='[' && s[2]=='[')end++;
+                bool csi=csi8 || (prefix==2 && s[1]=='[');
+                size_t end=prefix;
+                if(n>prefix && csi && s[prefix]=='[')end++;
                 while(end<n && end<CPYMACS_INPUT_SEQUENCE_MAX && s[end]>=0x20 && s[end]<0x40)end++;
                 if(end==n)return false;
-                if(end==CPYMACS_INPUT_SEQUENCE_MAX){consume(input,end);input->discard_sequence=true;strcpy(event->key,"<unknown>");return true;}
-                if(s[end]<0x40 || s[end]>0x7e){consume(input,end);strcpy(event->key,"<unknown>");return true;}
-                if(s[1]=='[' && s[2]=='M' && end==2) {
-                    if(n<6)return false;
-                    if(s[3]<32 || s[4]<33 || s[5]<33){consume(input,6);strcpy(event->key,"<unknown>");return true;}
-                    event->type=EVENT_MOUSE;event->button=(unsigned)s[3]-32;
-                    event->x=(int)s[4]-33;event->y=(int)s[5]-33;
-                    event->release=(event->button&3)==3;consume(input,6);return true;
+                if(end==CPYMACS_INPUT_SEQUENCE_MAX){consume(input,end);input->discard_sequence=true;event->type=EVENT_NOTICE;event->notice="Overlong terminal sequence discarded";return true;}
+                if(s[end]<0x40 || s[end]>0x7e){consume(input,end);event->type=EVENT_NOTICE;event->notice="Malformed terminal sequence discarded";return true;}
+                if(csi && s[prefix]=='M' && end==prefix) {
+                    if(n<prefix+4)return false;
+                    if(s[prefix+1]<32 || s[prefix+2]<33 || s[prefix+3]<33){consume(input,prefix+4);event->type=EVENT_NOTICE;event->notice="Malformed terminal mouse report discarded";return true;}
+                    event->type=EVENT_MOUSE;event->button=(unsigned)s[prefix+1]-32;
+                    event->x=(int)s[prefix+2]-33;event->y=(int)s[prefix+3]-33;
+                    event->release=(event->button&3)==3;consume(input,prefix+4);return true;
                 }
-                bool csi=s[1]=='[';
-                char seq[CPYMACS_INPUT_SEQUENCE_MAX+1];size_t length=end-1;memcpy(seq,s+2,length);seq[length]=0;consume(input,end+1);
+                char seq[CPYMACS_INPUT_SEQUENCE_MAX+1];size_t length=end-prefix+1;memcpy(seq,s+prefix,length);seq[length]=0;consume(input,end+1);
                 if(csi && (!strcmp(seq,"200~") || !strcmp(seq,"19~"))) {
                     input->capture=!strcmp(seq,"19~");input->paste=!input->capture;
-                    input->paste_length=input->paste_encoded=0;input->paste_rejected=false;
+                    input->paste_length=input->paste_encoded=input->paste_tail_length=0;input->paste_rejected=false;
                     event->type=EVENT_PASTE_START;event->paste_manual=input->capture;return true;
                 }
                 if(csi && seq[0]=='<') {
@@ -795,8 +851,14 @@ static bool next_event(Input *input,InputEvent *event) {
                 if(!extended)sequence_key(seq,event->key);
                 if(event->type==EVENT_KEY && !strcmp(event->key,"<f8>")) {
                     input->capture=true;input->paste=false;
-                    input->paste_length=input->paste_encoded=0;input->paste_rejected=false;
+                    input->paste_length=input->paste_encoded=input->paste_tail_length=0;input->paste_rejected=false;
                     event->type=EVENT_PASTE_START;event->paste_manual=true;
+                }
+                /* A report with no supported key mapping is not a key press.
+                   Sending a synthetic <unknown> would cancel a pending C-x
+                   and insert the user's following o/0/1 as ordinary text. */
+                if(event->type==EVENT_KEY && !strcmp(event->key,"<unknown>")) {
+                    event->type=EVENT_NOTICE;event->notice="Unsupported terminal sequence ignored";
                 }
                 return true;
             }

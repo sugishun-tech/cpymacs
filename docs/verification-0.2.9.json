@@ -1,0 +1,146 @@
+{
+  "version": "0.2.9",
+  "input_version": "0.2.8",
+  "date": "2026-12-07",
+  "status": "passed_with_documented_environment_skips",
+  "environment": {
+    "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+    "compiler": "cc (Debian 14.2.0-19) 14.2.0",
+    "python": "3.12.16",
+    "json_c": "0.18",
+    "openssl": "3.5.9",
+    "release": "CMake Release, -O3, NDEBUG, LTO",
+    "sanitized": "Debug, AddressSanitizer and UndefinedBehaviorSanitizer, -fno-pie/-no-pie",
+    "sanitizer_environment": {
+      "ASAN_OPTIONS": "detect_leaks=0:abort_on_error=1",
+      "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1"
+    }
+  },
+  "baseline_ctest": {
+    "suites_passed": 21,
+    "suites_failed": 0
+  },
+  "suites": {
+    "release": {
+      "ctest_suites_passed": 25,
+      "ctest_suites_failed": 0,
+      "python_test_cases": 439,
+      "python_cases_passed": 434,
+      "python_cases_skipped": 5,
+      "wall_seconds": 24.92,
+      "log": "test-logs/0.2.9-release-details.txt"
+    },
+    "sanitized": {
+      "ctest_suites_passed": 25,
+      "ctest_suites_failed": 0,
+      "python_test_cases": 439,
+      "python_cases_passed": 434,
+      "python_cases_skipped": 5,
+      "wall_seconds": 26.49,
+      "log": "test-logs/0.2.9-sanitized-details.txt"
+    }
+  },
+  "environment_skips_per_configuration": [
+    {
+      "tests": 2,
+      "scope": "storage_safety POSIX ACL",
+      "reason": "filesystem returns ENOTSUP for system.posix_acl_default; tests included, not verified here"
+    },
+    {
+      "tests": 3,
+      "scope": "integration server and terminal_colors connected clients",
+      "reason": "environment forbids AF_UNIX socket bind; socketpair/framing tests executed"
+    }
+  ],
+  "unicode": {
+    "non_nul_unicode_scalars": 1112063,
+    "tested_transports": [
+      "literal UTF-8 JSON",
+      "escaped JSON including surrogate pairs"
+    ],
+    "assertion": "exact expected UTF-8 bytes; not only syntactic acceptance",
+    "policy": "Unicode 17.0.0, 4353 flagged codepoints in 48 ranges"
+  },
+  "native_checks": {
+    "randomized_utf8_cr_lf_edits": 60000,
+    "text_property_checks": 660000,
+    "large_buffer_edits": 6000,
+    "contiguous_inserts": 50000,
+    "lexer_state_comparisons": 101592,
+    "independent_editor_history_operations_added": 2500
+  },
+  "focused_suites": {
+    "terminal_input": 50,
+    "python_api": 23,
+    "editing_regressions": 15,
+    "text_safety": 18,
+    "safety_cli": 19,
+    "storage_safety": {
+      "cases": 19,
+      "passed": 17,
+      "skipped": 2
+    },
+    "recovery": 18
+  },
+  "relocated_installation": {
+    "version": "0.2.9",
+    "prefix_moved_after_install": true,
+    "checks_passed": 11,
+    "checks": [
+      {
+        "check": "relocated version",
+        "passed": true
+      },
+      {
+        "check": "relocated Python module",
+        "passed": true
+      },
+      {
+        "check": "supplementary Unicode and BOM CRLF roundtrip",
+        "passed": true
+      },
+      {
+        "check": "original backup",
+        "passed": true
+      },
+      {
+        "check": "save rejected without touching disk",
+        "passed": true
+      },
+      {
+        "check": "explicit approval retains exact bytes",
+        "passed": true
+      },
+      {
+        "check": "clean EOF with Python loaded",
+        "passed": true
+      },
+      {
+        "check": "installed recovery tool validates checkpoint",
+        "passed": true
+      },
+      {
+        "check": "installed recovery tool preserves exact draft",
+        "passed": true
+      },
+      {
+        "check": "recovery does not replace original",
+        "passed": true
+      },
+      {
+        "check": "installed standalone checker finds risk",
+        "passed": true
+      }
+    ],
+    "runtime": "embedded Python 3.12 remains installed; this validates relocation, not a standalone binary distribution"
+  },
+  "limitations": [
+    "No direct PuTTY/Windows hardware or real SSH network testing",
+    "No test of arbitrary power-loss/storage failure",
+    "Uncooperative external writers can still race an existing-file final check/rename",
+    "Recovery is throttled at operation boundaries, not an always-running 30-second timer",
+    "LeakSanitizer disabled because of execution environment; ASan/UBSan otherwise enabled",
+    "GitHub Actions workflow included but not remotely run"
+  ],
+  "performance": "performance-0.2.9.json"
+}

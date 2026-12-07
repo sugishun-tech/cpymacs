@@ -1,11 +1,15 @@
 #include "editor.h"
+#include "recovery.h"
 #include "transport.h"
+#include "safety.h"
 #include <stdlib.h>
 #include <string.h>
 #include <limits.h>
 
 static bool field_type(json_object *req,const char *name,enum json_type type,bool required) {
-    json_object *value=json_field(req,name);return value?json_object_is_type(value,type):!required;
+    json_object *value=NULL;
+    if(!json_object_object_get_ex(req,name,&value))return !required;
+    return value && json_object_is_type(value,type);
 }
 static json_object *failure(const char *message) {
     json_object *r=json_object_new_object();json_object_object_add(r,"ok",json_object_new_boolean(false));json_set_string(r,"error",message);return r;
@@ -17,7 +21,7 @@ static bool safe_strings(json_object *value) {
     if(json_object_is_type(value,json_type_array)) {
         for(size_t i=0;i<json_object_array_length(value);i++)if(!safe_strings(json_object_array_get_idx(value,i)))return false;
     } else if(json_object_is_type(value,json_type_object)) {
-        json_object_object_foreach(value,key,child){(void)key;if(!safe_strings(child))return false;}
+        json_object_object_foreach(value,key,child){if(!utf8_valid(key,strlen(key)) || !safe_strings(child))return false;}
     }
     return true;
 }
@@ -93,6 +97,9 @@ json_object *editor_request(Editor *e,json_object *req) {
        !strcmp(op,"point"))e->last_kind=0;
     if(!strcmp(op,"poll")) {
         if(!field_type(req,"since",json_type_int,true))return failure("poll requires an integer since token");
+        /* Idle connected clients can trigger a due checkpoint via poll; the
+         * local frontend still needs another request after 30 seconds. */
+        editor_recovery_tick(e,false);
         if((uint64_t)json_int(req,"since",-1)==editor_state_id(e,rows,cols)){
             json_object *r=json_object_new_object();json_object_object_add(r,"ok",json_object_new_boolean(true));
             json_object_object_add(r,"unchanged",json_object_new_boolean(true));json_object *id=json_field(req,"id");if(id)json_object_object_add(r,"id",json_object_get(id));return r;
@@ -164,6 +171,7 @@ json_object *editor_request(Editor *e,json_object *req) {
         } else b->mark_active=false;
         b->selection_origin=CP_SELECTION_MOUSE;b->point=at;b->goal_valid=false;
     }else if(!strcmp(op,"commands"))result=editor_command_names(e);
+    else if(!strcmp(op,"safety_check"))result=editor_safety_report(editor_buffer(e));
     else if(!strcmp(op,"selection")) {
         Buffer *b=editor_buffer(e);if(!b->mark_active)result=json_object_new_string("");else{size_t a=b->point<b->mark?b->point:b->mark,z=b->point>b->mark?b->point:b->mark;if(z-a>2u*1024u*1024u)return failure("Selection exceeds 2 MiB");char *s=text_slice(&b->text,a,z-a);result=json_object_new_string_len(s,(int)(z-a));free(s);}
     }else if(!strcmp(op,"kill_ring")) {
@@ -215,5 +223,8 @@ json_object *editor_request(Editor *e,json_object *req) {
     else return failure("Unknown operation");
     json_object *response=json_object_new_object();json_object_object_add(response,"ok",json_object_new_boolean(ok));if(!ok)json_set_string(response,"error",e->message);
     json_object *id=json_field(req,"id");if(id)json_object_object_add(response,"id",json_object_get(id));if(result)json_object_object_add(response,"result",result);
+    /* Recovery warnings are reflected in this response's snapshot and its
+     * matching state_id, never patched into an already-hashed view. */
+    if(!editor_recovery_tick(e,false))json_set_string(response,"recovery_warning",e->message);
     if(!jbool(req,"no_snapshot",false))json_object_object_add(response,"state",editor_snapshot(e,rows,cols));return response;
 }

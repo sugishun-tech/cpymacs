@@ -1,0 +1,13 @@
+[1/13] Building C object CMakeFiles/cpymacs_core.dir/src/recovery.c.o
+[2/13] Linking C static library libcpymacs_core.a
+[3/13] Linking C executable test_syntax_state
+[4/13] Linking C executable bench_backend
+[5/13] Linking C executable bench_open
+[6/13] Linking C executable test_backend
+[7/13] Linking C executable cpymacs
+[8/13] Linking C executable bench_search_syntax
+[9/13] Linking C executable bench_motion
+[10/13] Linking C executable bench_viewport
+[11/13] Linking C executable bench_syntax_words
+[12/13] Linking C executable bench_indent
+[13/13] Linking C executable bench_keys

@@ -10,3 +10,7 @@
 /core
 *.zip
 *.tar.gz
+
+.cpymacs-backups/
+
+*.cpr

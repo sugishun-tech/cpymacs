@@ -889,7 +889,7 @@ api.bind_key("C-c r", "redefine-macro")
         self.assertFalse(s.pane['modified'])
         s.keys('x', 'C-/')
         self.assertFalse(s.pane['modified'])
-        self.assertEqual(list(self.directory.glob('.cpymacs-*')), [])
+        self.assertEqual([p for p in self.directory.glob('.cpymacs-*') if p.name != '.cpymacs-backups'], [])
 
     def test_save_hook_cannot_leave_stale_query_replace_target(self):
         config = self.config('from cpymacs import api\n'
@@ -935,7 +935,7 @@ api.bind_key("C-c r", "redefine-macro")
         s.set('new')
         s.request('save')
         self.assertEqual(target.read_text(), 'new')
-        self.assertEqual(list(self.directory.glob('.cpymacs-*')), [])
+        self.assertEqual([p for p in self.directory.glob('.cpymacs-*') if p.name != '.cpymacs-backups'], [])
 
     def test_open_fifo_is_rejected_without_blocking(self):
         target = self.directory / 'input.fifo'
@@ -979,6 +979,11 @@ api.bind_key("C-c r", "redefine-macro")
         clipboard = 'raw\r\nbare\nlone\rtrail  \t'
         s.request('yank_external', text=clipboard)
         self.assertEqual(s.text(), 'base\r\n' + clipboard)
+        # This fixture deliberately creates mixed EOLs through the raw API.
+        # Verify the guard before approving those exact bytes for this test.
+        s.request('save', expected=False)
+        s.command('safety-check')
+        s.command('safety-approve')
         s.request('save')
         self.assertEqual(target.read_bytes(), b'base\r\nraw\r\nbare\nlone\rtrail  \t')
 

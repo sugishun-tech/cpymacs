@@ -1,0 +1,7 @@
+#!/bin/sh
+# Example only: copy/link this into .git/hooks/pre-commit when intentionally
+# enabling it. The scanner and policy must remain under tools/ in this repo.
+# Existing hooks are never installed or overwritten automatically.
+set -eu
+root=$(git rev-parse --show-toplevel)
+exec python3 "$root/tools/check_text_safety.py" --staged --repo "$root"

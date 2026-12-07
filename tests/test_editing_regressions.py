@@ -2,6 +2,7 @@
 """Configuration text, indentation, and explicit line-ending conversion."""
 from pathlib import Path
 import json
+import random
 import tempfile
 import unittest
 
@@ -29,6 +30,72 @@ class EditingRegressions(unittest.TestCase):
         session = Session(*args)
         self.sessions.append(session)
         return session
+
+    def test_randomized_edits_and_undo_match_an_independent_string_model(self):
+        session = self.session("--no-python")
+        rng = random.Random(0xC0DE2026)
+        text = ""
+        history = []
+        history_pos = 0
+        samples = ("a", "日", "🙂", "é", "e\u0301", "\r\n", "\r", "\n", "\t", "\u200b")
+        for step in range(2500):
+            operation = rng.randrange(8)
+            previous = text
+            if operation < 4:
+                start = rng.randrange(len(text) + 1)
+                end = rng.randrange(start, len(text) + 1)
+                if operation == 0:
+                    end = start
+                inserted = "" if operation == 2 else "".join(rng.choices(samples, k=rng.randrange(9)))
+                session.request("replace", start=len(text[:start].encode()),
+                                end=len(text[:end].encode()), text=inserted, no_snapshot=True)
+                text = text[:start] + inserted + text[end:]
+                changed = start != end or bool(inserted)
+            elif operation == 4:
+                text = previous if step % 3 == 0 else "".join(rng.choices(samples, k=rng.randrange(20)))
+                session.request("set_text", text=text, no_snapshot=True)
+                changed = text != previous
+            elif operation == 5:
+                available = history_pos > 0
+                session.command("undo", expected=available, no_snapshot=True)
+                if available:
+                    history_pos -= 1
+                    text = history[history_pos][0]
+                changed = False
+            elif operation == 6:
+                available = history_pos < len(history)
+                session.command("redo", expected=available, no_snapshot=True)
+                if available:
+                    text = history[history_pos][1]
+                    history_pos += 1
+                changed = False
+            else:
+                encoded = text.encode()
+                interior = [i for i, value in enumerate(encoded) if value & 0xC0 == 0x80]
+                bad = rng.choice(interior) if interior else len(encoded) + 1
+                session.request("replace", start=bad, end=bad, text="unchanged", expected=False,
+                                no_snapshot=True)
+                changed = False
+            if changed:
+                history[history_pos:] = [(previous, text)]
+                history_pos += 1
+            if step % 17 == 0 or step == 2499:
+                self.assertEqual(session.text(), text, f"operation {step}")
+                session.request("snapshot")
+                point = session.pane["point"]
+                self.assertLessEqual(point, len(text.encode()))
+                text.encode()[:point].decode("utf-8")
+                self.assertEqual(session.pane["modified"], history_pos != 0)
+        # Walk every remaining branch entry in both directions. Failed edits
+        # and identical set_text calls must not consume the redo branch.
+        while history_pos:
+            history_pos -= 1
+            session.command("undo", no_snapshot=True)
+            self.assertEqual(session.text(), history[history_pos][0])
+        while history_pos < len(history):
+            session.command("redo", no_snapshot=True)
+            self.assertEqual(session.text(), history[history_pos][1])
+            history_pos += 1
 
     def test_autoindent_keeps_tabs_and_mixed_indent_on_enter_and_control_j(self):
         for ending in ("\n", "\r\n", "\r"):
@@ -70,6 +137,9 @@ class EditingRegressions(unittest.TestCase):
         session = self.session(self.directory / "config.txt")
         session.request("terminal_paste", text=payload)
         self.assertEqual(session.text(), normalize(payload))
+        session.request("save", expected=False)
+        session.command("safety-check")
+        session.command("safety-approve")
         session.request("save")
         self.assertEqual((self.directory / "config.txt").read_bytes(), normalize(payload).encode())
         session.command("undo")
@@ -86,6 +156,46 @@ class EditingRegressions(unittest.TestCase):
         session.request("terminal_paste", text="\r\n\tinserted\r")
         session.request("save")
         self.assertEqual(path.read_bytes(), original + b"\n\tinserted\n")
+
+    def test_query_replace_stops_without_restoring_stale_hook_coordinates(self):
+        for key in ("y", "!"):
+            for action, expected, point in (
+                ("editor.set_text('日')", "日", 3),
+                ("editor.run_command('undo')", "ab ab", 2),
+                ("editor.point = 1", "0123456789 ab", 1),
+            ):
+                with self.subTest(key=key, action=action):
+                    path = self.directory / "query.txt"
+                    path.write_bytes(b"ab ab")
+                    seen = self.directory / "query-hook.json"
+                    config = self.directory / "query-hook.py"
+                    config.write_text(
+                        "from cpymacs import api\nimport json\nfrom pathlib import Path\n"
+                        "calls = 0\n"
+                        "def changed(editor):\n"
+                        "    global calls\n"
+                        "    calls += 1\n"
+                        "    if calls == 1:\n"
+                        f"        Path({str(seen)!r}).write_text(json.dumps([editor.get_text(), editor.point]))\n"
+                        f"        {action}\n"
+                        "api.on('text_changed', changed)\n"
+                    )
+                    session = self.session("--config", config, path)
+                    session.command("query-replace")
+                    session.request("insert", text="ab")
+                    session.keys("RET")
+                    session.request("insert", text="0123456789")
+                    session.keys("RET")
+                    session.keys(key, expected=False)
+                    self.assertEqual(json.loads(seen.read_text()), ["0123456789 ab", 10])
+                    self.assertEqual(session.text(), expected)
+                    self.assertEqual(session.pane["point"], point)
+                    self.assertEqual(session.state["prompt"], "")
+                    self.assertIn("hook changed", session.state["message"])
+                    # A following edit must start from the hook's valid point.
+                    session.keys("x")
+                    encoded = expected.encode()
+                    self.assertEqual(session.text().encode(), encoded[:point] + b"x" + encoded[point:])
 
     def test_line_ending_conversion_undo_redo_and_future_enter(self):
         for source_ending in ("\n", "\r\n", "\r"):

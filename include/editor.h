@@ -53,6 +53,10 @@ typedef struct {
     ColumnCache column_cache, seek_cache;
     struct stat disk_stat;
     bool disk_known;
+    unsigned char disk_digest[32];
+    bool disk_digest_known;
+    void *safety;
+    bool safety_baseline_failed;
 } Buffer;
 typedef struct {
     int buffer;
@@ -126,6 +130,7 @@ typedef struct Editor {
     char **macro_keys;
     size_t macro_len, macro_cap;
     bool macro_recording, macro_playing;
+    void *recovery;
 } Editor;
 Buffer *editor_buffer(Editor *e);
 Buffer *editor_new_buffer(Editor *e,const char *name);

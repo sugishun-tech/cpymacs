@@ -53,6 +53,42 @@ class PythonAPITests(unittest.TestCase):
         self.assertTrue(pane["readonly"])
         self.assertEqual(pane["gutter"], 8)
 
+    def test_option_conversion_cannot_write_to_a_closed_or_replaced_buffer(self):
+        self.check_config('''
+            for option, initial, requested in (
+                ("tab_width", 4, 7), ("indent_width", 4, 7),
+                ("auto_indent", False, True), ("indent_tabs_mode", False, True),
+                ("read_only", False, True),
+            ):
+                for close in (False, True):
+                    api.run_command("switch-to-buffer", "conversion-victim")
+                    api.set_option(option, initial)
+                    def alter_buffer():
+                        if close:
+                            api.run_command("kill-buffer", "conversion-victim")
+                        api.run_command("switch-to-buffer", "conversion-replacement")
+                    class ChangingValue:
+                        def __index__(self):
+                            alter_buffer()
+                            return requested
+                        def __bool__(self):
+                            alter_buffer()
+                            return requested
+                    try:
+                        api.set_option(option, ChangingValue())
+                    except RuntimeError as exc:
+                        assert "buffer changed" in str(exc), str(exc)
+                    else:
+                        raise AssertionError("conversion must not redirect an option write")
+                    assert api.get_option(option) == initial, (option, api.buffer)
+                    if not close:
+                        api.run_command("switch-to-buffer", "conversion-victim")
+                        assert api.get_option(option) == initial
+                        api.run_command("kill-buffer", "conversion-victim")
+                    api.run_command("switch-to-buffer", "*scratch*")
+                    api.run_command("kill-buffer", "conversion-replacement")
+        ''')
+
     def test_option_getter_reads_every_supported_scope(self):
         self.check_config('''
             values = {"tab_width": 7, "indent_width": 3, "indent_tabs_mode": True, "auto_indent": True,
@@ -110,6 +146,52 @@ class PythonAPITests(unittest.TestCase):
             api.add_command("outer-test", outer)
             api.run_command("outer-test", "outer", 7)
             assert (api.argument_count, api.argument) == (1, None)
+        ''')
+
+    def test_command_callbacks_keep_objects_alive_across_attribute_reentry(self):
+        self.check_config('''
+            original_api = api
+            calls = []
+            original_api.add_command("owned-command", lambda editor: calls.append("original"))
+            class ReentrantAPI:
+                argument = None
+                @property
+                def argument_count(self):
+                    original_api.add_command("owned-command", lambda editor: calls.append("replacement"))
+                    globals()["api"] = original_api
+                    return 1
+                @argument_count.setter
+                def argument_count(self, value):
+                    pass
+                def __del__(self):
+                    calls.append("released")
+            api = ReentrantAPI()
+            original_api.run_command("owned-command")
+            assert calls == ["original", "released"], calls
+            original_api.run_command("owned-command")
+            assert calls == ["original", "released", "replacement"], calls
+        ''')
+
+    def test_hook_callbacks_keep_the_same_api_alive_for_the_entire_event(self):
+        self.check_config('''
+            original_api = api
+            calls = []
+            class TemporaryAPI:
+                def __del__(self):
+                    calls.append("released")
+            def first(editor):
+                assert isinstance(editor, TemporaryAPI)
+                calls.append("first")
+                globals()["api"] = original_api
+            def second(editor):
+                assert isinstance(editor, TemporaryAPI)
+                calls.append("second")
+            original_api.on("text_changed", first)
+            original_api.on("text_changed", second)
+            api = TemporaryAPI()
+            original_api.insert("kept")
+            assert calls == ["first", "second", "released"], calls
+            assert original_api.get_text() == "kept"
         ''')
 
     def test_python_point_resets_vertical_motion_goal(self):
