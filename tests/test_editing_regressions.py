@@ -134,7 +134,7 @@ class EditingRegressions(unittest.TestCase):
         # No stripping of trailing spaces, NBSP, combining marks, or Unicode
         # separators: these are data, not terminal newline encodings.
         payload = "\r\n\t日e\u0301\u00a0 = 3  \r\r\t\f\v\u2028\u2029tail\t "
-        session = self.session(self.directory / "config.txt")
+        session = self.session("--safety", self.directory / "config.txt")
         session.request("terminal_paste", text=payload)
         self.assertEqual(session.text(), normalize(payload))
         session.request("save", expected=False)

@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Compare existing Release binaries before/after integrity protections.
 
+This two-way helper selects safety mode in the revised candidate. To compare
+the previous 0.2.9 with both current modes, use compare_modes_release.py.
+
 No build or installation is performed. Each executable is copied to a private
 location before measurement so later relinking cannot invalidate a run.
 
@@ -197,7 +200,7 @@ def recovery_edit(binary: Path, environment: dict[str, str], size: int,
     path = directory / "source.txt"
     fixture(path, size)
     recovery = directory / "recovery"
-    environment = dict(environment, CPYMACS_RECOVERY="1" if enabled else "0",
+    environment = dict(environment, CPYMACS_MODE="safety", CPYMACS_RECOVERY="1" if enabled else "0",
                        CPYMACS_RECOVERY_DIR=str(recovery))
     first = Session.frame("replace", start=0, end=1, text="A")
     second = Session.frame("replace", start=0, end=1, text="B")
@@ -262,7 +265,7 @@ def main():
     }
     with tempfile.TemporaryDirectory(prefix="cpymacs-safety-compare-") as temporary:
         root = Path(temporary)
-        environment = dict(os.environ, CPYMACS_RECOVERY="0", LC_ALL="C.UTF-8")
+        environment = dict(os.environ, CPYMACS_MODE="safety", CPYMACS_RECOVERY="0", LC_ALL="C.UTF-8")
         environment["XDG_STATE_HOME"] = str(root / "state")
         environment["CPYMACS_RECOVERY_DIR"] = str(root / "recovery-disabled")
         executables = {}

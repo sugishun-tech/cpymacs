@@ -974,7 +974,7 @@ api.bind_key("C-c r", "redefine-macro")
     def test_crlf_file_paste_never_writes_double_cr(self):
         target = self.directory / 'dos.py'
         target.write_bytes(b'base\r\n')
-        s = self.session(target)
+        s = self.session('--safety', target)
         s.request('point', byte=6)
         clipboard = 'raw\r\nbare\nlone\rtrail  \t'
         s.request('yank_external', text=clipboard)

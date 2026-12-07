@@ -107,6 +107,21 @@ static void every_unicode_scalar_roundtrips(void) {
     free(raw);free(escaped);free(expected);json_tokener_free(tok);editor_destroy(&e);
 }
 
+static void unescaped_controls_are_rejected(void) {
+    Editor e;editor_init(&e);json_tokener *tok=request_parser();
+    const char *prefix="{\"op\":\"insert\",\"text\":\"wrong\",\"id\":\"";
+    const char *suffix="bbbbbbbbbbbbbbbb\",\"no_snapshot\":true}";
+    char request[256];size_t start=strlen(prefix);
+    for(unsigned offset=0;offset<16;offset++)for(unsigned control=0;control<32;control++) {
+        memcpy(request,prefix,start);memset(request+start,'a',offset);
+        request[start+offset]=(char)control;memcpy(request+start+offset+1,suffix,strlen(suffix));
+        size_t length=start+offset+1+strlen(suffix);
+        json_object *r=parse_request(&e,tok,request,length);
+        CHECK(!jbool(r,"ok",true));json_object_put(r);
+    }
+    CHECK(!text_size(&editor_buffer(&e)->text));json_tokener_free(tok);editor_destroy(&e);
+}
+
 static void frame_boundaries(void) {
     Editor e;editor_init(&e);json_tokener *tok=request_parser();Peer p={.fd=-1};
     const char *request="{\"op\":\"get_text\",\"no_snapshot\":true}";
@@ -160,7 +175,7 @@ static void half_closed_client_gets_response(void) {
 
 int main(void) {
     setlocale(LC_ALL,"C.UTF-8");signal(SIGPIPE,SIG_IGN);
-    parser_recovery();every_unicode_scalar_roundtrips();frame_boundaries();pipeline_stops_at_quit();half_closed_client_gets_response();
+    parser_recovery();every_unicode_scalar_roundtrips();unescaped_controls_are_rejected();frame_boundaries();pipeline_stops_at_quit();half_closed_client_gets_response();
     puts("PASS: all Unicode scalars in raw/escaped JSON, strict parser recovery, maximum frames, pipelined quit and half-close reply draining");
     return 0;
 }

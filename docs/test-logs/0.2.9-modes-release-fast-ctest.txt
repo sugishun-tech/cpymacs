@@ -1,0 +1,29 @@
+ 1/27 Test #20: safety_cli .......................   Passed    3.07 sec
+ 2/27 Test #26: integration ......................   Passed    4.25 sec
+ 3/27 Test #22: editing_regressions ..............   Passed    2.03 sec
+ 4/27 Test #23: indentation ......................   Passed    1.60 sec
+ 5/27 Test  #8: window_layout ....................   Passed    1.58 sec
+ 6/27 Test #25: exit_prompts .....................   Passed    1.42 sec
+ 7/27 Test  #4: render_protocol ..................   Passed    1.33 sec
+ 8/27 Test #10: python_api .......................   Passed    0.93 sec
+ 9/27 Test #19: text_safety ......................   Passed    0.71 sec
+10/27 Test #13: text_properties ..................   Passed    0.67 sec
+11/27 Test #24: mode_settings ....................   Passed    0.50 sec
+12/27 Test #18: storage_safety ...................   Passed    0.59 sec
+13/27 Test #21: recovery .........................   Passed    0.52 sec
+14/27 Test #11: frontends ........................   Passed    0.42 sec
+15/27 Test  #6: core_regressions .................   Passed    0.29 sec
+16/27 Test  #7: view_randomized ..................   Passed    0.30 sec
+17/27 Test  #5: search_ui ........................   Passed    0.21 sec
+18/27 Test #14: backend_framing ..................   Passed    0.13 sec
+19/27 Test #16: syntax_state .....................   Passed    0.19 sec
+20/27 Test  #9: emacs_window_reference ...........   Passed    0.14 sec
+21/27 Test #27: documentation ....................   Passed    0.05 sec
+22/27 Test #17: storage_regressions ..............   Passed    0.09 sec
+23/27 Test  #1: terminal_palette .................   Passed    0.06 sec
+24/27 Test #12: execution_modes ..................   Passed    0.27 sec
+25/27 Test #15: json_protocol ....................   Passed    0.29 sec
+26/27 Test  #2: terminal_colors ..................   Passed   18.32 sec
+27/27 Test  #3: terminal_input ...................   Passed   24.78 sec
+100% tests passed out of 27
+Total Test time (real) =  24.78 sec

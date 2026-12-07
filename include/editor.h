@@ -119,6 +119,10 @@ typedef struct Editor {
     long prefix_value;
     uint64_t group, next_state;
     bool quit, detach, python_enabled, show_line_numbers;
+    /* Startup policy; fast is the zero-initialized default. Correctness
+       checks remain common, expensive integrity protections are opt-in. */
+    bool safety_mode;
+    unsigned char recovery_setting; /* 0=unread, 1=enabled, 2=disabled */
     int rows, cols;
     char theme[32];
     bool show_highlight;

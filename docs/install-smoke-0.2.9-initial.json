@@ -1,0 +1,52 @@
+{
+  "version": "0.2.9",
+  "prefix_moved_after_install": true,
+  "checks_passed": 11,
+  "checks": [
+    {
+      "check": "relocated version",
+      "passed": true
+    },
+    {
+      "check": "relocated Python module",
+      "passed": true
+    },
+    {
+      "check": "supplementary Unicode and BOM CRLF roundtrip",
+      "passed": true
+    },
+    {
+      "check": "original backup",
+      "passed": true
+    },
+    {
+      "check": "save rejected without touching disk",
+      "passed": true
+    },
+    {
+      "check": "explicit approval retains exact bytes",
+      "passed": true
+    },
+    {
+      "check": "clean EOF with Python loaded",
+      "passed": true
+    },
+    {
+      "check": "installed recovery tool validates checkpoint",
+      "passed": true
+    },
+    {
+      "check": "installed recovery tool preserves exact draft",
+      "passed": true
+    },
+    {
+      "check": "recovery does not replace original",
+      "passed": true
+    },
+    {
+      "check": "installed standalone checker finds risk",
+      "passed": true
+    }
+  ],
+  "runtime": "embedded Python 3.12 remains installed; this validates relocation, not a standalone binary distribution"
+}

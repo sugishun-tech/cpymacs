@@ -178,4 +178,4 @@ bracketed paste／F8捕捉／キルリングからの貼り付けには、Tab候
 
 ## 0.2.9 の安全機構
 
-保存前の特殊文字・改行検査、3世代バックアップ、未保存の回復コピーを追加した。`safety-check`、`safety-next`、`safety-approve`、`recovery-checkpoint`の操作と環境変数は [安全機構の説明](safety-ja.md) を参照。保存を止めた文字を自動で削除することはない。
+高速モードがデフォルト。`--safety`または`CPYMACS_MODE=safety`でセーフティモードを選ぶと、保存前の特殊文字・改行検査、3世代バックアップ、未保存の回復コピーが有効になる。`--fast`は環境変数より優先して高速モードを選ぶ。`safety-check`、`safety-next`、`safety-approve`、`recovery-checkpoint`の操作と環境変数は [安全機構の説明](safety-ja.md) を参照。保存を止めた文字を自動で削除することはない。

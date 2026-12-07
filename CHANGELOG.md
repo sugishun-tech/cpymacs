@@ -1,5 +1,11 @@
 # 0.2.9 — 2026-12-07
 
+- Revise 0.2.9 with fast mode as the default, opt-in `--safety`, explicit `--fast`, `CPYMACS_MODE` precedence, visible mode labels, and backend-owned policy on connect.
+- Skip automatic scans, SHA-256/readback, backups and recovery in fast mode while retaining UTF-8 validation, atomic replacement, stat conflict checks, metadata and fsync error handling.
+- Use one json-c decode after strict grammar validation for both ASCII and Unicode; avoid the throwaway parse and unnecessary UTF-8 copies. Reject non-finite decoded numbers before they can corrupt JSON responses.
+- Optimize saved-state saves and special-character navigation; remove redundant post-save SHA-256 computation without removing safety-mode byte comparison. Verify saved file length in both modes.
+- Accept a trailing slash in recovery directory settings; add startup-mode, independent JSON-oracle and mode-specific storage regressions.
+
 - Fix silent replacement of valid supplementary Unicode scalars during strict JSON transport. Verify raw and escaped JSON round-trips for every non-NUL Unicode scalar.
 - Reject malformed UTF-16 escapes, NUL keys/values and overflowing JSON integer values before dispatch; keep the ASCII command path to one parse.
 - Consume raw C1 terminal control sequences without leaking their payload into document text; preserve UTF-8 continuation bytes and fragmented paste framing.

@@ -33,8 +33,14 @@ static uint64_t now_ms(void) {
     struct timespec now;if(clock_gettime(CLOCK_MONOTONIC,&now)!=0)return 0;
     return (uint64_t)now.tv_sec*1000+(uint64_t)now.tv_nsec/1000000;
 }
-static bool recovery_enabled(void) {
-    const char *setting=getenv("CPYMACS_RECOVERY");return !setting || strcmp(setting,"0");
+static bool recovery_enabled(Editor *e) {
+    /* Startup environment option, resolved once per Editor. The fast-mode
+       branch never calls this helper or allocates a recovery state. */
+    if(!e->recovery_setting) {
+        const char *setting=getenv("CPYMACS_RECOVERY");
+        e->recovery_setting=setting && !strcmp(setting,"0")?2:1;
+    }
+    return e->recovery_setting==1;
 }
 /* Open each component without following symlinks. Parent directories may have
  * ordinary system permissions; the final checkpoint directory is owner-only. */
@@ -62,13 +68,18 @@ static int private_directory(const char *path,bool create) {
 }
 static char *recovery_path(void) {
     const char *override=getenv("CPYMACS_RECOVERY_DIR");
-    if(override && *override)return xstrdup(override);
+    if(override && *override) {
+        char *path=xstrdup(override);size_t n=strlen(path);
+        while(n>1 && path[n-1]=='/')path[--n]=0;
+        return path;
+    }
     const char *state=getenv("XDG_STATE_HOME"),*home=getenv("HOME");
     const char *root=state && *state?state:home;
     if(!root || root[0]!='/'){errno=EINVAL;return NULL;}
     const char *tail=state && *state?"/cpymacs/recovery":"/.local/state/cpymacs/recovery";
-    size_t n=strlen(root),suffix=strlen(tail);while(n>1 && root[n-1]=='/')n--;
-    char *path=xmalloc(n+suffix+1);memcpy(path,root,n);memcpy(path+n,tail,suffix+1);return path;
+    size_t n=strlen(root);while(n>1 && root[n-1]=='/')n--;
+    if(n==1 && root[0]=='/')tail++;
+    size_t suffix=strlen(tail);char *path=xmalloc(n+suffix+1);memcpy(path,root,n);memcpy(path+n,tail,suffix+1);return path;
 }
 static bool initialize(Recovery *r) {
     if(!r->path)r->path=recovery_path();if(!r->path)return false;
@@ -202,7 +213,11 @@ void editor_recovery_forget(Editor *e,Buffer *b) {
     }
 }
 bool editor_recovery_tick(Editor *e,bool force) {
-    if(!recovery_enabled()) {
+    if(!e->safety_mode) {
+        if(force)editor_message(e,"Recovery checkpoints are unavailable in fast mode; restart with --safety");
+        return !force;
+    }
+    if(!recovery_enabled(e)) {
         if(force)editor_message(e,"Recovery checkpoints are disabled by CPYMACS_RECOVERY=0");return !force;
     }
     if(e->quit)return true;
@@ -239,7 +254,7 @@ void editor_recovery_destroy(Editor *e) {
     if(r->directory>=0)close(r->directory);free(r->path);free(r);e->recovery=NULL;
 }
 void editor_recovery_finish(Editor *e,bool discard) {
-    if(!recovery_enabled()){editor_recovery_destroy(e);return;}
+    if(!e->safety_mode || !recovery_enabled(e)){editor_recovery_destroy(e);return;}
     if(discard)for(size_t i=0;i<e->buffer_count;i++)editor_recovery_forget(e,e->buffers[i]);
     else if(!editor_recovery_tick(e,true))fprintf(stderr,"cpymacs: %s\n",e->message);
     editor_recovery_destroy(e);

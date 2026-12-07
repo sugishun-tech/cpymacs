@@ -23,7 +23,7 @@ uint64_t editor_state_id(const Editor *e,int rows,int cols) {
         const WindowNode *n=&e->layout.nodes[i];
         HASH(n->pane);HASH(n->parent);HASH(n->first);HASH(n->next);HASH(n->weight);HASH(n->right);
     }
-    HASH(e->kill_generation);HASH(e->show_line_numbers);HASH(e->show_highlight);
+    HASH(e->kill_generation);HASH(e->show_line_numbers);HASH(e->show_highlight);HASH(e->safety_mode);
     HASH(e->colors);HASH(e->quit);HASH(e->detach);HASH(e->input_point);
     STRING(e->message);STRING(e->prompt);STRING(e->prompt_command);STRING(e->input);STRING(e->key_prefix);STRING(e->theme);
     HASH(e->search_buffer);HASH(e->search_has_match);HASH(e->search_match_start);HASH(e->search_match_end);
@@ -212,6 +212,7 @@ json_object *editor_snapshot(Editor *e,int rows,int cols) {
     json_set_int(out,"input_face",isearch && e->search_failed?CP_FACE_ERROR:CP_FACE_DEFAULT);
     json_set_string(out,"prefix",e->key_prefix);json_object_object_add(out,"quit",json_object_new_boolean(e->quit));json_object_object_add(out,"detach",json_object_new_boolean(e->detach));
     json_set_string(out,"theme",e->theme);
+    json_set_string(out,"execution_mode",e->safety_mode?"safety":"fast");
     for(int i=0;i<CP_COLOR_COUNT;i++)json_object_array_add(colors,json_object_new_int64((int64_t)e->colors[i]));json_object_object_add(out,"colors",colors);
     Buffer *current=editor_buffer(e);e->panes[e->active_pane].point=current->point;
     SearchPaint search;prepare_search(e,&search);
@@ -263,7 +264,7 @@ json_object *editor_snapshot(Editor *e,int rows,int cols) {
             else json_object_array_add(lines,visible_line(e,b,physical,p->left,textcols,point,&search));
         }
         size_t name_len=strlen(b->name);if(name_len>120)name_len=120;name_len=utf8_complete_prefix(b->name,name_len);
-        char mode[512];snprintf(mode,sizeof mode,"%s %s %.*s  %zu:%zu  %s  %s",b->readonly?"%%-":b->state!=b->saved_state?"**":"--",index==e->active_pane?">":" ",(int)name_len,b->name,row+1,column,b->mode,b->crlf?"CRLF":b->cr_only?"CR":"LF");json_set_string(pane,"modeline",mode);
+        char mode[512];snprintf(mode,sizeof mode,"%s %s [%s] %.*s  %zu:%zu  %s  %s",b->readonly?"%%-":b->state!=b->saved_state?"**":"--",index==e->active_pane?">":" ",e->safety_mode?"SAFETY":"FAST",(int)name_len,b->name,row+1,column,b->mode,b->crlf?"CRLF":b->cr_only?"CR":"LF");json_set_string(pane,"modeline",mode);
         json_object_object_add(pane,"lines",lines);json_object_array_add(panes,pane);
     }
     json_object_object_add(out,"panes",panes);json_set_int(out,"state_id",(int64_t)editor_state_id(e,rows,cols));return out;

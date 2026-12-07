@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Build and run the native terminal editor on GNU/Linux."><title>Getting started | cpymacs</title><link rel="stylesheet" href="style.css"></head>
 <body><a class="skip" href="#content">Skip to content</a><header><a class="brand" href="index.html">cpymacs</a><span class="version">0.2.9 / experimental</span><p>C editing engine. Python customization. Terminal frontend.</p></header>
 <div class="layout"><nav aria-label="Documentation"><a href="index.html">Overview</a><a href="getting-started.html" aria-current="page">Getting started</a><a href="terminal-colors.html">Terminal colours</a><a href="architecture.html">Architecture</a><a href="commands.html">Commands</a><a href="api.html">Python API</a><a href="plugins.html">Plugins and modes</a><a href="migration.html">Emacs configuration port</a><a href="protocol.html">Client protocol</a><a href="compatibility.html">Compatibility</a><a href="performance.html">Performance</a><a href="verification.html">Verification</a><a href="safety.html">Safety</a></nav><main id="content"><h1>Getting started</h1>
-<h2>Dependencies and build</h2><p>Requirements: a C11 compiler, CMake 3.18+, CPython 3.10+ with embedding development files, and json-c 0.15+. On Debian or Ubuntu:</p>
+<h2>Dependencies and build</h2><p>Requirements: a C11 compiler, CMake 3.18+, CPython 3.10+ with embedding development files, json-c 0.15+, and OpenSSL libcrypto development files. On Debian or Ubuntu:</p>
 <pre><code class="language-sh">sudo apt-get update
 sudo apt-get install build-essential cmake ninja-build pkg-config python3-dev libjson-c-dev libssl-dev
 
@@ -12,22 +12,32 @@ ctest --test-dir build --output-on-failure
 cmake --install build --prefix "$HOME/.local"</code></pre>
 <p>Select matching Python interpreter and development files. A virtual environment may otherwise select an unintended embedding library.</p>
 <h2>Run</h2><pre><code class="language-sh">~/.local/bin/cpymacs file.py
+~/.local/bin/cpymacs --safety file.py
 ~/.local/bin/cpymacs --config examples/dotemacs.py page.html.j2
 ~/.local/bin/cpymacs --no-python
 ~/.local/bin/cpymacs --batch</code></pre>
 <p>The default always uses the current terminal, including when display-server environment variables are set. Standard input and output must both be terminals. <code>--batch</code> and <code>--backend</code> select the JSON Lines interface. <code>--no-python</code> disables plugin execution at runtime; the binary still links the Python embedding library.</p>
 <p>The old frontend-selection options have been removed. A positional file named <code>nox</code> opens normally. Use <code>--</code> before filenames beginning with a hyphen.</p>
+<h2>Fast and safety modes</h2>
+<p><strong>Fast is the default.</strong> It keeps UTF-8/NUL validation, raw file-byte preservation, atomic saves, metadata conflict checks and fsync, while omitting automatic suspicious-text scans, disk-content hashing, saved-byte readback, backup copies and recovery checkpoints. The modeline shows <code>[FAST]</code>.</p>
+<p>Use <code>--safety</code> to enable automatic save guards for newly introduced suspicious characters or mixed line endings, verified backups of up to three previous on-disk versions, content verification and recovery checkpoints. The modeline shows <code>[SAFETY]</code>. These protections add work when opening, saving or checkpointing files; see <a href="safety.html">Safety</a> for their scope and <a href="performance-0.2.9.json">the performance report</a> for measurements.</p>
+<pre><code class="language-sh">cpymacs --safety file.py
+CPYMACS_MODE=safety cpymacs file.py
+CPYMACS_MODE=safety cpymacs --fast file.py</code></pre>
+<p><code>CPYMACS_MODE=fast|safety</code> selects the startup default; unset or empty means fast. A mode flag overrides the environment. Combining <code>--fast</code> and <code>--safety</code> is an error. Mode belongs to the backend and stays fixed for its session.</p>
+<p><code>M-x safety-check</code> and <code>M-x safety-next</code> work in either mode. Fast mode has no recorded baseline, so all findings are unreviewed and saving remains unguarded. In safety mode, inspect the current revision, use <code>M-x safety-approve</code> only if its flagged bytes are intentional, then save. Fast mode rejects approval and manual recovery commands.</p>
+<p>Safety-mode recovery runs at request boundaries, throttled to 30 seconds after the first dirty checkpoint; it is not an idle timer. <code>CPYMACS_RECOVERY=0</code> disables it. <code>CPYMACS_RECOVERY=1</code> does not enable recovery in fast mode. Check the <a href="safety.html">recovery limits</a> before depending on checkpoints.</p>
 <h2>Keys and configuration</h2><p>Use <code>C-x C-f</code> to open, <code>C-x C-s</code> to save, <code>C-g</code> to cancel and <code>C-x C-c</code> to quit. <code>M-x</code> accepts command names and TAB completes them. Alt is encoded as ESC followed by a key. User configuration loads from <code>$XDG_CONFIG_HOME/cpymacs/init.py</code>, falling back to <code>~/.config/cpymacs/init.py</code>.</p>
 <h2>Pasting configuration text</h2><p>Use the terminal’s ordinary paste action with bracketed paste enabled. cpymacs preserves indentation, tabs, spaces and blank lines while decoding terminal CR/LF/CRLF to the destination’s line-ending convention: LF by default, or the pure CRLF/CR convention of an existing file. Paste never adds a final newline.</p><p>For a terminal without bracketed paste, press <code>F8</code>, paste, then <code>F8</code> again. <code>C-g</code> cancels manual capture; invalid, oversized or stale captures do not partially modify the document. A resize cancels the capture. No typing-speed detection is used.</p><p>For an existing configuration with unwanted CR line separators, run <code>M-x set-line-ending RET lf RET</code>, inspect the text, and save with <code>C-x C-s</code>. One undo restores the conversion and prior EOL setting. This explicit command leaves final-newline presence and indentation unchanged.</p><p>Native terminal selection copies screen text: tabs may become spaces, a displayed gutter may be included, and clipped columns are absent. The editor’s internal clipboard and keyboard kill ring copy stored text exactly. See <a href="terminal-colors.html">terminal clipboard details</a>.</p>
 <h2>Persistent sessions</h2><pre><code class="language-sh">mkdir -p "$HOME/.cache/cpymacs"
 chmod 700 "$HOME/.cache/cpymacs"
 
 # Keep the server running in its own terminal.
-cpymacs --server "$HOME/.cache/cpymacs/editor.sock" --config examples/dotemacs.py example.py
+cpymacs --safety --server "$HOME/.cache/cpymacs/editor.sock" --config examples/dotemacs.py example.py
 
 # Attach from another terminal.
 cpymacs --connect "$HOME/.cache/cpymacs/editor.sock"</code></pre>
-<p><code>M-x detach-client</code> closes the current frontend. <code>C-x C-c</code> quits the shared editor. Clients share point, minibuffer, buffers and layout. Configure the server when starting it; connection mode rejects configuration options. <code>--server</code> cannot be combined with <code>--batch</code> or <code>--backend</code>.</p>
+<p><code>M-x detach-client</code> closes the current frontend. <code>C-x C-c</code> quits the shared editor. Clients share point, minibuffer, buffers and layout. The example starts a safety-mode backend; omit <code>--safety</code> to use the startup default. Configure the server and choose its mode when starting it. <code>--connect</code> rejects configuration and mode flags; the connecting client's <code>CPYMACS_MODE</code> does not change the existing backend. <code>--server</code> cannot be combined with <code>--batch</code> or <code>--backend</code>.</p>
 <h2>PATH and relocation</h2><pre><code class="language-sh">export PATH="$HOME/.local/bin:$PATH"
 cpymacs file.py</code></pre>
 <p>Add the export to your shell startup file to retain it in new sessions. Installed Python modules live under <code>share/cpymacs/python</code>, examples under <code>share/cpymacs/examples</code>, and documentation under <code>share/doc/cpymacs</code>. Moving the complete installation prefix preserves executable-relative module discovery. <code>CPYMACS_PYTHON_DIR</code> overrides discovery.</p>

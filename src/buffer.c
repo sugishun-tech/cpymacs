@@ -259,8 +259,9 @@ static bool copy_digest(int source,int destination,unsigned char digest[32]) {
  * corruption, missing BOMs, partial writes and extra trailing bytes all fail. */
 static bool verify_text_file(int fd,Buffer *b,unsigned char digest[32]) {
     if(lseek(fd,0,SEEK_SET)<0)return false;
-    EVP_MD_CTX *ctx=EVP_MD_CTX_new();if(!ctx){errno=ENOMEM;return false;}
-    bool ok=EVP_DigestInit_ex(ctx,EVP_sha256(),NULL)==1;int error=ok?0:EIO;
+    EVP_MD_CTX *ctx=digest?EVP_MD_CTX_new():NULL;
+    if(digest && !ctx){errno=ENOMEM;return false;}
+    bool ok=!ctx || EVP_DigestInit_ex(ctx,EVP_sha256(),NULL)==1;int error=ok?0:EIO;
     char actual[65536],wanted[65536];size_t at=0,size=text_size(&b->text),prefix=b->bom?3:0;
     if(size>SIZE_MAX-prefix){ok=false;error=EFBIG;}
     size_t total=size+prefix;
@@ -274,10 +275,10 @@ static bool verify_text_file(int fd,Buffer *b,unsigned char digest[32]) {
         size_t bom_bytes=at<prefix?prefix-at:0;if(bom_bytes>n)bom_bytes=n;
         if(bom_bytes)memcpy(wanted,"\xef\xbb\xbf"+at,bom_bytes);
         if(n>bom_bytes)text_copy(&b->text,at+bom_bytes-prefix,n-bom_bytes,wanted+bom_bytes);
-        if(memcmp(actual,wanted,n) || EVP_DigestUpdate(ctx,actual,n)!=1){ok=false;error=EIO;break;}
+        if(memcmp(actual,wanted,n) || (ctx && EVP_DigestUpdate(ctx,actual,n)!=1)){ok=false;error=EIO;break;}
         at+=n;
     }
-    if(ok && EVP_DigestFinal_ex(ctx,digest,NULL)!=1){ok=false;error=EIO;}
+    if(ok && ctx && EVP_DigestFinal_ex(ctx,digest,NULL)!=1){ok=false;error=EIO;}
     EVP_MD_CTX_free(ctx);if(!ok)errno=error;return ok;
 }
 /* Descriptor-relative O_EXCL creation pins all transaction files to the same
@@ -450,7 +451,7 @@ bool editor_open(Editor *e,const char *path) {
         if(!failed && (!source_unchanged(fd,&st) || lstat(p,&current)!=0 || !same_file_state(&st,&current))) {
             read_error=EBUSY;failed=true;
         }
-        if(!failed && !digest_bytes(s,n,digest)){read_error=errno;failed=true;}
+        if(!failed && e->safety_mode && !digest_bytes(s,n,digest)){read_error=errno;failed=true;}
         if(fclose(f)!=0){read_error=errno;failed=true;}
         if(failed){editor_message(e,"Read failed: %s",strerror(read_error?read_error:EIO));free(s);free(p);return false;}
         s[n]=0; known=true;
@@ -467,15 +468,15 @@ bool editor_open(Editor *e,const char *path) {
     const char *base=strrchr(p,'/'); Buffer *b=editor_new_buffer(e,base ? base+1 : p);
     if(!b) { free(s); free(p); return false; }
     text_free(&b->text); text_init_take(&b->text,s,n); b->path=p; b->bom=bom; b->crlf=crlf;b->cr_only=cr_only;
-    b->disk_known=known;b->disk_digest_known=known;
-    if(known) { b->disk_stat=st;memcpy(b->disk_digest,digest,32);b->readonly=access(p,W_OK)!=0; }
-    editor_safety_baseline(b);
+    b->disk_known=known;b->disk_digest_known=known && e->safety_mode;
+    if(known) { b->disk_stat=st;if(e->safety_mode)memcpy(b->disk_digest,digest,32);b->readonly=access(p,W_OK)!=0; }
+    if(e->safety_mode)editor_safety_baseline(b);
     editor_switch(e,b); e->panes[e->active_pane].top=e->panes[e->active_pane].left=0;
     plugins_event(e,"after_open"); editor_message(e,"%s%s",known ? "Opened " : "New file: ",p); return true;
 }
 bool editor_save(Editor *e,const char *path,bool force) {
     if(plugins_in_hook()){editor_message(e,"Cannot recursively save from an editor hook");return false;}
-    Buffer *b=editor_buffer(e);
+    Buffer *b=editor_buffer(e);bool safety=e->safety_mode;
     if(b->readonly && !force) { editor_message(e,"Buffer is read-only"); return false; }
     if(!path || !*path) path=b->path;
     if(!path || !*path) { editor_message(e,"Buffer has no file name; use C-x C-w"); return false; }
@@ -510,25 +511,37 @@ bool editor_save(Editor *e,const char *path,bool force) {
     if(exists && now.st_nlink>1) {
         editor_message(e,"Refusing atomic save of a hard-linked file; use C-x C-w to save a separate copy");goto rejected;
     }
+    if(!plugins_before_save(e) || (safety && !editor_safety_before_save(e,b)))goto rejected;
+    if(!directory_still_named(dirfd,directory)){error=errno;stage="Save directory changed";goto failed;}
+    /* Fast mode's clean save is metadata-only. A forced save after an external
+     * change must still write the buffer: "clean" does not mean the new disk
+     * version matches this buffer. Hooks run before deciding this is a no-op. */
+    bool clean=same && exists && b->state==b->saved_state;
+    if(clean && !safety && b->disk_known && same_file_state(&b->disk_stat,&now)) {
+        struct stat check;
+        if(fstatat(dirfd,base,&check,AT_SYMLINK_NOFOLLOW)!=0 || !same_file_state(&now,&check)
+           || !directory_still_named(dirfd,directory)){error=EBUSY;goto failed;}
+        b->disk_stat=now;editor_message(e,"No changes to save: %s",p);
+        close(dirfd);free(directory);free(p);return true;
+    }
     if(exists) {
+        /* The descriptor pins the metadata source even in fast mode; reading
+         * the old file contents is reserved for safety mode. */
         source=openat(dirfd,base,O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC);
-        if(source<0){error=errno;stage="Cannot read original for backup";goto failed;}
+        if(source<0){error=errno;stage="Cannot open original for metadata";goto failed;}
         if(!source_unchanged(source,&now)){error=errno;goto failed;}
     }
-    if(!plugins_before_save(e) || !editor_safety_before_save(e,b))goto rejected;
-    if(!directory_still_named(dirfd,directory)){error=errno;stage="Save directory changed";goto failed;}
-    /* A clean buffer still verifies the disk fingerprint, but need not rewrite
-     * its inode or consume a backup generation merely because C-x C-s ran. */
-    if(same && exists && b->state==b->saved_state && b->disk_digest_known) {
+    if(clean && safety && b->disk_digest_known) {
         if(!copy_digest(source,-1,old_digest) || !source_unchanged(source,&now)){error=errno;goto failed;}
         if(!memcmp(old_digest,b->disk_digest,32)) {
             struct stat check;
-            if(fstatat(dirfd,base,&check,AT_SYMLINK_NOFOLLOW)!=0 || !same_file_state(&now,&check)){error=EBUSY;goto failed;}
+            if(fstatat(dirfd,base,&check,AT_SYMLINK_NOFOLLOW)!=0 || !same_file_state(&now,&check)
+               || !directory_still_named(dirfd,directory)){error=EBUSY;goto failed;}
             b->disk_stat=now;editor_message(e,"No changes to save: %s",p);close(source);close(dirfd);free(directory);free(p);return true;
         }
         if(!force){error=EBUSY;stage="File contents changed externally";goto failed;}
     }
-    if(exists) {
+    if(safety && exists) {
         const unsigned char *expected=!force && same && b->disk_digest_known?b->disk_digest:NULL;
         if(!backup_previous(dirfd,p,source,&now,expected,old_digest)){error=errno;stage="Backup or disk-content verification";goto failed;}
     }
@@ -563,7 +576,7 @@ bool editor_save(Editor *e,const char *path,bool force) {
     if(written && !text_write(&b->text,f,false))written=false;
     if(fflush(f)!=0)written=false;
     if(!written){error=errno?errno:EIO;stage="Writing save temporary";}
-    if(written && !verify_text_file(fd,b,digest)){written=false;error=errno;stage="Saved-byte verification";}
+    if(written && safety && !verify_text_file(fd,b,digest)){written=false;error=errno;stage="Saved-byte verification";}
     if(written && exists && !preserve_metadata(source,fd,&now)){written=false;error=errno;stage="Preserving file metadata";}
     if(written && !exists) {
         if(fchmod(fd,new_mode)!=0){written=false;error=errno;stage="Setting file permissions";}
@@ -576,6 +589,18 @@ bool editor_save(Editor *e,const char *path,bool force) {
     if(written && fsync(fd)!=0){written=false;error=errno;stage="Syncing save temporary";}
     struct stat replacement;
     if(written && fstat(fd,&replacement)!=0){written=false;error=errno;stage="Checking save temporary";}
+    /* Constant-time length and access-policy checks remain common to both
+     * modes. Successful I/O calls must not install a truncated or mis-moded
+     * file merely because full readback is disabled. */
+    if(written) {
+        size_t bytes=text_size(&b->text),prefix=b->bom?3:0;
+        if(bytes>SIZE_MAX-prefix || replacement.st_size<0 || (uintmax_t)replacement.st_size!=(uintmax_t)bytes+prefix) {
+            written=false;error=EIO;stage="Saved-length verification";
+        } else if((replacement.st_mode & 07777)!=(exists?(now.st_mode & 07777):new_mode)
+                  || (exists && (replacement.st_uid!=now.st_uid || replacement.st_gid!=now.st_gid))) {
+            written=false;error=EIO;stage="Saved-permissions verification";
+        }
+    }
     if(fclose(f)!=0 && written){written=false;error=errno;stage="Closing save temporary";}fd=-1;
     if(!written)goto failed;
     /* force authorizes the version observed at entry, never an edit that raced
@@ -610,26 +635,33 @@ bool editor_save(Editor *e,const char *path,bool force) {
        || check.st_mtim.tv_nsec!=replacement.st_mtim.tv_nsec) {
         error=EBUSY;stage="Destination verification after replacement";goto failed;
     }
-    fd=openat(dirfd,base,O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC);
-    if(fd<0 || !source_unchanged(fd,&check) || !verify_text_file(fd,b,digest) || !source_unchanged(fd,&check)) {
-        error=errno;stage="Saved-byte verification after replacement";goto failed;
+    if(safety) {
+        fd=openat(dirfd,base,O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC);
+        /* Byte-for-byte comparison preserves the post-install check. Its SHA
+         * was already computed before commit; hashing these identical bytes
+         * a second time would add no additional detection. */
+        if(fd<0 || !source_unchanged(fd,&check) || !verify_text_file(fd,b,NULL) || !source_unchanged(fd,&check)) {
+            error=errno;stage="Saved-byte verification after replacement";goto failed;
+        }
+        if(close(fd)!=0){fd=-1;error=errno;stage="Closing verified destination";goto failed;}fd=-1;
     }
-    if(close(fd)!=0){fd=-1;error=errno;stage="Closing verified destination";goto failed;}fd=-1;
     {
         bool changed=!b->path || strcmp(b->path,p);
         free(b->path);b->path=p;p=NULL;free(b->name);b->name=xstrdup(base);
-        b->saved_state=b->state;b->disk_known=true;b->disk_stat=check;b->disk_digest_known=true;memcpy(b->disk_digest,digest,32);
-        editor_safety_baseline(b);editor_recovery_forget(e,b);
+        b->saved_state=b->state;b->disk_known=true;b->disk_stat=check;b->disk_digest_known=safety;
+        if(safety){memcpy(b->disk_digest,digest,32);editor_safety_baseline(b);}
+        else memset(b->disk_digest,0,sizeof b->disk_digest);
+        editor_recovery_forget(e,b);
         if(source>=0)close(source);close(dirfd);free(directory);free(new_acl);
         if(changed)plugins_event(e,"after_open");
-        plugins_event(e,"after_save");editor_message(e,"Wrote %s%s",b->path,exists?" (3 backup generations)":"");return true;
+        plugins_event(e,"after_save");editor_message(e,"Wrote %s%s",b->path,safety && exists?" (3 backup generations)":"");return true;
     }
 failed:
     if(committed) {
         /* The rename has already happened: do not lie that the old file is
          * intact or mark the buffer clean when durability is unconfirmed. */
         b->disk_known=false;b->disk_digest_known=false;b->saved_state=++e->next_state;
-        editor_message(e,"%s failed: %s; file may already contain new data; buffer remains unsaved%s",stage,strerror(error?error:EIO),exists?"; previous bytes are in .cpymacs-backups":"");
+        editor_message(e,"%s failed: %s; file may already contain new data; buffer remains unsaved%s",stage,strerror(error?error:EIO),safety && exists?"; previous bytes are in .cpymacs-backups":"");
     } else editor_message(e,"%s failed: %s; original file kept",stage,strerror(error?error:EIO));
 rejected:
     if(fd>=0)close(fd);if(*temporary)unlinkat(dirfd,temporary,0);

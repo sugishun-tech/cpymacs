@@ -23,10 +23,12 @@ class TextSafety(unittest.TestCase):
         finally:
             self.temp.cleanup()
 
-    def opened(self, data=b'', name='sample.txt', config=None):
+    def opened(self, data=b'', name='sample.txt', config=None, mode='--safety'):
         path = self.root / name
         path.write_bytes(data)
         args = ['--config', config] if config else ['--no-python']
+        if mode is not None:
+            args.insert(0, mode)
         session = Session(*args, path)
         self.sessions.append(session)
         return session, path
@@ -37,6 +39,55 @@ class TextSafety(unittest.TestCase):
     def approve(self, session):
         session.command('safety-check')
         session.command('safety-approve')
+
+    def test_fast_explicit_inspection_has_no_implicit_saved_baseline(self):
+        original = 'known\u200b\r\nspace\xa0\n'
+        session, path = self.opened(original.encode(), mode='--fast')
+        report = self.report(session)
+        self.assertFalse(report['baseline_known'])
+        self.assertFalse(report['automatic_guard'])
+        self.assertEqual(report['execution_mode'], 'fast')
+        self.assertEqual(report['unreviewed_characters'], 2)
+        session.command('safety-check')
+        self.assertIn('fast mode', session.state['message'])
+        self.assertIn('no recorded baseline', session.state['message'])
+        session.command('safety-next')
+        self.assertIn('UNREVIEWED (no baseline)', session.state['message'])
+        session.command('safety-approve', expected=False)
+        self.assertIn('fast mode', session.state['message'])
+        self.assertEqual(session.text(), original)
+        # An explicit inspection never turns on the automatic save guard or
+        # silently trusts the contents just because a fast save succeeded.
+        session.command('end-of-buffer')
+        session.request('insert', text='new\u2060\r')
+        session.request('save')
+        self.assertEqual(path.read_bytes(), (original + 'new\u2060\r').encode())
+        report = self.report(session)
+        self.assertFalse(report['baseline_known'])
+        self.assertEqual(report['unreviewed_characters'], 3)
+        self.assertFalse((self.root / '.cpymacs-backups').exists())
+
+    def test_safety_mode_reports_a_recorded_disk_baseline(self):
+        session, _ = self.opened('old\u200b\n'.encode())
+        report = self.report(session)
+        self.assertTrue(report['baseline_known'])
+        self.assertTrue(report['automatic_guard'])
+        self.assertEqual(report['execution_mode'], 'safety')
+        self.assertEqual(report['special_characters'], 1)
+        self.assertEqual(report['unreviewed_characters'], 0)
+
+    def test_next_inspection_skips_clean_lines_and_wraps_from_every_boundary(self):
+        text = '\u200bfirst\nclean\n日\xa0tail\r\n\rplain\u2060end\x1b'
+        session, _ = self.opened(text.encode(), mode='--fast')
+        dangerous = {'\u200b', '\xa0', '\u2060', '\x1b'}
+        positions = [len(text[:index].encode()) for index, char in enumerate(text) if char in dangerous]
+        for index in range(len(text) + 1):
+            point = len(text[:index].encode())
+            session.request('point', byte=point)
+            session.command('safety-next')
+            expected = next((offset for offset in positions if offset > point), positions[0])
+            self.assertEqual(session.pane['point'], expected, f'point={point}')
+        self.assertEqual(session.text(), text)
 
     def test_each_representative_special_character_blocks_save_without_changing_bytes(self):
         characters = [0x1b, 0xb, 0xc, 0x7f, 0x85, 0xa0, 0xad, 0x61c, 0x200b,

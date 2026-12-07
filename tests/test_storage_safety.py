@@ -32,6 +32,8 @@ static int file_path(int fd,char out[PATH_MAX]) {
     ssize_t n=readlink(name,out,PATH_MAX-1);if(n<0)return 0;out[n]=0;return 1;
 }
 static int fault_is(const char *name) {
+    const char *active=getenv("CPYMACS_TEST_FAULT_ACTIVE");
+    if(active && access(active,F_OK)!=0)return 0;
     const char *fault=getenv("CPYMACS_TEST_FAULT");return fault && !strcmp(fault,name);
 }
 static int primary_temp(int fd) {
@@ -62,12 +64,32 @@ int renameat(int oldfd,const char *oldname,int newfd,const char *newname) {
     }
     return result;
 }
+int linkat(int oldfd,const char *oldname,int newfd,const char *newname,int flags) {
+    static int (*real_call)(int,const char *,int,const char *,int);if(!real_call)real_call=dlsym(RTLD_NEXT,"linkat");
+    if(fault_is("create_destination_race")) {
+        int rival=openat(newfd,newname,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600);
+        if(rival>=0){write(rival,"concurrent",10);close(rival);}
+    }
+    return real_call(oldfd,oldname,newfd,newname,flags);
+}
+size_t fwrite(const void *data,size_t size,size_t count,FILE *stream) {
+    static size_t (*real_call)(const void *,size_t,size_t,FILE *);
+    if(!real_call)real_call=dlsym(RTLD_NEXT,"fwrite");
+    if(fault_is("drop_write") && primary_temp(fileno(stream)))return count;
+    return real_call(data,size,count,stream);
+}
 int fchmod(int fd,mode_t mode) {
     static int (*real_call)(int,mode_t);if(!real_call)real_call=dlsym(RTLD_NEXT,"fchmod");
-    if(fault_is("metadata") && primary_temp(fd)){errno=EPERM;return -1;}return real_call(fd,mode);
+    if(fault_is("metadata") && primary_temp(fd)){errno=EPERM;return -1;}
+    if(fault_is("ignore_metadata") && primary_temp(fd))return 0;
+    return real_call(fd,mode);
 }
 ssize_t read(int fd,void *data,size_t count) {
     static ssize_t (*real_call)(int,void *,size_t);if(!real_call)real_call=dlsym(RTLD_NEXT,"read");
+    if(fault_is("reject_file_reads")) {
+        const char *target=getenv("CPYMACS_TEST_TARGET");char path[PATH_MAX];
+        if(primary_temp(fd) || (target && file_path(fd,path) && !strcmp(target,path))){errno=EIO;return -1;}
+    }
     ssize_t n=real_call(fd,data,count);
     if(n>0 && fault_is("corrupt_temp") && primary_temp(fd))((unsigned char *)data)[0]^=1;
     return n;
@@ -136,17 +158,22 @@ class StorageSafety(unittest.TestCase):
         finally:
             self.temp.cleanup()
 
-    def session(self, path=None, *, fault=None, config=None):
+    def session(self, path=None, *, fault=None, config=None, mode='safety', fault_active=None):
         args = ['--no-python'] if config is None else ['--config', config]
+        if mode is not None:
+            args.append('--' + mode)
         if path is not None:
             args.append(path)
-        env = None
+        env = os.environ.copy()
+        env.pop('CPYMACS_MODE', None)
+        env['CPYMACS_RECOVERY'] = '0'
         if fault:
             if not self.shim.exists():
                 self.skipTest('fault injection requires a C compiler and Linux procfs')
-            env = os.environ.copy()
             env['LD_PRELOAD'] = self.preload_prefix + str(self.shim)
             env['CPYMACS_TEST_FAULT'] = fault
+            if fault_active is not None:
+                env['CPYMACS_TEST_FAULT_ACTIVE'] = str(fault_active)
             if path is not None:
                 env['CPYMACS_TEST_TARGET'] = str(path)
         session = Session(*args, env=env)
@@ -315,7 +342,7 @@ class StorageSafety(unittest.TestCase):
         self.assert_no_temporary_files()
 
     def test_failed_write_verification_sync_or_metadata_preserves_original(self):
-        for fault in ('file_sync', 'backup_sync', 'metadata', 'corrupt_temp', 'corrupt_backup'):
+        for fault in ('file_sync', 'backup_sync', 'metadata', 'ignore_metadata', 'corrupt_temp', 'corrupt_backup'):
             with self.subTest(fault=fault):
                 path = self.path(name=f'{fault}.txt')
                 old_inode = path.stat().st_ino
@@ -327,6 +354,139 @@ class StorageSafety(unittest.TestCase):
                 self.assertEqual(path.stat().st_ino, old_inode)
                 self.assertTrue(session.pane['modified'])
                 self.assertEqual(session.text(), 'new version')
+                self.assert_no_temporary_files()
+
+    def test_default_fast_mode_saves_literal_bytes_without_backups_or_approval(self):
+        original = b'\xef\xbb\xbf' + '日\r\nA\rB\n'.encode()
+        path = self.path(original)
+        # Omit both --fast and --safety: this verifies the new default itself.
+        session = self.session(path, mode=None)
+        session.keys('M->')
+        inserted = '\u200b\t  literal\r\nno-final-newline'
+        session.request('insert', text=inserted)
+        session.request('save')
+        self.assertEqual(path.read_bytes(), original + inserted.encode())
+        self.assertFalse(session.pane['modified'])
+        self.assertEqual(self.backups(), [])
+        self.assertNotIn('backup', session.state['message'])
+        self.assert_no_temporary_files()
+
+    def test_fast_save_does_not_read_original_contents_or_verify_output(self):
+        for changed in (False, True):
+            with self.subTest(changed=changed):
+                path = self.path(name=f'fast-read-{changed}.txt')
+                flag = self.directory / f'activate-read-{changed}'
+                session = self.session(path, mode='fast', fault='reject_file_reads', fault_active=flag)
+                if changed:
+                    session.set('new version')
+                previous = path.stat()
+                flag.touch()
+                session.request('save')
+                self.assertEqual(path.read_bytes(), b'new version' if changed else b'old version')
+                if not changed:
+                    self.assertEqual(path.stat().st_ino, previous.st_ino)
+                self.assertEqual(self.backups(), [])
+        # The same injection must actively fail safety-mode disk verification.
+        path = self.path(name='safety-read.txt')
+        flag = self.directory / 'activate-safety-read'
+        session = self.session(path, fault='reject_file_reads', fault_active=flag)
+        flag.touch()
+        session.request('save', expected=False)
+        self.assertEqual(path.read_bytes(), b'old version')
+
+    def test_fast_mode_ignores_unused_backup_directory(self):
+        path = self.path()
+        folder = self.directory / '.cpymacs-backups'
+        folder.write_bytes(b'not a backup directory')
+        session = self.session(path, mode='fast')
+        session.set('new version')
+        session.request('save')
+        self.assertEqual(path.read_bytes(), b'new version')
+        self.assertEqual(folder.read_bytes(), b'not a backup directory')
+
+    def test_fast_force_save_of_clean_buffer_restores_buffer_after_external_change(self):
+        path = self.path()
+        session = self.session(path, mode='fast')
+        self.assertFalse(session.pane['modified'])
+        path.write_bytes(b'external content')
+        session.request('save', expected=False)
+        session.request('save', force=True)
+        self.assertEqual(path.read_bytes(), b'old version')
+        self.assertEqual(self.backups(), [])
+
+    def test_fast_force_still_rejects_a_save_hook_race(self):
+        path = self.path()
+        config = self.directory / 'fast-race.py'
+        config.write_text('from cpymacs import api\n'
+                          'from pathlib import Path\n'
+                          f'api.on("before_save", lambda api: Path({str(path)!r}).write_text("concurrent edit"))\n')
+        session = self.session(path, mode='fast', config=config)
+        session.set('new version')
+        session.request('save', force=True, expected=False)
+        self.assertEqual(path.read_bytes(), b'concurrent edit')
+        self.assertTrue(session.pane['modified'])
+        self.assertEqual(self.backups(), [])
+
+    def test_fast_mode_keeps_utf8_hardlink_and_symlink_guards(self):
+        session = self.session(mode='fast')
+        for index, payload in enumerate((b'bad\x00data', b'\xff', b'\xc0\x80')):
+            path = self.path(payload, f'invalid-{index}')
+            session.request('open', path=str(path), expected=False)
+            self.assertEqual(path.read_bytes(), payload)
+        path = self.path()
+        alias = self.directory / 'alias'
+        os.link(path, alias)
+        linked = self.session(path, mode='fast')
+        linked.set('new version')
+        linked.request('save', force=True, expected=False)
+        self.assertEqual(alias.read_bytes(), b'old version')
+        alias.unlink()
+        path.unlink()
+        victim = self.path(b'keep victim', 'victim')
+        path.symlink_to(victim)
+        linked.request('save', force=True, expected=False)
+        self.assertEqual(victim.read_bytes(), b'keep victim')
+        self.assertTrue(path.is_symlink())
+
+    def test_fast_mode_preserves_metadata_and_atomic_save_failure_behavior(self):
+        for fault in ('file_sync', 'metadata', 'ignore_metadata', 'drop_write'):
+            with self.subTest(fault=fault):
+                path = self.path(name=f'fast-{fault}.txt')
+                path.chmod(0o640)
+                original = path.stat()
+                session = self.session(path, mode='fast', fault=fault)
+                session.set('new version')
+                response = session.request('save', expected=False)
+                self.assertIn('original file kept', response['error'])
+                self.assertEqual(path.read_bytes(), b'old version')
+                self.assertEqual(path.stat().st_ino, original.st_ino)
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o640)
+                self.assertTrue(session.pane['modified'])
+                self.assertEqual(self.backups(), [])
+                self.assert_no_temporary_files()
+
+    def test_fast_directory_sync_failure_does_not_claim_nonexistent_backup(self):
+        path = self.path()
+        session = self.session(path, mode='fast', fault='directory_sync')
+        session.set('new version')
+        response = session.request('save', expected=False)
+        self.assertIn('may already contain new data', response['error'])
+        self.assertNotIn('.cpymacs-backups', response['error'])
+        self.assertEqual(path.read_bytes(), b'new version')
+        self.assertTrue(session.pane['modified'])
+        self.assertEqual(self.backups(), [])
+
+    def test_new_file_racing_creation_is_never_overwritten_in_either_mode(self):
+        for mode in ('fast', 'safety'):
+            with self.subTest(mode=mode):
+                path = self.directory / f'new-{mode}.txt'
+                session = self.session(path, mode=mode, fault='create_destination_race')
+                session.set('editor contents')
+                response = session.request('save', expected=False)
+                self.assertIn('without overwrite', response['error'])
+                self.assertEqual(path.read_bytes(), b'concurrent')
+                self.assertEqual(session.text(), 'editor contents')
+                self.assertTrue(session.pane['modified'])
                 self.assert_no_temporary_files()
 
     def install_default_acl(self, directory):

@@ -23,7 +23,7 @@ typedef struct {
     unsigned baseline_eols;
     Scan scan;
     uint64_t revision,approved_revision,reviewed_revision;
-    bool cached,approved,reviewed;
+    bool cached,approved,reviewed,baseline_known;
 } Safety;
 typedef struct { uint32_t first,last; } CodepointRange;
 /* Generated from the pinned Unicode 17.0 UCD, shared with the independent
@@ -155,15 +155,16 @@ void editor_safety_baseline(Buffer *b) {
     free(s->baseline);s->baseline=baseline;s->baseline_length=s->scan.length;s->baseline_eols=s->scan.eols;
     s->scan.new_issues=0;s->scan.mixed_new=false;
     for(size_t i=0;i<s->scan.length;i++)s->scan.lines[i].fresh=false;
-    s->approved=s->reviewed=false;b->safety_baseline_failed=false;
+    s->approved=s->reviewed=false;s->baseline_known=true;b->safety_baseline_failed=false;
 }
 static bool report_error(Editor *e,Buffer *b,Safety *s) {
     if(!s || !s->scan.ok || b->safety_baseline_failed) {
-        editor_message(e,"Safety check could not complete; file was not written (memory/hash error)");return true;
+        editor_message(e,"Safety check could not complete (memory/hash error)");return true;
     }
     return false;
 }
 bool editor_safety_before_save(Editor *e,Buffer *b) {
+    if(!e->safety_mode)return true;
     Safety *s=checked(b);if(report_error(e,b,s))return false;
     if(!s->scan.new_issues && !s->scan.mixed_new)return true;
     if(s->approved && s->approved_revision==b->revision)return true;
@@ -176,6 +177,14 @@ bool editor_safety_before_save(Editor *e,Buffer *b) {
 bool editor_safety_check(Editor *e) {
     Buffer *b=editor_buffer(e);Safety *s=checked(b);if(report_error(e,b,s))return false;
     s->reviewed=true;s->reviewed_revision=b->revision;
+    if(!s->baseline_known) {
+        editor_message(e,"Safety inspection%s: no recorded baseline; all %zu special character(s) are unreviewed%s. %s",
+            e->safety_mode?"":" in fast mode",s->scan.issues,
+            s->scan.mixed_new?"; mixed line endings":"",
+            e->safety_mode?"safety-next inspects; safety-approve accepts this revision":
+                           "Automatic save checks are disabled; safety-next inspects");
+        return true;
+    }
     for(size_t i=0;i<s->scan.length;i++)if(s->scan.lines[i].fresh) {
         RiskLine *line=&s->scan.lines[i];
         editor_message(e,"Safety: %zu unreviewed / %zu total special character(s)%s; U+%04X %s at line %zu, byte %zu. safety-next inspects; safety-approve accepts this revision",s->scan.new_issues,s->scan.issues,s->scan.mixed_new?"; newly mixed EOLs":"",(unsigned)line->codepoint,editor_safety_reason(line->codepoint),line->line,line->first);return true;
@@ -183,6 +192,7 @@ bool editor_safety_check(Editor *e) {
     editor_message(e,"Safety: %zu existing special character(s), %zu unreviewed; %s%s",s->scan.issues,s->scan.new_issues,s->scan.mixed_new?"newly mixed line endings":"no new suspicious lines",s->scan.mixed_new?"; set-line-ending or safety-approve":"");return true;
 }
 bool editor_safety_approve(Editor *e) {
+    if(!e->safety_mode){editor_message(e,"Safety approval is unavailable in fast mode; restart with --safety to enforce save checks");return false;}
     if(plugins_in_hook()){editor_message(e,"Cannot approve safety warnings from an editor hook");return false;}
     Buffer *b=editor_buffer(e);Safety *s=checked(b);if(report_error(e,b,s))return false;
     if(!s->reviewed || s->reviewed_revision!=b->revision){editor_message(e,"Run M-x safety-check for this revision before safety-approve");return false;}
@@ -192,29 +202,43 @@ bool editor_safety_approve(Editor *e) {
 bool editor_safety_next(Editor *e) {
     Buffer *b=editor_buffer(e);Safety *s=checked(b);if(report_error(e,b,s))return false;
     if(!s->scan.length){editor_message(e,"No special characters to inspect; use safety-check for line endings");return true;}
-    size_t best=SIZE_MAX,wrap=SIZE_MAX;uint32_t best_cp=0,wrap_cp=0;bool fresh=false,wrap_fresh=false;
-    Reader r={.text=&b->text};size_t size=text_size(&b->text);
-    for(size_t i=0;i<s->scan.length;i++) {
-        RiskLine *line=&s->scan.lines[i];
-        for(size_t at=line->first;at<line->end;) {
-            const char *p=read_at(&r,at,size);size_t used;uint32_t cp=utf8_decode(p,r.end-at,&used);
-            if(editor_safety_codepoint(cp)) {
-                if(at<wrap){wrap=at;wrap_cp=cp;wrap_fresh=line->fresh;}
-                if(at>b->point && at<best){best=at;best_cp=cp;fresh=line->fresh;break;}
-            }
-            at+=used;
-        }
-        if(best!=SIZE_MAX)break;
+    /* Locate the current risky line logarithmically, then scan only the bytes
+       after point. Repeated next-inspection on a long line must not rescan all
+       earlier characters, which made walking N warnings quadratic. */
+    size_t left=0,right=s->scan.length;
+    while(left<right) {
+        size_t middle=left+(right-left)/2;
+        if(s->scan.lines[middle].end<=b->point)left=middle+1;else right=middle;
     }
-    if(best==SIZE_MAX){best=wrap;best_cp=wrap_cp;fresh=wrap_fresh;}
+    RiskLine *chosen=&s->scan.lines[0];size_t best=chosen->first;uint32_t codepoint=chosen->codepoint;
+    if(left<s->scan.length) {
+        RiskLine *line=&s->scan.lines[left];
+        if(line->first>b->point){chosen=line;best=line->first;codepoint=line->codepoint;}
+        else {
+            Reader reader={.text=&b->text};size_t size=text_size(&b->text);
+            bool found=false;
+            for(size_t at=text_next(&b->text,b->point);at<line->end;) {
+                const char *p=read_at(&reader,at,size);size_t used;
+                uint32_t cp=utf8_decode(p,reader.end-at,&used);
+                if(editor_safety_codepoint(cp)){chosen=line;best=at;codepoint=cp;found=true;break;}
+                at+=used;
+            }
+            if(!found && left+1<s->scan.length) {
+                chosen=&s->scan.lines[left+1];best=chosen->first;codepoint=chosen->codepoint;
+            }
+        }
+    }
     b->point=best;b->mark_active=false;b->goal_valid=false;
-    editor_message(e,"%s U+%04X %s at line %zu, byte %zu",fresh?"UNREVIEWED":"Existing",(unsigned)best_cp,editor_safety_reason(best_cp),text_line_of(&b->text,best)+1,best);return true;
+    editor_message(e,"%s U+%04X %s at line %zu, byte %zu",
+        !s->baseline_known?"UNREVIEWED (no baseline)":chosen->fresh?"UNREVIEWED":"Existing",
+        (unsigned)codepoint,editor_safety_reason(codepoint),chosen->line,best);return true;
 }
 json_object *editor_safety_report(Buffer *b) {
     Safety *s=checked(b);json_object *out=json_object_new_object();
     bool ok=s && s->scan.ok && !b->safety_baseline_failed;
     json_object_object_add(out,"complete",json_object_new_boolean(ok));if(!ok)return out;
     json_object_object_add(out,"revision",json_object_new_int64((int64_t)b->revision));
+    json_object_object_add(out,"baseline_known",json_object_new_boolean(s->baseline_known));
     json_object_object_add(out,"special_characters",json_object_new_int64((int64_t)s->scan.issues));
     json_object_object_add(out,"unreviewed_characters",json_object_new_int64((int64_t)s->scan.new_issues));
     json_object_object_add(out,"mixed_endings_new",json_object_new_boolean(s->scan.mixed_new));

@@ -3,7 +3,9 @@
 #include "editor.h"
 
 /* An immutable baseline of reviewed lines. Ordinary typing does not scan the
- * document; checks are cached by revision and run only on explicit check/save. */
+ * document; checks are cached by revision and run only on explicit check/save.
+ * Automatic baselines/guards belong to safety mode. Explicit fast-mode checks
+ * may have no baseline: every risky line remains unreviewed in that case. */
 void editor_safety_baseline(Buffer *b);
 void editor_safety_destroy(Buffer *b);
 bool editor_safety_before_save(Editor *e,Buffer *b);

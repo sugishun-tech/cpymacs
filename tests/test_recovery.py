@@ -92,11 +92,14 @@ class RecoveryTests(unittest.TestCase):
         finally:
             self.temp.cleanup()
 
-    def session(self, path=None, **settings):
+    def session(self, path=None, mode='--safety', **settings):
         env = os.environ.copy()
+        env.pop('CPYMACS_MODE', None)
         env.update(CPYMACS_RECOVERY='1', CPYMACS_RECOVERY_DIR=str(self.recovery))
         env.update(settings)
         args = ['--no-python']
+        if mode is not None:
+            args.insert(0, mode)
         if path is not None:
             args.append(path)
         session = Session(*args, env=env)
@@ -123,6 +126,28 @@ class RecoveryTests(unittest.TestCase):
         completed = subprocess.run([sys.executable, str(RECOVER), *map(str, args)], capture_output=True, text=True, timeout=10)
         self.assertEqual(completed.returncode, code, completed.stderr)
         return completed
+
+    def test_fast_mode_has_no_checkpoint_side_effects_even_with_recovery_enabled(self):
+        for mode in (None, '--fast'):
+            with self.subTest(mode=mode):
+                session = self.session(mode=mode, CPYMACS_RECOVERY='1')
+                session.set('unsaved fast-mode draft')
+                self.assertEqual(session.state['execution_mode'], 'fast')
+                for _ in range(3):
+                    response = session.request('snapshot')
+                    self.assertNotIn('recovery_warning', response)
+                response = session.command('recovery-checkpoint', expected=False)
+                self.assertIn('fast mode', response['error'])
+                self.close(session)
+                self.assertFalse(self.recovery.parent.exists())
+
+    def test_explicit_fast_mode_overrides_safety_environment_for_recovery(self):
+        session = self.session(mode='--fast', CPYMACS_MODE='safety', CPYMACS_RECOVERY='1')
+        session.set('fast was explicitly selected')
+        self.assertEqual(session.state['execution_mode'], 'fast')
+        session.command('recovery-checkpoint', expected=False)
+        self.close(session)
+        self.assertFalse(self.recovery.exists())
 
     def test_first_dirty_change_is_checkpointed_privately_without_touching_original(self):
         path = self.directory / 'file.py'
@@ -279,9 +304,17 @@ class RecoveryTests(unittest.TestCase):
     def test_disabled_recovery_creates_no_files(self):
         session = self.session(CPYMACS_RECOVERY='0')
         session.set('do not checkpoint')
-        session.command('recovery-checkpoint', expected=False)
+        response = session.command('recovery-checkpoint', expected=False)
+        self.assertIn('CPYMACS_RECOVERY=0', response['error'])
         self.close(session)
         self.assertFalse(self.recovery.exists())
+
+    def test_recovery_directory_accepts_trailing_slashes_without_following_links(self):
+        session = self.session(CPYMACS_RECOVERY_DIR=str(self.recovery) + '///')
+        session.set('draft with a normalized directory spelling')
+        self.assertEqual(len(self.checkpoints()), 1)
+        self.assertEqual(self.payload(self.checkpoints()[0])[1], b'draft with a normalized directory spelling')
+        self.assertEqual(stat.S_IMODE(self.recovery.stat().st_mode), 0o700)
 
     def test_untrusted_directory_is_refused_and_warning_state_id_is_current(self):
         self.recovery.mkdir(parents=True, mode=0o755)

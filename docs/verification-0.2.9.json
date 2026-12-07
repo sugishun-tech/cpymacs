@@ -21,23 +21,45 @@
     "suites_failed": 0
   },
   "suites": {
-    "release": {
-      "ctest_suites_passed": 25,
+    "release_fast": {
+      "ctest_suites_passed": 27,
       "ctest_suites_failed": 0,
-      "python_test_cases": 439,
-      "python_cases_passed": 434,
+      "python_test_cases": 466,
+      "python_cases_passed": 461,
       "python_cases_skipped": 5,
-      "wall_seconds": 24.92,
-      "log": "test-logs/0.2.9-release-details.txt"
+      "wall_seconds": 24.78,
+      "mode_environment": "fast",
+      "log": "test-logs/0.2.9-modes-release-fast-details.txt"
     },
-    "sanitized": {
-      "ctest_suites_passed": 25,
+    "release_safety": {
+      "ctest_suites_passed": 27,
       "ctest_suites_failed": 0,
-      "python_test_cases": 439,
-      "python_cases_passed": 434,
+      "python_test_cases": 466,
+      "python_cases_passed": 461,
       "python_cases_skipped": 5,
-      "wall_seconds": 26.49,
-      "log": "test-logs/0.2.9-sanitized-details.txt"
+      "wall_seconds": 24.42,
+      "mode_environment": "safety",
+      "log": "test-logs/0.2.9-modes-release-safety-details.txt"
+    },
+    "sanitized_fast": {
+      "ctest_suites_passed": 27,
+      "ctest_suites_failed": 0,
+      "python_test_cases": 466,
+      "python_cases_passed": 461,
+      "python_cases_skipped": 5,
+      "wall_seconds": 26.86,
+      "mode_environment": "fast",
+      "log": "test-logs/0.2.9-modes-sanitized-fast-details.txt"
+    },
+    "sanitized_safety": {
+      "ctest_suites_passed": 27,
+      "ctest_suites_failed": 0,
+      "python_test_cases": 466,
+      "python_cases_passed": 461,
+      "python_cases_skipped": 5,
+      "wall_seconds": 26.59,
+      "mode_environment": "safety",
+      "log": "test-logs/0.2.9-modes-sanitized-safety-details.txt"
     }
   },
   "environment_skips_per_configuration": [
@@ -73,66 +95,225 @@
     "terminal_input": 50,
     "python_api": 23,
     "editing_regressions": 15,
-    "text_safety": 18,
+    "text_safety": 21,
     "safety_cli": 19,
     "storage_safety": {
-      "cases": 19,
-      "passed": 17,
+      "cases": 28,
+      "passed": 26,
       "skipped": 2
     },
-    "recovery": 18
+    "recovery": 21,
+    "execution_modes": 11,
+    "json_protocol": 1
   },
   "relocated_installation": {
     "version": "0.2.9",
+    "scenario": "fast-default-and-opt-in-safety",
+    "recorded_utc": "2026-12-07T01:14:03.719903+00:00",
     "prefix_moved_after_install": true,
-    "checks_passed": 11,
+    "stage_prefix": "/workspace/scratch/b7a4b45b89be/modes-install-stage",
+    "relocated_prefix": "/workspace/scratch/b7a4b45b89be/modes-install-relocated",
     "checks": [
       {
-        "check": "relocated version",
+        "check": "cmake installation succeeds",
         "passed": true
       },
       {
-        "check": "relocated Python module",
+        "check": "install prefix moves before any runtime verification",
         "passed": true
       },
       {
-        "check": "supplementary Unicode and BOM CRLF roundtrip",
+        "check": "relocated version without loader or Python overrides",
+        "passed": true,
+        "detail": {
+          "stdout": "cpymacs 0.2.9",
+          "stderr": ""
+        }
+      },
+      {
+        "check": "shared libraries resolve without LD_LIBRARY_PATH",
+        "passed": true,
+        "detail": [
+          "linux-vdso.so.1 (0x00007f5982337000)",
+          "\tlibpython3.12.so.1.0 => /opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/libpython3.12.so.1.0 (0x00007f5980ef6000)",
+          "\tlibjson-c.so.5 => /lib/x86_64-linux-gnu/libjson-c.so.5 (0x00007f5980ebf000)",
+          "\tlibcrypto.so.3 => /lib/x86_64-linux-gnu/libcrypto.so.3 (0x00007f5980882000)",
+          "\tlibc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x00007f598068e000)",
+          "\tlibm.so.6 => /lib/x86_64-linux-gnu/libm.so.6 (0x00007f598059c000)",
+          "\tlibpthread.so.0 => /lib/x86_64-linux-gnu/libpthread.so.0 (0x00007f5980597000)",
+          "\tlibrt.so.1 => /lib/x86_64-linux-gnu/librt.so.1 (0x00007f5980592000)",
+          "\tlibdl.so.2 => /lib/x86_64-linux-gnu/libdl.so.2 (0x00007f598058d000)",
+          "\tlibutil.so.1 => /lib/x86_64-linux-gnu/libutil.so.1 (0x00007f5980588000)",
+          "\t/lib64/ld-linux-x86-64.so.2 (0x00007f5982339000)",
+          "\tlibz.so.1 => /lib/x86_64-linux-gnu/libz.so.1 (0x00007f5980566000)",
+          "\tlibzstd.so.1 => /lib/x86_64-linux-gnu/libzstd.so.1 (0x00007f598049c000)"
+        ]
+      },
+      {
+        "check": "standalone tools have a conventional Python interpreter",
+        "passed": true,
+        "detail": "/usr/bin/python3"
+      },
+      {
+        "check": "installed recovery and checker resources exist",
         "passed": true
       },
       {
-        "check": "original backup",
+        "check": "installed default mode is fast",
         "passed": true
       },
       {
-        "check": "save rejected without touching disk",
+        "check": "Python configuration loads after prefix relocation",
         "passed": true
       },
       {
-        "check": "explicit approval retains exact bytes",
+        "check": "all app Python modules load from relocated prefix",
+        "passed": true,
+        "detail": {
+          "cpymacs": "/workspace/scratch/b7a4b45b89be/modes-install-relocated/share/cpymacs/python/cpymacs.py",
+          "modes": "/workspace/scratch/b7a4b45b89be/modes-install-relocated/share/cpymacs/python/cpymacs_plugins/modes.py",
+          "python_mode": "/workspace/scratch/b7a4b45b89be/modes-install-relocated/share/cpymacs/python/cpymacs_plugins/python_mode.py",
+          "web_modes": "/workspace/scratch/b7a4b45b89be/modes-install-relocated/share/cpymacs/python/cpymacs_plugins/web_modes.py"
+        }
+      },
+      {
+        "check": "source Python tree is absent from sys.path",
         "passed": true
       },
       {
-        "check": "clean EOF with Python loaded",
+        "check": "installed bundled Python mode activates",
         "passed": true
       },
       {
-        "check": "installed recovery tool validates checkpoint",
+        "check": "installed public Python API callback runs",
         "passed": true
       },
       {
-        "check": "installed recovery tool preserves exact draft",
+        "check": "fast preserves exact supplementary Unicode BOM and mixed EOL bytes",
+        "passed": true,
+        "detail": {
+          "bytes": 87,
+          "sha256": "314d5c58e183bb44e9fb16275cc3f00be0e047844a671a8d5b61efc187f93712"
+        }
+      },
+      {
+        "check": "fast creates no backup directory",
         "passed": true
       },
       {
-        "check": "recovery does not replace original",
+        "check": "fast creates no recovery checkpoint even on dirty EOF",
         "passed": true
       },
       {
-        "check": "installed standalone checker finds risk",
+        "check": "fast EOF never writes the unsaved draft to the original",
+        "passed": true
+      },
+      {
+        "check": "installed mode precedence safety with no flag",
+        "passed": true
+      },
+      {
+        "check": "installed mode precedence safety with ['--fast']",
+        "passed": true
+      },
+      {
+        "check": "installed mode precedence fast with ['--safety']",
+        "passed": true
+      },
+      {
+        "check": "installed mode precedence invalid with ['--fast']",
+        "passed": true
+      },
+      {
+        "check": "installed explicit safety mode activates",
+        "passed": true
+      },
+      {
+        "check": "installed safety guard blocks save without changing the original",
+        "passed": true
+      },
+      {
+        "check": "installed explicit approval retains exact reviewed bytes",
+        "passed": true
+      },
+      {
+        "check": "installed safety mode stores the original backup",
+        "passed": true
+      },
+      {
+        "check": "successful installed save cleans recovery checkpoint",
+        "passed": true
+      },
+      {
+        "check": "safety EOF preserves original and leaves one checkpoint",
+        "passed": true
+      },
+      {
+        "check": "installed recovery tool verifies checkpoint",
+        "passed": true,
+        "detail": ""
+      },
+      {
+        "check": "installed checkpoint carries correct metadata and digest",
+        "passed": true
+      },
+      {
+        "check": "installed recovery tool extracts exact latest draft",
+        "passed": true,
+        "detail": {
+          "bytes": 52,
+          "sha256": "540e9beb6c78b8280be68f81d45f766716ddc11c57c2fc73982aac7cfb138b1e",
+          "stderr": ""
+        }
+      },
+      {
+        "check": "installed recovery tool refuses the original path",
+        "passed": true
+      },
+      {
+        "check": "installed standalone checker loads its policy and detects U+200B",
+        "passed": true
+      },
+      {
+        "check": "installed standalone checker accepts clean Python syntax",
         "passed": true
       }
     ],
-    "runtime": "embedded Python 3.12 remains installed; this validates relocation, not a standalone binary distribution"
+    "runtime": "Embedded Python and shared-library dependencies remain installed; this validates prefix relocation, not a standalone binary distribution.",
+    "runtime_environment": {
+      "PATH": "/usr/local/bin:/usr/bin:/bin",
+      "removed_overrides": [],
+      "CPYMACS_PYTHON_DIR": "unset",
+      "PYTHONPATH": "unset",
+      "PYTHONHOME": "unset",
+      "LD_LIBRARY_PATH": "unset",
+      "LD_PRELOAD": "unset",
+      "user_configuration": "disabled with --no-user-config"
+    },
+    "python_provenance": {
+      "python_version": "3.12.16 (main, Oct 26 2026, 14:08:45) [Clang 23.1.3 ]",
+      "sys_prefix": "/opt/codex/runtimes/codex-primary-runtime/dependencies/python",
+      "base_prefix": "/opt/codex/runtimes/codex-primary-runtime/dependencies/python",
+      "sys_path": [
+        "/workspace/scratch/b7a4b45b89be/modes-install-relocated/bin/../share/cpymacs/python",
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python312.zip",
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12",
+        "/install/lib/python3.12/lib-dynload",
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/site-packages"
+      ],
+      "modules": {
+        "cpymacs": "/workspace/scratch/b7a4b45b89be/modes-install-relocated/share/cpymacs/python/cpymacs.py",
+        "modes": "/workspace/scratch/b7a4b45b89be/modes-install-relocated/share/cpymacs/python/cpymacs_plugins/modes.py",
+        "python_mode": "/workspace/scratch/b7a4b45b89be/modes-install-relocated/share/cpymacs/python/cpymacs_plugins/python_mode.py",
+        "web_modes": "/workspace/scratch/b7a4b45b89be/modes-install-relocated/share/cpymacs/python/cpymacs_plugins/web_modes.py"
+      }
+    },
+    "tool_python": "/usr/bin/python3",
+    "checker_unicode_version": "17.0.0",
+    "elapsed_seconds": 0.655603,
+    "checks_passed": 32,
+    "checks_failed": 0,
+    "passed": true
   },
   "limitations": [
     "No direct PuTTY/Windows hardware or real SSH network testing",
@@ -142,5 +323,52 @@
     "LeakSanitizer disabled because of execution environment; ASan/UBSan otherwise enabled",
     "GitHub Actions workflow included but not remotely run"
   ],
-  "performance": "performance-0.2.9.json"
+  "performance": "performance-0.2.9.json",
+  "revision": "fast-default/safety-opt-in",
+  "comparison_baseline": "Initial 0.2.9 with automatic protections enabled",
+  "json_protocol_oracle": {
+    "random_recursive_values": 1200,
+    "encodings": [
+      "raw UTF-8",
+      "escaped JSON"
+    ],
+    "mutations_per_value": 8,
+    "fixed_invalid_spellings": 44,
+    "frames": 12098,
+    "oracle": "Python stdlib json + scalar/no-NUL/signed-int64/finite-double policy",
+    "new_word_scanner_control_cases": 512
+  },
+  "execution_modes": {
+    "default": "fast",
+    "flags": [
+      "--fast",
+      "--safety"
+    ],
+    "environment": "CPYMACS_MODE=fast|safety",
+    "precedence": "explicit CLI wins over environment; conflicting CLI flags rejected",
+    "startup_only": true,
+    "connected_backend_owns_policy": true,
+    "fast_skips": [
+      "automatic special-character/EOL inspection",
+      "open/save SHA-256",
+      "full save readback",
+      "three-generation backup",
+      "automatic/manual recovery checkpoints"
+    ],
+    "common": [
+      "strict Unicode/JSON input correctness",
+      "atomic replacement",
+      "metadata conflict checks",
+      "permissions/xattrs",
+      "file/directory fsync",
+      "saved size validation",
+      "exclusive new-file installation"
+    ]
+  },
+  "documentation": {
+    "pages": 13,
+    "local_links": 272,
+    "status": "passed"
+  },
+  "initial_release_record": "verification-0.2.9-initial.json"
 }

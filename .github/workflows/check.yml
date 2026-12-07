@@ -35,5 +35,11 @@ jobs:
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCPYMACS_SANITIZERS=ON -DCMAKE_C_FLAGS=-fno-pie -DCMAKE_EXE_LINKER_FLAGS=-no-pie -DPython3_EXECUTABLE=/usr/bin/python3
       - name: Build
         run: cmake --build build -j 2
-      - name: Run regression, Unicode, storage and terminal tests
+      - name: Run regression, Unicode, storage and terminal tests in fast mode
+        env:
+          CPYMACS_MODE: fast
+        run: ctest --test-dir build --output-on-failure -j 2
+      - name: Run the same suite with safety mode enabled
+        env:
+          CPYMACS_MODE: safety
         run: ctest --test-dir build --output-on-failure -j 2
