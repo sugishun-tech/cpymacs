@@ -315,6 +315,18 @@ class TerminalInputTests(unittest.TestCase):
         self.write(b"\x1b[19~\x1b[19~")
         self.assertEqual(self.text(), "unchanged")
 
+    def test_bracketed_paste_survives_local_resize(self):
+        self.seed("original", point=8)
+        self.write(b"\x1b[200~one\n\t" + "日".encode()[:1])
+        until(lambda: b"Receiving paste" in self.output)
+        fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
+        until(lambda: b"\x1b[30;1H" in self.output)
+        self.write("日".encode()[1:] + b"   \x18\x13\x1b[201~")
+        self.assertEqual(self.text(), "originalone\n\t日   \x18\x13")
+        self.assertFalse((self.directory / "test.py").exists())
+        self.request("command", name="undo")
+        self.assertEqual(self.text(), "original")
+
     def test_paste_guard_cancels_after_destination_state_changes(self):
         # This exercises the frontend/backend guard even on hosts that forbid
         # AF_UNIX listening sockets. A resized state is conservatively treated

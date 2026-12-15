@@ -203,7 +203,7 @@ static bool set_line_ending(Editor *e,const char *argument) {
         size_t mark=normalized_point(original,b->mark,crlf?2:1);
         size_t pane_points[CP_MAX_PANES];
         for(int i=0;i<e->pane_count;i++)if(e->panes[i].buffer==b->id)
-            pane_points[i]=normalized_point(original,e->panes[i].point,crlf?2:1);
+            pane_points[i]=normalized_point(original,i==e->active_pane?b->point:e->panes[i].point,crlf?2:1);
         unsigned char before=b->crlf?2:b->cr_only?3:1;
         bool ok=editor_set_text_deferred(e,converted,strlen(converted));free(converted);
         if(!ok){free(original);return false;}
@@ -251,8 +251,13 @@ static bool undo(Editor *e,bool redo,long n) {
                 pane_offsets[i]=point-text_line_start(&b->text,pane_rows[i]);
             }
             editor_lex_invalidate(b,d->at);
-            text_delete(&b->text,d->at,redo?d->removed_len:d->added_len);
-            text_insert(&b->text,d->at,redo?d->added:d->removed,redo?d->added_len:d->removed_len);
+            text_exchange(&b->text,d->at,redo?d->removed_len:d->added_len,&d->inactive);
+            unsigned char selection=redo?d->after_selection:d->before_selection;
+            b->has_mark=(selection&1)!=0;
+            /* Keyboard marks stay inactive after history motion, so C-SPC
+               starts a fresh region. Restore the visible mouse selection. */
+            b->mark_active=(selection&6)==6;
+            b->selection_origin=(selection&4)?CP_SELECTION_MOUSE:CP_SELECTION_KEYBOARD;
             if(d->before_eol) {
                 for(int i=0;i<e->pane_count;i++)if(e->panes[i].buffer==b->id) {
                     size_t start=text_line_start(&b->text,pane_rows[i]),end=text_line_end(&b->text,pane_rows[i]);
@@ -266,7 +271,7 @@ static bool undo(Editor *e,bool redo,long n) {
             b->revision++;changed=true;
         } while((redo?b->history_pos<b->history_len:b->history_pos>0) && b->history[redo?b->history_pos:b->history_pos-1].group==group);
     }
-    if(changed){b->mark_active=false;plugins_event(e,"text_changed");}
+    if(changed){b->goal_valid=false;plugins_event(e,"text_changed");}
     editor_message(e,"%s",failure?failure:redo?"Redo":"Undo");return !failure;
 }
 static bool show_text(Editor *e,const char *name,const char *s) {
@@ -310,7 +315,7 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
         editor_finish_search(e,true);
         editor_close_cancel(e);
         b=editor_buffer(e);
-        prompt_clear(e); e->key_prefix[0]=0; e->prefix_set=false; b->mark_active=false; e->macro_recording=false;
+        prompt_clear(e); e->key_prefix[0]=0; e->prefix_set=e->prefix_digits=e->prefix_negative=false; b->mark_active=false; e->macro_recording=false;
         editor_message(e,"Quit"); return true;
     }
     if(CMD("set-line-ending"))return set_line_ending(e,arg);
@@ -385,7 +390,7 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
             }
         }
         size_t newline_width=b->crlf?2:1,step=indent+extra+newline_width;
-        if((size_t)count>SIZE_MAX/step){editor_message(e,"Newline insertion is too large");return false;}
+        if((size_t)count>SIZE_MAX/step || (count>1 && step*(size_t)count>64u*1024u*1024u)){editor_message(e,"Newline insertion is too large");return false;}
         size_t length=step*(size_t)count;char *s=xmalloc(length);
         if(length) {
             memcpy(s,b->crlf?"\r\n":b->cr_only?"\r":"\n",newline_width);
@@ -449,7 +454,8 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
         if(!e->kill_count) { editor_message(e,"Kill ring is empty"); return false; }
         size_t removed=0;
         if(CMD("yank-pop")) {
-            if(previous_kind!=2) { editor_message(e,"Previous command was not a yank"); return false; }
+            if(previous_kind!=2 || b->point!=e->yank_end ||
+               (b->mark_active && b->mark!=e->yank_start)) { editor_message(e,"Previous command was not a yank"); return false; }
             e->yank_index=(int)(((long)e->yank_index+count)%e->kill_count); if(e->yank_index<0) e->yank_index+=e->kill_count;
             removed=e->yank_end-e->yank_start;
         } else {
@@ -464,7 +470,7 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
         if(!editor_replace_deferred(e,e->yank_start,removed,s,length)) return false;
         b->point=e->yank_start+length;b->mark=e->yank_start;b->has_mark=true;b->selection_origin=CP_SELECTION_KEYBOARD;
         e->yank_end=b->point;e->last_kind=2;
-        if(b->history_pos){Edit *d=&b->history[b->history_pos-1];d->after_point=b->point;d->after_mark=b->mark;}
+        if(b->history_pos){Edit *d=&b->history[b->history_pos-1];d->after_point=b->point;d->after_mark=b->mark;d->after_selection=editor_selection(b);}
         if(b->revision!=revision){
             revision=b->revision;plugins_event(e,"text_changed");
             if(b->revision!=revision)e->last_kind=0;
@@ -666,6 +672,7 @@ static void complete_input(Editor *e) {
         DIR *dir=opendir(expanded);names=json_object_new_array();
         if(dir){struct dirent *entry;while((entry=readdir(dir))!=NULL){
             if(!strcmp(entry->d_name,".") || !strcmp(entry->d_name,".."))continue;
+            if(!utf8_valid(entry->d_name,strlen(entry->d_name)) || strncmp(entry->d_name,e->input+n,strlen(e->input+n)))continue;
             char path[CP_PROMPT_MAX*3],candidate[CP_PROMPT_MAX*2];struct stat st;
             snprintf(path,sizeof path,"%s/%s",expanded,entry->d_name);
             bool isdir=stat(path,&st)==0 && S_ISDIR(st.st_mode);
@@ -798,13 +805,13 @@ bool editor_key(Editor *e,const char *key) {
         /* A Python command may add/rebind keys and reallocate bindings while
            editor_command still needs its name after dispatch returns. */
         char name[100];strcpy(name,command);
-        e->key_prefix[0]=0;long count=e->prefix_set?e->prefix_value:1;if(e->prefix_negative)count=-count;bool explicit_count=e->prefix_set;e->prefix_set=e->prefix_digits=e->prefix_negative=false;return editor_command(e,name,NULL,count,explicit_count);
+        e->key_prefix[0]=0;long count=e->prefix_set?e->prefix_value:1;if(e->prefix_set && e->prefix_negative)count=-count;bool explicit_count=e->prefix_set;e->prefix_set=e->prefix_digits=e->prefix_negative=false;return editor_command(e,name,NULL,count,explicit_count);
     }
     if(is_prefix){strcpy(e->key_prefix,full);editor_message(e,"%s-",full);return true;}
     bool printable=!*e->key_prefix && (strlen(key)==1 || (unsigned char)key[0]>=128);
     e->key_prefix[0]=0;
     if(printable && utf8_valid(key,strlen(key))) {
-        long n=e->prefix_set?e->prefix_value:1;if(e->prefix_negative)n=-n;e->prefix_set=e->prefix_digits=e->prefix_negative=false;
+        long n=e->prefix_set?e->prefix_value:1;if(e->prefix_set && e->prefix_negative)n=-n;e->prefix_set=e->prefix_digits=e->prefix_negative=false;
         if(n<0 || n>100000){editor_message(e,"Invalid insertion count");return false;}
         e->group++;e->last_kind=0;e->message[0]=0;
         if(n==1)return editor_insert(e,key,key_len);

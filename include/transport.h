@@ -6,7 +6,7 @@
 #include <signal.h>
 #include <json-c/json.h>
 #define CP_MAX_FRAME (16u*1024u*1024u)
-typedef struct { int fd; pid_t child; char *input; size_t length,capacity,frame_length,start; const volatile sig_atomic_t *interrupted; } Connection;
+typedef struct { int fd; pid_t child; char *input; size_t length,capacity,frame_length,start; const volatile sig_atomic_t *interrupted; void (*idle)(void *); void *context; } Connection;
 bool connection_open(Connection *c,const char *socket_path,const char *executable,char **backend_args,int argc);
 json_object *connection_request(Connection *c,json_object *request);
 void connection_close(Connection *c);

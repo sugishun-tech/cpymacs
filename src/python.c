@@ -143,7 +143,7 @@ static PyObject *py_log(PyObject *self,PyObject *args) {
     b->diagnostic=true;
     /* Diagnostic buffers are not editing targets and do not invoke change hooks. */
     text_free(&b->text);text_init(&b->text,s,(size_t)n);b->point=0;b->mark=0;b->mark_active=b->has_mark=false;
-    for(size_t i=0;i<b->history_len;i++){free(b->history[i].added);free(b->history[i].removed);}b->history_pos=b->history_len=0;
+    editor_clear_history(b);
     b->column_cache.valid=b->seek_cache.valid=false;
     b->goal_valid=false;
     for(int i=0;i<active->pane_count;i++)if(active->panes[i].buffer==b->id)
@@ -170,11 +170,11 @@ static PyObject *PyInit__cpymacs(void){return PyModule_Create(&module);}
 static void report_exception(Editor *e,const char *context) {
     PyObject *type=NULL,*value=NULL,*tb=NULL;PyErr_Fetch(&type,&value,&tb);PyErr_NormalizeException(&type,&value,&tb);
     PyObject *s=value?PyObject_Str(value):NULL;const char *message=s?PyUnicode_AsUTF8(s):"Unknown Python error";
-    editor_message(e,"%s: %s",context,message?message:"Python error");fprintf(stderr,"cpymacs: %s\n",e->message);
+    editor_message(e,"%s: %s",context,message?message:"Python error");editor_diagnostic(e->message);
     Py_XDECREF(s);Py_XDECREF(type);Py_XDECREF(value);Py_XDECREF(tb);PyErr_Clear();
 }
 bool plugins_load(Editor *e,const char *path) {
-    if(!e->python_enabled)return false;FILE *f=fopen(path,"rb");if(!f){editor_message(e,"Cannot open configuration: %s",path);return false;}
+    if(!e->python_enabled)return false;FILE *f=fopen(path,"rb");if(!f){editor_message(e,"Cannot open configuration: %s",path);editor_diagnostic(e->message);return false;}
     PyObject *globals=(PyObject *)e->python_globals;
     PyObject *file=PyUnicode_DecodeFSDefault(path);if(file){PyDict_SetItemString(globals,"__file__",file);Py_DECREF(file);}
     PyObject *result=PyRun_FileEx(f,path,Py_file_input,globals,globals,1);
@@ -184,7 +184,15 @@ bool plugins_init(Editor *e,const char *python_dir,bool user_config) {
     active=e;if(PyImport_AppendInittab("_cpymacs",PyInit__cpymacs)<0)return false;
     PyConfig config;PyConfig_InitIsolatedConfig(&config);config.install_signal_handlers=0;
     config.site_import=1;config.user_site_directory=1;
-    PyStatus status=Py_InitializeFromConfig(&config);PyConfig_Clear(&config);
+    PyStatus status;
+#ifdef CPYMACS_INTERPRETER
+    /* Embedded Python must not discover a different stdlib from PATH. */
+    if(access(CPYMACS_INTERPRETER,X_OK)==0) {
+        status=PyConfig_SetBytesString(&config,&config.program_name,CPYMACS_INTERPRETER);
+        if(PyStatus_Exception(status)){PyConfig_Clear(&config);editor_message(e,"Cannot configure Python executable");return false;}
+    }
+#endif
+    status=Py_InitializeFromConfig(&config);PyConfig_Clear(&config);
     if(PyStatus_Exception(status)){editor_message(e,"Python initialization failed: %s",status.err_msg?status.err_msg:"");return false;}
     e->python_enabled=true;e->python_commands=PyDict_New();e->python_hooks=PyDict_New();e->python_globals=PyDict_New();
     if(!e->python_commands || !e->python_hooks || !e->python_globals)goto failed;

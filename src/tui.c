@@ -473,6 +473,9 @@ static void finish_paste(Input *input,InputEvent *event,bool cancel) {
         json_object_object_add(event->request,"text",json_object_new_string_len(input->paste_text?input->paste_text:"",(int)input->paste_length));
     }
     input->paste_length=input->paste_encoded=input->paste_tail_length=0;input->paste_rejected=false;
+    if(input->paste_capacity>65536) {
+        free(input->paste_text);input->paste_text=NULL;input->paste_capacity=0;
+    }
 }
 /* Literal capture is explicit: a fast typist and an unbracketed paste can send
  * identical bytes, so timing heuristics cannot safely distinguish them. F8
@@ -717,7 +720,7 @@ static int terminal_string_prefix(const unsigned char *s,size_t n) {
 static bool next_event(Input *input,InputEvent *event) {
     memset(event,0,sizeof *event);
     for(;;) {
-        if(!input->length)return false;
+        if(!input->length || !input->bytes)return false;
         const unsigned char *s=input->bytes+input->start;size_t n=input->length;
         if(input->control_string) {
             /* Drain OSC/DCS/APC incrementally, without retaining an
@@ -885,7 +888,7 @@ static bool next_event(Input *input,InputEvent *event) {
 static json_object *send_request(Terminal *terminal,json_object *request) {
     json_set_int(request,"rows",terminal->rows);json_set_int(request,"cols",terminal->cols);
     json_object *response=connection_request(terminal->connection,request);json_object_put(request);
-    if(!response){terminal->failed=terminal->done=true;return NULL;}
+    if(!response){terminal->failed=!stopping;terminal->done=true;return NULL;}
     json_object *state=json_field(response,"state");
     if(state) {
         if(terminal->state)json_object_put(terminal->state);
@@ -1050,7 +1053,17 @@ static void dispatch(Terminal *terminal,InputEvent *event,json_object **keys) {
         terminal->changed=true;return;
     }
     if(event->paste_end && terminal->paste_active) {
-        if(event->request)json_set_int(event->request,"expected_state_id",terminal->paste_state);
+        if(event->request) {
+            json_set_int(event->request,"expected_state_id",terminal->paste_state);
+            /* Use the existing raw insert operation, with the very same
+               destination guard, on both private and shared backends. */
+            const char *policy=getenv("CPYMACS_PASTE_EOL");
+            if(policy && !strcmp(policy,"literal"))json_set_string(event->request,"op","insert");
+            else if(policy && *policy && strcmp(policy,"target")) {
+                json_object_put(event->request);event->request=NULL;event->type=EVENT_NOTICE;
+                event->notice="Paste cancelled: CPYMACS_PASTE_EOL must be target or literal";
+            }
+        }
         terminal->paste_active=false;
         if(terminal->editor_mouse){fputs("\033[?1002h\033[?1006h",stdout);fflush(stdout);}
         /* A short paste can start and finish before its notice was painted. */
@@ -1100,11 +1113,17 @@ int tui_run(Connection *connection,const char *color_policy,const char *cursor_p
     terminal_colors=term_colors_resolve(requested,getenv("TERM"),getenv("COLORTERM"));
     software_cursor=!cursor_policy || !strcmp(cursor_policy,"block");
     if(!isatty(STDIN_FILENO)||!isatty(STDOUT_FILENO)){fputs("cpymacs: terminal frontend needs a TTY; use --batch for JSON Lines\n",stderr);return 2;}
-    setlocale(LC_ALL,"");if(tcgetattr(STDIN_FILENO,&saved_terminal)!=0)return 1;
+    if(tcgetattr(STDIN_FILENO,&saved_terminal)!=0)return 1;
     struct termios raw=saved_terminal;cfmakeraw(&raw);raw.c_cc[VMIN]=1;raw.c_cc[VTIME]=0;
-    if(tcsetattr(STDIN_FILENO,TCSAFLUSH,&raw)!=0)return 1;
-    terminal_active=true;stopping=0;resized=1;atexit(restore);
-    signal(SIGTERM,stop);signal(SIGINT,stop);signal(SIGHUP,stop);signal(SIGWINCH,resize_terminal);
+    stopping=0;resized=1;
+    struct sigaction handler={0};handler.sa_handler=stop;sigemptyset(&handler.sa_mask);
+    if(sigaction(SIGTERM,&handler,NULL) || sigaction(SIGINT,&handler,NULL) ||
+       sigaction(SIGHUP,&handler,NULL) || sigaction(SIGQUIT,&handler,NULL))return 1;
+    handler.sa_handler=resize_terminal;
+    if(sigaction(SIGWINCH,&handler,NULL) || atexit(restore)!=0)return 1;
+    /* Preserve keystrokes that arrived while the backend was starting. */
+    if(tcsetattr(STDIN_FILENO,TCSANOW,&raw)!=0)return 1;
+    terminal_active=true;connection->interrupted=&stopping;
     fputs("\033[?1049h\033[?2004h\033[?1000l\033[?1002l\033[?1003l\033[?1006l",stdout);
     if(editor_mouse)fputs("\033[?1002h\033[?1006h",stdout);
     fputs("\033[?25l",stdout);fflush(stdout);
@@ -1123,6 +1142,11 @@ int tui_run(Connection *connection,const char *color_policy,const char *cursor_p
         if(resized || !terminal.state || rows!=terminal.rows || cols!=terminal.cols) {
             resized=0;terminal.rows=rows;terminal.cols=cols;
             terminal.menu=false;issue(&terminal,request_new("snapshot"));
+            /* A private backend cannot receive other edits while bracketed
+               input is being collected. A resize only changed the layout.
+               Keep the strict guard for manual capture and shared sessions. */
+            if(connection->child>0 && terminal.paste_active && input.paste && !input.capture && terminal.state)
+                terminal.paste_state=json_int(terminal.state,"state_id",-1);
         }
         json_object *keys=NULL;InputEvent event;unsigned processed=0;
         while(processed<256 && !terminal.done) {
@@ -1163,6 +1187,7 @@ int tui_run(Connection *connection,const char *color_policy,const char *cursor_p
             else if(p.revents&(POLLHUP|POLLERR|POLLNVAL))break;
         }
     }
+    connection->interrupted=NULL;
     restore();for(int i=0;i<200;i++)free(cache[i]);
     if(terminal.state)json_object_put(terminal.state);
     if(terminal.painted_panes)json_object_put(terminal.painted_panes);

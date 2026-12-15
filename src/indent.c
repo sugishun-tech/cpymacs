@@ -26,7 +26,8 @@ typedef struct {
     Suite *suites;
     size_t suites_len,suites_cap;
     Bracket *brackets;
-    size_t brackets_len,brackets_cap;
+    size_t brackets_len,brackets_cap,open_count[3];
+    bool too_deep;
     unsigned char quote,last;
     bool triple,escape,statement,colon,inline_body,continued;
     Statement kind,family;
@@ -158,7 +159,11 @@ static void suite_push(Parser *p,Suite suite) {
     if(p->suites_len==p->suites_cap){p->suites_cap=p->suites_cap?p->suites_cap*2:16;p->suites=xrealloc(p->suites,p->suites_cap*sizeof(*p->suites));}
     p->suites[p->suites_len++]=suite;
 }
+static unsigned bracket_kind(unsigned char c) {
+    return c=='('?0u:c=='['?1u:2u;
+}
 static void bracket_push(Parser *p,Bracket bracket) {
+    p->open_count[bracket_kind(bracket.opener)]++;
     if(p->brackets_len==p->brackets_cap){p->brackets_cap=p->brackets_cap?p->brackets_cap*2:16;p->brackets=xrealloc(p->brackets,p->brackets_cap*sizeof(*p->brackets));}
     p->brackets[p->brackets_len++]=bracket;
 }
@@ -179,6 +184,7 @@ static size_t leading(Reader *r,size_t at,size_t limit,int tab_width,size_t *col
 /* Scan one physical line, or the fragment up to LIMIT. A fragment is useful
  * for Enter: colons in strings, comments and slices cannot open a suite. */
 static size_t scan_line(Parser *p,Reader *r,size_t at,size_t limit,int indent_width,int tab_width,bool cython) {
+    if(p->too_deep)return limit;
     size_t start=at,column=0,line_indent=0;
     size_t first=leading(r,at,limit,tab_width,&line_indent);
     unsigned char initial=first<limit?peek(r,first):0;
@@ -223,10 +229,19 @@ static size_t scan_line(Parser *p,Reader *r,size_t at,size_t limit,int indent_wi
             p->escape=false;if(p->triple){at+=2;column+=2;}p->last='s';
         } else if(c=='(' || c=='[' || c=='{'){
             if(c=='(' && !p->brackets_len && p->kind==ST_CYTHON)p->kind=p->family=ST_DEF;
+            if(p->brackets_len>=4096){p->too_deep=true;return limit;}
             bracket_push(p,(Bracket){c,column,line_indent,p->statement_indent,SIZE_MAX});p->last=c;
         } else if(c==')' || c==']' || c=='}'){
             unsigned char open=c==')'?'(':c==']'?'[':'{';
-            for(size_t i=p->brackets_len;i;i--)if(p->brackets[i-1].opener==open){p->brackets_len=i-1;break;}
+            /* Ignore missing openers in O(1). Discard mismatched inner
+               openers as before. Each bracket is popped at most once. */
+            if(p->open_count[bracket_kind(open)]) {
+                unsigned char popped;
+                do {
+                    popped=p->brackets[--p->brackets_len].opener;
+                    p->open_count[bracket_kind(popped)]--;
+                } while(popped!=open);
+            }
             p->last=c;
         } else {
             if(c==':' && !p->brackets_len && compound(p->kind)){p->colon=true;p->inline_body=false;}
@@ -396,6 +411,9 @@ bool editor_indent_tab(Editor *e,long count) {
     size_t first=leading(&reader,line,reader.size,b->tab_width,&column),old_length=first-line;
     IndentCache *cache=checkpoint(b,line);
     /* Whitespace at the start of a continued string belongs to its value. */
+    if(cache->parser.too_deep) {
+        editor_message(e,"Python indentation nesting exceeds 4096");return false;
+    }
     if(cache->parser.quote){cache->cycle_valid=false;return true;}
     bool cycle=cache->cycle_valid && cache->cycle_line==line && cache->cycle_point==b->point &&
         cache->cycle_revision==b->revision && cache->cycle_group+1==e->group &&
@@ -435,7 +453,7 @@ bool editor_indent_opens_suite(Buffer *b,size_t point,size_t *header_start) {
     if(copy.brackets_len){copy.brackets=xmalloc(copy.brackets_len*sizeof(*copy.brackets));memcpy(copy.brackets,cache->parser.brackets,copy.brackets_len*sizeof(*copy.brackets));}
     Reader reader={.text=&b->text,.size=text_size(&b->text)};
     scan_line(&copy,&reader,line,point,b->indent_width,b->tab_width,!strcmp(b->mode,"cython-mode"));
-    bool opens=copy.suites_len && !copy.quote && !copy.brackets_len &&
+    bool opens=!copy.too_deep && copy.suites_len && !copy.quote && !copy.brackets_len &&
         !copy.suites[copy.suites_len-1].body_seen && copy.colon && !copy.inline_body;
     if(opens && header_start)*header_start=copy.statement_start;
     parser_free(&copy);return opens;

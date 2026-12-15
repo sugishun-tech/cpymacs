@@ -22,18 +22,45 @@
 
 Buffer *editor_buffer(Editor *e) { return e->buffers[e->current]; }
 Buffer *editor_by_id(Editor *e,int id) { for(size_t i=0;i<e->buffer_count;i++) if(e->buffers[i]->id==id) return e->buffers[i]; return NULL; }
+/* stderr may share the raw terminal with the frontend. Do not write
+ * controls obtained from paths, arguments or Python exception messages. */
+void editor_diagnostic(const char *message) {
+    fputs("cpymacs: ",stderr);
+    for(size_t i=0,n=strlen(message);i<n;) {
+        size_t k;uint32_t cp=utf8_decode(message+i,n-i,&k);
+        if(cp<32 || (cp>=127 && cp<=159) || (k==1 && cp>127))
+            fprintf(stderr,"\\x%02x",(unsigned char)message[i]);
+        else fwrite(message+i,1,k,stderr);
+        i+=k;
+    }
+    fputc('\n',stderr);
+}
 void editor_message(Editor *e,const char *fmt,...) {
     va_list ap;va_start(ap,fmt);int n=vsnprintf(e->message,sizeof e->message,fmt,ap);va_end(ap);
     size_t length=n<0?0:(size_t)n;if(length>=sizeof e->message)length=sizeof e->message-1;
     e->message[utf8_complete_prefix(e->message,length)]=0;
 }
 void editor_switch(Editor *e,Buffer *b) {
-    for(size_t i=0;i<e->buffer_count;i++) if(e->buffers[i]==b) { e->current=(int)i; e->panes[e->active_pane].buffer=b->id; return; }
+    for(size_t i=0;i<e->buffer_count;i++) if(e->buffers[i]==b) { Pane *pane=&e->panes[e->active_pane];
+        if(pane->buffer!=b->id)*pane=(Pane){.buffer=b->id,.point=b->point};
+        e->current=(int)i;return; }
+}
+/* Commands and completion identify buffers by display name. Keep names
+ * unique even for an unsaved scratch buffer and a file with the same leaf. */
+static char *unique_name(Editor *e,const Buffer *self,const char *base) {
+    size_t capacity=strlen(base)+24;
+    char *name=xmalloc(capacity);strcpy(name,base);
+    for(unsigned n=2;;n++) {
+        size_t i=0;
+        while(i<e->buffer_count && (e->buffers[i]==self || strcmp(e->buffers[i]->name,name)))i++;
+        if(i==e->buffer_count)return name;
+        snprintf(name,capacity,"%s<%u>",base,n);
+    }
 }
 Buffer *editor_new_buffer(Editor *e,const char *name) {
     if(e->buffer_count>=CP_MAX_BUFFERS) { editor_message(e,"Buffer limit reached"); return NULL; }
     Buffer *b=xmalloc(sizeof(*b)); memset(b,0,sizeof(*b)); text_init(&b->text,"",0);
-    b->name=xstrdup(name); b->id=++e->next_id; b->tab_width=b->indent_width=4;
+    b->name=unique_name(e,NULL,name); b->id=++e->next_id; b->tab_width=b->indent_width=4;
     strcpy(b->mode,"fundamental-mode"); b->syntax.name=xstrdup("text");
     b->syntax.keywords=xstrdup(""); b->syntax.builtins=xstrdup("");
     e->buffers[e->buffer_count++]=b; return b;
@@ -48,14 +75,21 @@ void editor_init(Editor *e) {
     editor_default_bindings(e);
     editor_message(e,"cpymacs | C-x C-f open | C-x C-s save | C-x C-c quit | M-x commands");
 }
-static void edit_free(Edit *d) { free(d->removed); free(d->added); }
+void editor_clear_history(Buffer *b) {
+    for(size_t j=0;j<b->history_len;j++)text_discard(b->history[j].inactive);
+    b->history_len=b->history_pos=0;
+}
+unsigned char editor_selection(const Buffer *b) {
+    return (unsigned char)(b->has_mark | (b->mark_active<<1) |
+                           ((b->selection_origin==CP_SELECTION_MOUSE)<<2));
+}
 static void free_buffer(Buffer *b) {
     editor_safety_destroy(b);
     editor_indent_destroy(b);
     editor_lex_destroy(b);
     text_free(&b->text);free(b->path);free(b->name);
     free(b->syntax.name);free(b->syntax.keywords);free(b->syntax.builtins);free(b->lex_states);
-    for(size_t j=0;j<b->history_len;j++)edit_free(&b->history[j]);
+    editor_clear_history(b);
     free(b->history);free(b);
 }
 void editor_drop_buffer(Editor *e,Buffer *b) {
@@ -118,23 +152,38 @@ static bool replace_text(Editor *e,size_t at,size_t count,const char *s,size_t n
     if(b->readonly) { editor_message(e,"Buffer is read-only"); return false; }
     if(at>size || count>size-at || !text_boundary(&b->text,at) || !text_boundary(&b->text,at+count) || !utf8_valid(s,n)) { editor_message(e,"Invalid UTF-8 edit or byte boundary"); return false; }
     if(!count && !n) return true;
-    for(size_t j=b->history_pos;j<b->history_len;j++) edit_free(&b->history[j]);
+    /* All appends on the abandoned redo branch form a suffix. No live
+       piece before that branch refers to it. Keep capacity for reuse. */
+    Text *t=&b->text;
+    size_t append_start=b->history_pos<b->history_len?
+        b->history[b->history_pos].append_start:t->added_len;
+    if(n>SIZE_MAX-append_start-1 || n>SIZE_MAX-(size-count)-1) {
+        editor_message(e,"Edit exceeds the text size limit");return false;
+    }
+    for(size_t j=b->history_pos;j<b->history_len;j++)text_discard(b->history[j].inactive);
+    t->added_len=append_start;
     b->history_len=b->history_pos;
     if(b->history_len==b->history_cap) { b->history_cap=b->history_cap ? b->history_cap*2 : 64; b->history=xrealloc(b->history,b->history_cap*sizeof(Edit)); }
     Edit *d=&b->history[b->history_len++]; memset(d,0,sizeof(*d));
-    d->at=at; d->removed_len=count; d->added_len=n; d->removed=text_slice(&b->text,at,count);
-    d->added=xmalloc(n+1); memcpy(d->added,s,n); d->added[n]=0;
+    d->at=at;d->removed_len=count;d->added_len=n;d->append_start=append_start;
+    d->before_selection=editor_selection(b);
     d->before_point=b->point; d->before_mark=b->mark; d->group=e->group;
     d->before_state=b->state; d->after_state=++e->next_state;
     checkpoint_before_edit(b,&b->column_cache,at,count);
     checkpoint_before_edit(b,&b->seek_cache,at,count);
     editor_lex_invalidate(b,at);
-    text_delete(&b->text,at,count); text_insert(&b->text,at,d->added,n);
+    if(count)text_exchange(t,at,count,&d->inactive);
+    /* Boundaries, size and UTF-8 were checked before detaching anything. */
+    if(n && !text_insert(t,at,s,n)) {
+        if(count)text_exchange(t,at,0,&d->inactive);
+        b->history_len--;editor_message(e,"Insertion failed");return false;
+    }
     editor_relocate_panes(e,b,at,count,n);
     b->point=relocate(b->point,at,count,n,true); b->mark=relocate(b->mark,at,count,n,false);
     d->after_point=b->point; d->after_mark=b->mark;
     b->state=d->after_state; b->revision++; b->history_pos=b->history_len;
     b->mark_active=false; b->goal_valid=false;
+    d->after_selection=editor_selection(b);
     if(notify)plugins_event(e,"text_changed"); return true;
 }
 bool editor_replace(Editor *e,size_t at,size_t count,const char *s,size_t n) {
@@ -291,9 +340,17 @@ static int transaction_file(int directory,char name[96],mode_t mode) {
         snprintf(name,96,".cpymacs-%lu-%lx-%lx-%lx",(unsigned long)getpid(),
                  (unsigned long)stamp.tv_sec,(unsigned long)stamp.tv_nsec,++serial);
         int fd=openat(directory,name,O_RDWR|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,mode);
-        if(fd>=0 || errno!=EEXIST)return fd;
+        if(fd>=0)return fd;
+        name[0]=0; /* Never clean up an entry we did not create. */
+        if(errno!=EEXIST)return -1;
     }
     errno=EEXIST;return -1;
+}
+static bool temporary_matches(int directory,const char *name,const struct stat *st) {
+    struct stat named;
+    if(fstatat(directory,name,&named,AT_SYMLINK_NOFOLLOW)!=0)return false;
+    if(named.st_nlink!=1 || !same_file_state(st,&named)){errno=EBUSY;return false;}
+    return true;
 }
 static bool preserve_metadata(int source,int target,const struct stat *original) {
     struct stat created;if(fstat(target,&created)!=0)return false;
@@ -381,7 +438,8 @@ static bool backup_previous(int directory,const char *path,int source,
     }
     unsigned char backup_digest[32];
     if(ok && (!copy_digest(target,-1,backup_digest) || memcmp(backup_digest,digest,32))){error=EIO;ok=false;}
-    if(ok && fsync(target)!=0){error=errno;ok=false;}
+    struct stat snapshot;
+    if(ok && (fsync(target)!=0 || fstat(target,&snapshot)!=0)){error=errno;ok=false;}
     if(target>=0 && close(target)!=0 && ok){error=errno;ok=false;}
     unsigned char identifier[32];char stem[168],older[176],newer[176];
     if(ok && !digest_bytes(path,strlen(path),identifier)){error=errno;ok=false;}
@@ -408,6 +466,9 @@ static bool backup_previous(int directory,const char *path,int source,
             if(duplicate && fsync(latest)!=0){error=errno;ok=false;}
             if(close(latest)!=0 && ok){error=errno;ok=false;}
         }
+        if(ok && !temporary_matches(backup,temporary,&snapshot)) {
+            error=errno;ok=false;temporary[0]=0;
+        }
         /* Three distinct previous on-disk versions, newest .1; never follow a
          * leaf symlink while rotating. A failed rotation aborts the save. */
         for(int generation=2;ok && !duplicate && generation>=1;generation--) {
@@ -416,10 +477,16 @@ static bool backup_previous(int directory,const char *path,int source,
             if(renameat(backup,older,backup,newer)!=0 && errno!=ENOENT){error=errno;ok=false;}
         }
         snprintf(newer,sizeof newer,"%s.1",stem);
-        if(ok && !duplicate && renameat(backup,temporary,backup,newer)!=0){error=errno;ok=false;}
+        if(ok && !duplicate) {
+            if(renameat(backup,temporary,backup,newer)!=0){error=errno;ok=false;}
+            else temporary[0]=0;
+        }
         if(ok && (fsync(backup)!=0 || fsync(directory)!=0)){error=errno;ok=false;}
     }
-    if(*temporary)unlinkat(backup,temporary,0);
+    if(*temporary && unlinkat(backup,temporary,0)!=0 && errno!=ENOENT) {
+        if(ok){error=errno;ok=false;}
+        else perror("cpymacs: backup cleanup");
+    }
     if(close(backup)!=0 && ok){error=errno;ok=false;}
     if(!ok)errno=error;return ok;
 }
@@ -427,6 +494,7 @@ bool editor_open(Editor *e,const char *path) {
     if(plugins_in_hook()){editor_message(e,"Cannot switch files from an editor hook");return false;}
     if(!path || !*path) { editor_message(e,"No file name supplied"); return false; }
     char *p=absolute_path(path);
+    if(!utf8_valid(p,strlen(p))){editor_message(e,"File name must be valid UTF-8");free(p);return false;}
     if(unresolved_symlink(p)){editor_message(e,"Cannot open unresolved symbolic link; create its target first");free(p);return false;}
     for(size_t i=0;i<e->buffer_count;i++) if(e->buffers[i]->path && !strcmp(p,e->buffers[i]->path)) { editor_switch(e,e->buffers[i]); free(p); return true; }
     int fd=open(p,O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC);char *s=NULL;size_t n=0;struct stat st;bool known=false;
@@ -436,7 +504,8 @@ bool editor_open(Editor *e,const char *path) {
         if(fstat(fd,&st)!=0 || !S_ISREG(st.st_mode)) { editor_message(e,"Not a regular file"); close(fd); free(p); return false; }
         if(st.st_size<0 || (uintmax_t)st.st_size>SIZE_MAX-1) { editor_message(e,"File is too large"); close(fd); free(p); return false; }
         FILE *f=fdopen(fd,"rb");if(!f){editor_message(e,"Open failed: %s",strerror(errno));close(fd);free(p);return false;}
-        size_t capacity=st.st_size?(size_t)st.st_size:4096;s=xmalloc(capacity+1);
+        size_t capacity=st.st_size?(size_t)st.st_size:4096;s=malloc(capacity+1);
+        if(!s){editor_message(e,"Not enough memory to open file");fclose(f);free(p);return false;}
         bool failed=false;int read_error=0;
         for(;;) {
             n+=fread(s+n,1,capacity-n,f);
@@ -445,7 +514,9 @@ bool editor_open(Editor *e,const char *path) {
             int next=fgetc(f);
             if(next==EOF){if(ferror(f)){read_error=errno;failed=true;}break;}
             if(capacity>SIZE_MAX/2-1){read_error=EFBIG;failed=true;break;}
-            capacity*=2;s=xrealloc(s,capacity+1);s[n++]=(char)next;
+            capacity*=2;char *larger=realloc(s,capacity+1);
+            if(!larger){read_error=ENOMEM;failed=true;break;}
+            s=larger;s[n++]=(char)next;
         }
         struct stat current;
         if(!failed && (!source_unchanged(fd,&st) || lstat(p,&current)!=0 || !same_file_state(&st,&current))) {
@@ -484,7 +555,14 @@ bool editor_save(Editor *e,const char *path,bool force) {
      * symlink installed while the buffer was open. Explicit Save As paths may
      * resolve an existing symlink's target, preserving the link itself. */
     char *p=b->path && !strcmp(path,b->path)?xstrdup(b->path):absolute_path(path);
+    if(!utf8_valid(p,strlen(p))){editor_message(e,"File name must be valid UTF-8");free(p);return false;}
     if(unresolved_symlink(p)){editor_message(e,"Refusing to replace a symbolic link changed since open; create its target first");free(p);return false;}
+    for(size_t i=0;i<e->buffer_count;i++) {
+        Buffer *other=e->buffers[i];
+        if(other!=b && other->path && !strcmp(other->path,p)) {
+            editor_message(e,"Destination already belongs to buffer %s",other->name);free(p);return false;
+        }
+    }
     char *directory=xstrdup(p),*slash=strrchr(directory,'/');
     if(!slash || !slash[1]){editor_message(e,"Invalid save path");free(directory);free(p);return false;}
     const char *base=strrchr(p,'/')+1;if(slash==directory)slash[1]=0;else *slash=0;
@@ -571,6 +649,9 @@ bool editor_save(Editor *e,const char *path,bool force) {
     }
     FILE *f=fdopen(fd,"w+b");
     if(!f){error=errno;goto failed;}
+    /* Fold full 4 KiB pieces into fewer kernel writes. */
+    char io_buffer[65536];
+    if(text_size(&b->text)>=sizeof io_buffer)setvbuf(f,io_buffer,_IOFBF,sizeof io_buffer);
     bool written=true;
     if(b->bom && fwrite("\xef\xbb\xbf",1,3,f)!=3)written=false;
     if(written && !text_write(&b->text,f,false))written=false;
@@ -611,6 +692,9 @@ bool editor_save(Editor *e,const char *path,bool force) {
     if((!present && errno!=ENOENT) || present!=exists || (exists && !same_file_state(&now,&check))) {
         error=EBUSY;stage="Destination changed during save";goto failed;
     }
+    if(!temporary_matches(dirfd,temporary,&replacement)) {
+        error=errno;stage="Save temporary changed";temporary[0]=0;goto failed;
+    }
     if(exists) {
         if(renameat(dirfd,temporary,dirfd,base)!=0){error=errno;stage="Replacing destination";goto failed;}
         temporary[0]=0;committed=true;
@@ -647,7 +731,9 @@ bool editor_save(Editor *e,const char *path,bool force) {
     }
     {
         bool changed=!b->path || strcmp(b->path,p);
-        free(b->path);b->path=p;p=NULL;free(b->name);b->name=xstrdup(base);
+        free(b->path);b->path=p;p=NULL;if(changed) {
+            char *name=unique_name(e,b,base);free(b->name);b->name=name;
+        }
         b->saved_state=b->state;b->disk_known=true;b->disk_stat=check;b->disk_digest_known=safety;
         if(safety){memcpy(b->disk_digest,digest,32);editor_safety_baseline(b);}
         else memset(b->disk_digest,0,sizeof b->disk_digest);
@@ -664,7 +750,9 @@ failed:
         editor_message(e,"%s failed: %s; file may already contain new data; buffer remains unsaved%s",stage,strerror(error?error:EIO),safety && exists?"; previous bytes are in .cpymacs-backups":"");
     } else editor_message(e,"%s failed: %s; original file kept",stage,strerror(error?error:EIO));
 rejected:
-    if(fd>=0)close(fd);if(*temporary)unlinkat(dirfd,temporary,0);
+    if(fd>=0 && close(fd)!=0)perror("cpymacs: close temporary");
+    if(*temporary && unlinkat(dirfd,temporary,0)!=0 && errno!=ENOENT)
+        perror("cpymacs: temporary cleanup");
     if(source>=0)close(source);close(dirfd);free(directory);free(new_acl);free(p);return false;
 }
 /* Width scans use bounded stack storage. Checkpoints make repeated typing and

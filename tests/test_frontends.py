@@ -59,12 +59,12 @@ class FrontendTests(unittest.TestCase):
         self.processes.append(process)
         return process
 
-    def terminal(self,target):
+    def terminal(self,target,term="xterm-256color",locale=None,eol="target"):
         master,slave=pty.openpty()
         before=termios.tcgetattr(slave)
         fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack('HHHH',24,80,0,0))
         process=self.launch([BINARY,'--no-user-config',target],stdin=slave,stdout=slave,
-                            env=dict(os.environ,TERM='xterm-256color',DISPLAY='invalid:73',WAYLAND_DISPLAY='wayland-test'))
+                            env=dict(os.environ,TERM=term,CPYMACS_PASTE_EOL=eol,LC_ALL=locale or os.environ.get("LC_ALL",""),DISPLAY='invalid:73',WAYLAND_DISPLAY='wayland-test'))
         output=bytearray()
         stop=threading.Event()
         def drain():
@@ -100,6 +100,44 @@ class FrontendTests(unittest.TestCase):
         p,master,slave,before,output,stop,reader=self.terminal(self.directory/'signal.txt')
         try:
             p.send_signal(signal.SIGTERM)
+            self.assertEqual(p.wait(timeout=8),0)
+            self.assertEqual(termios.tcgetattr(slave),before)
+        finally:
+            stop.set();reader.join(timeout=2);os.close(master);os.close(slave)
+
+    def test_c_locale_paste_and_interrupt_during_partial_input(self):
+        for term in ("putty", "screen-256color", "tmux-256color", "linux", "xterm-256color"):
+            with self.subTest(term=term):
+                target = self.directory/(term+".txt")
+                p,master,slave,before,output,stop,reader = self.terminal(target, term, "C")
+                try:
+                    text = "日\n\tA    \n続".encode()
+                    os.write(master, b"\x1b[200~"+text+b"\x1b[201~\x18\x13")
+                    until(lambda: target.exists() and target.read_bytes() == text)
+                    until(lambda: "日".encode() in output)
+                    os.write(master, b"\x1b[200~not committed")
+                    until(lambda: b"Receiving paste" in output)
+                    p.send_signal(signal.SIGHUP)
+                    self.assertEqual(p.wait(timeout=8), 0)
+                    self.assertEqual(termios.tcgetattr(slave), before)
+                    self.assertEqual(target.read_bytes(), text)
+                finally:
+                    stop.set();reader.join(timeout=2);os.close(master);os.close(slave)
+
+    def test_literal_paste_preserves_received_eols(self):
+        target = self.directory/"literal.txt"
+        p,master,slave,before,output,stop,reader = self.terminal(target,eol="literal")
+        try:
+            payload = b" \tA\rB\r\nC\nZ   "
+            os.write(master, b"\x1b[200~"+payload+b"\x1b[201~")
+            os.write(master, b"\x1b[19~"+payload+b"\x1b[19~")
+            os.write(master, b"\x18\x13")
+            if os.environ.get("CPYMACS_MODE") == "safety":
+                until(lambda: b"Save blocked:" in output)
+                self.assertFalse(target.exists())
+                os.write(master, b"\x1bxsafety-check\r\x1bxsafety-approve\r\x18\x13")
+            until(lambda: target.exists() and target.read_bytes() == payload*2)
+            os.write(master,b"\x18\x03")
             self.assertEqual(p.wait(timeout=8),0)
             self.assertEqual(termios.tcgetattr(slave),before)
         finally:

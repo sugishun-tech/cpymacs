@@ -1,59 +1,47 @@
 # cpymacs
 
-端末用のEmacs風テキストエディタ。UTF-8対応。
+Linux 端末用の Emacs 風エディタ。UTF-8（BOM 可、NUL 不可）。Python 3.10 以上。
 
-## インストール（Debian / Ubuntu）
+## ビルドと起動（Debian / Ubuntu）
 
 ```sh
-sudo apt-get update
-sudo apt-get install build-essential cmake ninja-build pkg-config \
-    python3-dev libjson-c-dev libssl-dev
-
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-    -DPython3_EXECUTABLE=/usr/bin/python3
+sudo apt-get install build-essential cmake ninja-build pkg-config python3-dev libjson-c-dev libssl-dev
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPython3_EXECUTABLE=/usr/bin/python3
 cmake --build build -j
+ctest --test-dir build --output-on-failure
 cmake --install build --prefix "$HOME/.local"
+~/.local/bin/cpymacs file.py
+~/.local/bin/cpymacs --safety file.py
 ```
 
-## 起動
+## 操作
+
+| 操作 | キー（C は Ctrl、M は Alt） |
+|---|---|
+| 開く・保存・別名保存・終了 | C-x C-f / C-x C-s / C-x C-w / C-x C-c |
+| 中止・コマンド | C-g / M-x |
+| Undo・Redo | C-/ / M-x redo |
+| 前方・後方検索 | C-s / C-r |
+| 選択開始・コピー・切り取り・貼り付け | C-SPC / M-w / C-w / C-y |
+| 上下・左右分割・移動・閉じる・最大化 | C-x 2 / C-x 3 / C-x o / C-x 0 / C-x 1 |
+
+標準では端末側でマウス選択と貼り付けを行う。エディタ側で選択するには `--tui-mouse=editor` を指定する。
+PuTTY などで貼り付け開始・終了の通知が届かない場合は `F8` → 貼り付け → `F8`。途中の C-g で中止する。
+通常は貼り付けの改行を編集先にそろえる。受け取った改行も保持する場合は次のように起動する。
 
 ```sh
-~/.local/bin/cpymacs file.py           # 高速モード（デフォルト）
-~/.local/bin/cpymacs --safety file.py  # セーフティモード
-~/.local/bin/cpymacs --fast file.py    # 高速モードを明示
+CPYMACS_PASTE_EOL=literal ~/.local/bin/cpymacs file.py
 ```
 
-セーフティモードでは保存前検査・バックアップ・回復コピーが有効になる。
+## 保存と復旧
 
-## 基本操作
+`--fast`（標準）と `--safety` はともに外部変更を確認し、一時ファイルを同期して置換する。複数のハードリンクを持つ既存ファイルへの書き戻しは拒否する。
+`--safety` は特殊文字・混在改行の検査、保存内容の再読検証、最大3世代のバックアップ、未保存内容の回復コピーを追加する。
+`M-x safety-check` と `M-x safety-next` で確認し、意図した変更だけ `M-x safety-approve` で承認して保存する。
 
-`C-` は Ctrl、`M-` は Alt。
+```sh
+python3 ~/.local/share/cpymacs/tools/recover.py --list
+python3 ~/.local/share/cpymacs/tools/recover.py --extract FILE.cpr --output recovered.txt
+```
 
-| 操作 | キー |
-|---|---|
-| ファイルを開く | `C-x C-f` |
-| 保存 / 別名保存 | `C-x C-s` / `C-x C-w` |
-| 終了 | `C-x C-c` |
-| キャンセル | `C-g` |
-| Undo / Redo | `C-/` / `M-x redo` |
-| 前方 / 後方検索 | `C-s` / `C-r` |
-| 範囲選択 | `C-SPC` の後に移動 |
-| コピー / 切り取り / 貼り付け | `M-w` / `C-w` / `C-y` |
-| コマンド実行 | `M-x` |
-| 上下 / 左右分割 | `C-x 2` / `C-x 3` |
-| 次の画面 | `C-x o` |
-| 選択画面を閉じる / 選択画面だけ残す | `C-x 0` / `C-x 1` |
-
-マウスによるコピー・貼り付けは端末側の機能を使う。
-
-## 保存前検査
-
-- `M-x safety-check`：特殊文字を検査
-- `M-x safety-next`：次の特殊文字へ移動
-- `M-x safety-approve`：確認した内容を承認（セーフティモード）
-
-承認後は `C-x C-s` で保存する。
-
-## 設定
-
-設定ファイル：`~/.config/cpymacs/init.py`
+設定は `~/.config/cpymacs/init.py`。Python として実行されるため信頼できるものだけを使う。`-q` でユーザー設定を省略できる。

@@ -2,7 +2,7 @@
 #define CPYMACS_RECOVERY_H
 #include "editor.h"
 
-/* Called only at request boundaries / normal shutdown, never in a signal
+/* Called only at request boundaries, idle timeouts and shutdown, never in a signal
  * handler. force bypasses the 30-second retry/write interval. Fast mode is a
  * no-op without allocation, environment reads or I/O; forced requests fail.
  * CPYMACS_RECOVERY is resolved once per Editor, after the safety-mode gate. */

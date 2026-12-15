@@ -2,6 +2,8 @@
 """Save transactions: exact bytes, backups, metadata, races and I/O failures."""
 from pathlib import Path
 import errno
+import signal
+import json
 import fcntl
 import os
 import shutil
@@ -26,6 +28,7 @@ FAULT_SHIM = r'''
 #include <stdio.h>
 #include <string.h>
 #include <limits.h>
+#include <signal.h>
 
 static int file_path(int fd,char out[PATH_MAX]) {
     char name[80];snprintf(name,sizeof name,"/proc/self/fd/%d",fd);
@@ -51,7 +54,10 @@ int fsync(int fd) {
 }
 int renameat(int oldfd,const char *oldname,int newfd,const char *newname) {
     static int (*real_call)(int,const char *,int,const char *);if(!real_call)real_call=dlsym(RTLD_NEXT,"renameat");
+    int primary=!strcmp(newname,"document.txt");
+    if(primary && fault_is("kill_before_rename"))kill(getpid(),SIGKILL);
     int result=real_call(oldfd,oldname,newfd,newname);
+    if(primary && !result && fault_is("kill_after_rename"))kill(getpid(),SIGKILL);
     if(!result && fault_is("move_parent_after_replace")) {
         char directory[PATH_MAX],path[PATH_MAX],moved[PATH_MAX];const char *target=getenv("CPYMACS_TEST_TARGET");
         if(target && file_path(newfd,directory)) {
@@ -75,6 +81,7 @@ int linkat(int oldfd,const char *oldname,int newfd,const char *newname,int flags
 size_t fwrite(const void *data,size_t size,size_t count,FILE *stream) {
     static size_t (*real_call)(const void *,size_t,size_t,FILE *);
     if(!real_call)real_call=dlsym(RTLD_NEXT,"fwrite");
+    if(fault_is("no_space") && primary_temp(fileno(stream))){errno=ENOSPC;return 0;}
     if(fault_is("drop_write") && primary_temp(fileno(stream)))return count;
     return real_call(data,size,count,stream);
 }
@@ -341,8 +348,27 @@ class StorageSafety(unittest.TestCase):
         self.assertTrue(session.pane['modified'])
         self.assert_no_temporary_files()
 
+    def test_kill_at_commit_boundary(self):
+        if not self.shim.exists():
+            self.skipTest('fault injection requires a C compiler and Linux procfs')
+        update = "日\t " * 50000
+        requests = b"".join(json.dumps(op, ensure_ascii=False).encode() + b"\n" for op in
+                            [{"op":"set_text", "text":update, "no_snapshot":True}, {"op":"save"}])
+        for mode in ("--fast", "--safety"):
+            for when in ("before", "after"):
+                with self.subTest(mode=mode, when=when), tempfile.TemporaryDirectory(dir=self.directory) as tmp:
+                    f = Path(tmp) / "document.txt"
+                    f.write_bytes(b"before")
+                    env = dict(os.environ, CPYMACS_RECOVERY="0", LD_PRELOAD=self.preload_prefix + str(self.shim),
+                               CPYMACS_TEST_FAULT=f"kill_{when}_rename")
+                    p = subprocess.run([BINARY, mode, "--batch", "--no-python", f],
+                                       input=requests, env=env, capture_output=True, timeout=10)
+                    self.assertEqual(p.returncode, -signal.SIGKILL, p.stderr)
+                    self.assertEqual(f.read_bytes(), b"before" if when == "before" else update.encode())
+                    self.assertFalse(any(x.is_symlink() for x in Path(tmp).iterdir()))
+
     def test_failed_write_verification_sync_or_metadata_preserves_original(self):
-        for fault in ('file_sync', 'backup_sync', 'metadata', 'ignore_metadata', 'corrupt_temp', 'corrupt_backup'):
+        for fault in ('file_sync', 'backup_sync', 'metadata', 'ignore_metadata', 'corrupt_temp', 'corrupt_backup', 'no_space'):
             with self.subTest(fault=fault):
                 path = self.path(name=f'{fault}.txt')
                 old_inode = path.stat().st_ino
@@ -449,7 +475,7 @@ class StorageSafety(unittest.TestCase):
         self.assertTrue(path.is_symlink())
 
     def test_fast_mode_preserves_metadata_and_atomic_save_failure_behavior(self):
-        for fault in ('file_sync', 'metadata', 'ignore_metadata', 'drop_write'):
+        for fault in ('file_sync', 'metadata', 'ignore_metadata', 'drop_write', 'no_space'):
             with self.subTest(fault=fault):
                 path = self.path(name=f'fast-{fault}.txt')
                 path.chmod(0o640)

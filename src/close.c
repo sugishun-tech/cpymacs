@@ -151,8 +151,7 @@ static Buffer *diagnostic(Editor *e,const char *name,const char *text,size_t len
     }
     if(!b)b=editor_new_buffer(e,name);if(!b)return NULL;
     editor_lex_destroy(b);text_free(&b->text);text_init(&b->text,text,length);
-    for(size_t i=0;i<b->history_len;i++){free(b->history[i].removed);free(b->history[i].added);}
-    b->history_len=b->history_pos=0;b->point=b->mark=0;b->mark_active=b->has_mark=false;
+    editor_clear_history(b);b->point=b->mark=0;b->mark_active=b->has_mark=false;
     b->column_cache.valid=b->seek_cache.valid=false;b->goal_valid=false;b->lex_valid=0;
     b->diagnostic=true;b->readonly=true;b->state=b->saved_state=++e->next_state;b->revision++;
     for(int i=0;i<e->pane_count;i++)if(e->panes[i].buffer==b->id)
@@ -231,8 +230,11 @@ static void append_line(Output *out,const Lines *lines,size_t index,char prefix)
         append(out,missing,sizeof missing-1);
     }
 }
+/* Offsets for newline-dense files can cost eight times the input.
+ * Bound the optional preview independently of the actual save path. */
+enum { DIFF_LIMIT=16*1024*1024 };
 static char *read_for_diff(Editor *e,const char *path,size_t *length) {
-    int fd=open(path,O_RDONLY|O_NONBLOCK|O_CLOEXEC);
+    int fd=open(path,O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW);
     if(fd<0) {
         if(errno==ENOENT){*length=0;return xstrdup("");}
         editor_message(e,"Cannot read file for diff: %s",strerror(errno));return NULL;
@@ -241,15 +243,12 @@ static char *read_for_diff(Editor *e,const char *path,size_t *length) {
     if(fstat(fd,&st)!=0 || !S_ISREG(st.st_mode)) {
         editor_message(e,"Not a regular file");close(fd);return NULL;
     }
-    if(st.st_size<0 || (uintmax_t)st.st_size>SIZE_MAX-1) {
+    if(st.st_size<0 || (uintmax_t)st.st_size>DIFF_LIMIT) {
         editor_message(e,"File is too large");close(fd);return NULL;
     }
-    size_t capacity=st.st_size?(size_t)st.st_size:4096,n=0;char *data=xmalloc(capacity+1);
+    size_t capacity=(size_t)st.st_size+1,n=0;char *data=xmalloc(capacity);
     for(;;) {
-        if(n==capacity) {
-            if(capacity>SIZE_MAX/2-1){free(data);close(fd);editor_message(e,"File is too large");return NULL;}
-            capacity*=2;data=xrealloc(data,capacity+1);
-        }
+        if(n==capacity){free(data);close(fd);editor_message(e,"File grew during diff");return NULL;}
         ssize_t got=read(fd,data+n,capacity-n);
         if(got<0) {
             if(errno==EINTR)continue;
@@ -264,6 +263,9 @@ static char *read_for_diff(Editor *e,const char *path,size_t *length) {
 }
 static bool show_diff(Editor *e,Buffer *b) {
     if(!b->path){editor_message(e,"Not applicable: no file");return true;}
+    if(text_size(&b->text)>DIFF_LIMIT) {
+        editor_message(e,"Save preview exceeds 16 MiB; save separately to compare");return false;
+    }
     size_t old_size=0;char *old=read_for_diff(e,b->path,&old_size);if(!old)return false;
     size_t new_size=text_size(&b->text);char *current=text_slice(&b->text,0,new_size);
     Lines before=split_lines(old,old_size),after=split_lines(current,new_size);

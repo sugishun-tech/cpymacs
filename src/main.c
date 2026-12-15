@@ -55,9 +55,11 @@ static char *python_path(const char *exe) {
     char *dir=xstrdup(exe),*slash=strrchr(dir,'/');if(slash)*slash=0;size_t n=strlen(dir)+100;char *candidate=xmalloc(n);
     snprintf(candidate,n,"%s/../share/cpymacs/python",dir);free(dir);
     char *test=xmalloc(n+30);snprintf(test,n+30,"%s/cpymacs.py",candidate);
-    if(access(test,R_OK)==0){free(test);return candidate;}free(candidate);
-    snprintf(test,n+30,"%s/cpymacs.py",CPYMACS_PYTHON_DIR);
-    if(access(test,R_OK)==0){free(test);return xstrdup(CPYMACS_PYTHON_DIR);}free(test);return xstrdup(CPYMACS_INSTALL_DATA);
+    bool installed=access(test,R_OK)==0;free(test);
+    if(installed)return candidate;
+    free(candidate);
+    if(access(CPYMACS_PYTHON_DIR "/cpymacs.py",R_OK)==0)return xstrdup(CPYMACS_PYTHON_DIR);
+    return xstrdup(CPYMACS_INSTALL_DATA);
 }
 static json_tokener *request_parser(void) {
     json_tokener *tok=json_tokener_new();
@@ -205,15 +207,27 @@ static json_object *parse_request(Editor *e,json_tokener *tok,const char *line,s
     else response=editor_request(e,request);
     if(request)json_object_put(request);return response;
 }
+static void idle_checkpoint(void *context) {
+    Editor *e=context;
+    if(e->recovery && !editor_recovery_tick(e,false))editor_diagnostic(e->message);
+}
 static int backend_stdio(Editor *e) {
     Connection input={.fd=STDIN_FILENO,.interrupted=&interrupted};json_tokener *tok=request_parser();
+    if(e->safety_mode){input.idle=idle_checkpoint;input.context=e;}
+    int status=0;
     while(!e->quit && !interrupted) {
-        char *line=protocol_read_line(&input);if(!line)break;
+        char *line=protocol_read_line(&input);
+        if(!line) {
+            if(errno && !interrupted){perror("cpymacs: backend input");status=1;}
+            break;
+        }
         json_object *response=parse_request(e,tok,line,input.frame_length);free(line);
         const char *text=json_object_to_json_string_ext(response,JSON_C_TO_STRING_PLAIN);
-        bool ok=protocol_write_line(STDOUT_FILENO,text,strlen(text));json_object_put(response);if(!ok)break;
+        bool ok=protocol_write_line(STDOUT_FILENO,text,strlen(text));
+        if(!ok && !interrupted){perror("cpymacs: backend output");status=1;}
+        json_object_put(response);if(!ok)break;
     }
-    json_tokener_free(tok);free(input.input);return 0;
+    json_tokener_free(tok);free(input.input);return status;
 }
 typedef struct {
     int fd;char *in,*out;
@@ -270,21 +284,33 @@ static void peer_flush(Peer *p) {
         }
     }else if(sent<0 && errno!=EINTR && errno!=EAGAIN)peer_close(p);
 }
+static void remove_listener(const char *path,const struct stat *bound) {
+    struct stat st;
+    if(lstat(path,&st)!=0){if(errno!=ENOENT)perror("cpymacs: stat socket");return;}
+    if(!S_ISSOCK(st.st_mode) || st.st_ino!=bound->st_ino || st.st_dev!=bound->st_dev) {
+        editor_diagnostic("Server socket path changed; leaving replacement alone");return;
+    }
+    if(unlink(path)!=0)perror("cpymacs: remove socket");
+}
 static int backend_server(Editor *e,const char *path) {
     struct sockaddr_un addr;memset(&addr,0,sizeof addr);addr.sun_family=AF_UNIX;
     if(strlen(path)>=sizeof addr.sun_path){fputs("cpymacs: socket path too long\n",stderr);return 1;}strcpy(addr.sun_path,path);
-    struct stat st;if(lstat(path,&st)==0){fprintf(stderr,"cpymacs: socket path already exists; refusing to replace it: %s\n",path);return 1;}
+    struct stat st;if(lstat(path,&st)==0){editor_diagnostic("socket path already exists; refusing to replace it");return 1;}
     int listener=socket(AF_UNIX,SOCK_STREAM|SOCK_NONBLOCK|SOCK_CLOEXEC,0);if(listener<0){perror("socket");return 1;}
     mode_t old=umask(0177);int bound=bind(listener,(struct sockaddr*)&addr,sizeof addr);umask(old);
     if(bound<0){perror("bind");close(listener);return 1;}
-    if(listen(listener,16)<0){perror("listen");close(listener);unlink(path);return 1;}
+    if(lstat(path,&st)!=0 || !S_ISSOCK(st.st_mode) || st.st_uid!=geteuid()) {
+        editor_diagnostic("Cannot verify server socket");close(listener);return 1;
+    }
+    if(listen(listener,16)<0){perror("listen");close(listener);remove_listener(path,&st);return 1;}
     Peer peers[32];for(int i=0;i<32;i++){memset(&peers[i],0,sizeof peers[i]);peers[i].fd=-1;}
-    fprintf(stderr,"cpymacs: listening on %s\n",path);json_tokener *tok=request_parser();
+    char notice[192];snprintf(notice,sizeof notice,"listening on %s",path);editor_diagnostic(notice);json_tokener *tok=request_parser();
     while(!interrupted) {
         struct pollfd fds[33];fds[0]=(struct pollfd){listener,e->quit?0:POLLIN,0};bool pending=false;
         for(int i=0;i<32;i++){short events=e->quit||peers[i].read_closed?0:POLLIN;if(peers[i].out_len>peers[i].out_sent){events|=POLLOUT;pending=true;}fds[i+1]=(struct pollfd){peers[i].fd,events,0};}
         if(e->quit && !pending)break;
         int n=poll(fds,33,250);if(n<0){if(errno==EINTR)continue;break;}
+        if(!n && e->safety_mode)idle_checkpoint(e);
         if(fds[0].revents&POLLIN){
             int fd=accept4(listener,NULL,NULL,SOCK_NONBLOCK|SOCK_CLOEXEC);if(fd>=0){
                 struct ucred cred;socklen_t len=sizeof cred;bool valid=getsockopt(fd,SOL_SOCKET,SO_PEERCRED,&cred,&len)==0 && cred.uid==geteuid();int slot=-1;
@@ -299,18 +325,19 @@ static int backend_server(Editor *e,const char *path) {
             if(p->fd>=0 && (events&(POLLERR|POLLNVAL)))peer_close(p);
         }
     }
-    for(int i=0;i<32;i++)peer_close(&peers[i]);json_tokener_free(tok);close(listener);unlink(path);return 0;
+    for(int i=0;i<32;i++)peer_close(&peers[i]);json_tokener_free(tok);close(listener);remove_listener(path,&st);return 0;
 }
-int main(int argc,char **argv) {
+static int run_editor(int argc,char **argv,char **files,char **forward,char *exe) {
     if(!setlocale(LC_ALL,""))setlocale(LC_ALL,"C.UTF-8");
+    if(MB_CUR_MAX==1)setlocale(LC_CTYPE,"C.UTF-8");
     bool backend=false,no_python=false,no_user=false;const char *server=NULL,*connect=NULL;
     bool safety_mode=false,mode_option=false;
     const char *color_policy=getenv("CPYMACS_TUI_COLORS");
     const char *cursor_policy=getenv("CPYMACS_TUI_CURSOR");
     const char *mouse_policy=getenv("CPYMACS_TUI_MOUSE");
     bool tui_option=false;
-    char *configs[32];int config_count=0;char **files=xmalloc((size_t)argc*sizeof(char*));int file_count=0;
-    char **forward=xmalloc((size_t)argc*sizeof(char*));int forward_count=0;bool positional=false;
+    char *configs[32];int config_count=0;int file_count=0;
+    int forward_count=0;bool positional=false;
     for(int i=1;i<argc;i++) {
         const char *s=argv[i];
         if(!positional && !strcmp(s,"--")){positional=true;forward[forward_count++]=argv[i];continue;}
@@ -336,7 +363,7 @@ int main(int argc,char **argv) {
         else if(!positional && !strcmp(s,"--no-python")){no_python=true;forward[forward_count++]=argv[i];}
         else if(!positional && !strcmp(s,"--version")){puts("cpymacs 0.2.9");return 0;}
         else if(!positional && !strcmp(s,"--help")){usage();return 0;}
-        else if(!positional && s[0]=='-'){fprintf(stderr,"cpymacs: unknown option: %s\n",s);return 2;}
+        else if(!positional && s[0]=='-'){editor_diagnostic("unknown option:");editor_diagnostic(s);return 2;}
         else{files[file_count++]=argv[i];forward[forward_count++]=argv[i];}
     }
     if(tui_option && (backend || server)) {fputs("cpymacs: terminal options are frontend-local\n",stderr);return 2;}
@@ -349,14 +376,17 @@ int main(int argc,char **argv) {
             else if(strcmp(mode,"fast")){fputs("cpymacs: CPYMACS_MODE must be fast or safety\n",stderr);return 2;}
         }
     }
-    signal(SIGPIPE,SIG_IGN);char *exe=exe_path(argv[0]);
+    /* A file-size quota is an ordinary EFBIG failure, not a reason to
+       terminate with unsaved buffers. Python subprocesses restore SIGXFSZ. */
+    signal(SIGXFSZ,SIG_IGN);
+    signal(SIGPIPE,SIG_IGN);
     if(backend||server) {
         Editor e;editor_init(&e);e.safety_mode=safety_mode;for(int i=0;i<config_count;i++)e.config_paths[e.config_count++]=configs[i];
-        char *python=python_path(exe);if(!no_python && !plugins_init(&e,python,!no_user))fprintf(stderr,"cpymacs: %s\n",e.message);free(python);
-        for(int i=0;i<file_count;i++)if(!editor_open(&e,files[i]))fprintf(stderr,"cpymacs: %s\n",e.message);
+        char *python=python_path(exe);if(!no_python && !plugins_init(&e,python,!no_user))editor_diagnostic(e.message);free(python);
+        for(int i=0;i<file_count;i++)if(!editor_open(&e,files[i]))editor_diagnostic(e.message);
         struct sigaction action={0};action.sa_handler=stop_handler;sigemptyset(&action.sa_mask);
         sigaction(SIGTERM,&action,NULL);sigaction(SIGINT,&action,NULL);sigaction(SIGHUP,&action,NULL);
-        int status=server?backend_server(&e,server):backend_stdio(&e);editor_recovery_finish(&e,e.quit);editor_destroy(&e);free(files);free(forward);free(exe);return status;
+        int status=server?backend_server(&e,server):backend_stdio(&e);editor_recovery_finish(&e,e.quit);editor_destroy(&e);return status;
     }
     TermColors checked_mode;
     if(!term_colors_parse(color_policy,&checked_mode)) {fputs("cpymacs: --tui-colors must be auto, truecolor, 256, or mono\n",stderr);return 2;}
@@ -364,9 +394,22 @@ int main(int argc,char **argv) {
     if(mouse_policy && strcmp(mouse_policy,"terminal") && strcmp(mouse_policy,"editor")) {fputs("cpymacs: --tui-mouse must be terminal or editor\n",stderr);return 2;}
     if(!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) {
         fputs("cpymacs: terminal frontend needs a TTY; use --batch for JSON Lines\n",stderr);
-        free(files);free(forward);free(exe);return 2;
+        return 2;
     }
     Connection connection;if(!connection_open(&connection,connect,exe,forward,forward_count)){perror("cpymacs connection");return 1;}
-    if(connect)for(int i=0;i<file_count;i++){json_object *r=request_new("open");json_set_string(r,"path",files[i]);json_object *resp=connection_request(&connection,r);json_object_put(r);if(resp)json_object_put(resp);}
-    int result=tui_run(&connection,color_policy,cursor_policy,mouse_policy);connection_close(&connection);free(files);free(forward);free(exe);return result;
+    if(connect)for(int i=0;i<file_count;i++){json_object *r=request_new("open");json_set_string(r,"path",files[i]);json_object *resp=connection_request(&connection,r);json_object_put(r);if(!resp || !jbool(resp,"ok",false)){
+        editor_diagnostic(json_string(resp,"error","Cannot open file on backend"));
+        if(resp)json_object_put(resp);
+        connection_close(&connection);return 1;
+    }json_object_put(resp);}
+    int result=tui_run(&connection,color_policy,cursor_policy,mouse_policy);connection_close(&connection);return result;
+}
+
+int main(int argc,char **argv) {
+    char **files=xmalloc((size_t)argc*sizeof(*files));
+    char **forward=xmalloc((size_t)argc*sizeof(*forward));
+    char *exe=exe_path(argv[0]);
+    int status=run_editor(argc,argv,files,forward,exe);
+    free(files);free(forward);free(exe);
+    return status;
 }

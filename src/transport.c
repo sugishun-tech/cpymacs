@@ -44,11 +44,16 @@ char *protocol_read_line(Connection *c) {
             struct pollfd ready={.fd=c->fd,.events=POLLIN};
             int status=poll(&ready,1,250);
             if(*c->interrupted){errno=EINTR;return NULL;}
-            if(status==0 || (status<0 && errno==EINTR))continue;
+            if(status==0){if(c->idle)c->idle(c->context);continue;}
+            if(status<0 && errno==EINTR)continue;
             if(status<0)return NULL;
             if(ready.revents&POLLNVAL){errno=EBADF;return NULL;}
         }
-        ssize_t n=read(c->fd,c->input+c->length,c->capacity-c->length);if(n<0 && errno==EINTR)continue;if(n<=0)return NULL;c->length+=(size_t)n;
+        ssize_t n=read(c->fd,c->input+c->length,c->capacity-c->length);
+        if(n<0 && errno==EINTR)continue;
+        if(n<0)return NULL;
+        if(!n){errno=c->length?EPROTO:0;return NULL;}
+        c->length+=(size_t)n;
     }
 }
 bool connection_open(Connection *c,const char *path,const char *executable,char **args,int argc) {

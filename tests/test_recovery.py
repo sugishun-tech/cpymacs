@@ -42,7 +42,8 @@ ssize_t write(int fd,const void *data,size_t count) {
     snprintf(name,sizeof name,"/proc/self/fd/%d",fd);ssize_t length=readlink(name,path,sizeof path-1);
     if(length>0)path[length]=0;
     if(count && length>0 && directory && !strncmp(path,directory,strlen(directory))
-       && enabled_flag("CPYMACS_TEST_CORRUPT_RECOVERY_FLAG")) {
+       && (enabled_flag("CPYMACS_TEST_CORRUPT_RECOVERY_FLAG")
+           || (strstr(path,"-buffer-1.cpr-") && enabled_flag("CPYMACS_TEST_FAIL_FIRST")))) {
         unsigned char *copy=malloc(count);if(!copy){errno=ENOMEM;return -1;}
         memcpy(copy,data,count);copy[0]^=1;ssize_t result=(ssize_t)syscall(SYS_write,fd,copy,count);free(copy);return result;
     }
@@ -189,6 +190,40 @@ class RecoveryTests(unittest.TestCase):
         flag.touch()
         session.request('snapshot')
         self.assertEqual(self.payload(checkpoint)[1], b'latest')
+
+    def test_idle_checkpoint_needs_no_new_request(self):
+        import time
+        if not self.clock.exists():
+            self.skipTest("requires a monotonic clock shim")
+        flag = self.directory / "advance-clock"
+        session = self.session(LD_PRELOAD=self.preload_prefix + str(self.clock), CPYMACS_TEST_CLOCK_FLAG=str(flag))
+        session.set("first")
+        file = self.checkpoints()[0]
+        session.set("second")
+        self.assertEqual(self.payload(file)[1], b"first")
+        flag.touch()
+        for _ in range(80):
+            time.sleep(0.025)
+            if self.payload(file)[1] == b"second":
+                return
+        self.fail("dirty buffer did not receive an idle checkpoint")
+
+    def test_failed_checkpoint_still_attempts_other_buffers(self):
+        if not self.clock.exists():
+            self.skipTest('requires write fault injection')
+        flag = self.directory / "corrupt-first"
+        s = self.session(LD_PRELOAD=self.preload_prefix + str(self.clock), CPYMACS_TEST_FAIL_FIRST=str(flag))
+        s.set("first old")
+        s.set("first new")
+        s.command("switch-to-buffer", "second")
+        s.set("second old")
+        s.set("second new")
+        flag.touch()
+        s.command("recovery-checkpoint", expected=False)
+        self.assertEqual(sorted(self.payload(p)[1] for p in self.checkpoints()), [b"first old",b"second new"])
+        flag.unlink()
+        s.command("recovery-checkpoint")
+        self.assertEqual(sorted(self.payload(p)[1] for p in self.checkpoints()), [b"first new",b"second new"])
 
     def test_manual_checkpoint_captures_latest_immediately(self):
         session = self.session()

@@ -198,7 +198,10 @@ static bool checkpoint(Recovery *r,RecoverySlot *slot,Buffer *b) {
         if(fsync(r->directory)!=0 || !directory_named(r)){error=errno;ok=false;}
         if(ok){slot->revision=b->revision;slot->durable=true;}
     }
-    unlinkat(r->directory,temporary,0);if(!ok)errno=error?error:EIO;return ok;
+    else if(unlinkat(r->directory,temporary,0)!=0 && errno!=ENOENT)
+        perror("cpymacs: recovery temporary cleanup");
+    if(!ok)errno=error?error:EIO;
+    return ok;
 }
 void editor_recovery_forget(Editor *e,Buffer *b) {
     Recovery *r=e->recovery;if(!r || r->directory<0)return;
@@ -206,7 +209,7 @@ void editor_recovery_forget(Editor *e,Buffer *b) {
         if(r->slots[i].checkpointed) {
             if((unlinkat(r->directory,r->slots[i].file,0)!=0 && errno!=ENOENT) || fsync(r->directory)!=0) {
                 editor_message(e,"Recovery checkpoint cleanup failed: %s",strerror(errno));
-                fprintf(stderr,"cpymacs: %s\n",e->message);return;
+                editor_diagnostic(e->message);return;
             }
         }
         memset(&r->slots[i],0,sizeof r->slots[i]);return;
@@ -223,7 +226,7 @@ bool editor_recovery_tick(Editor *e,bool force) {
     if(e->quit)return true;
     bool dirty=false;
     for(size_t i=0;i<e->buffer_count;i++) {
-        Buffer *b=e->buffers[i];if(!b->diagnostic && b->state!=b->saved_state)dirty=true;
+        Buffer *b=e->buffers[i];if(b->state!=b->saved_state)dirty=true;
         else editor_recovery_forget(e,b);
     }
     if(!dirty){if(force)editor_message(e,"No modified buffers need a recovery checkpoint");return true;}
@@ -235,19 +238,23 @@ bool editor_recovery_tick(Editor *e,bool force) {
         r->init_attempted=true;r->init_attempt_ms=now;
         if(!initialize(r)){editor_message(e,"Recovery checkpoint unavailable: %s (original files unchanged)",strerror(errno));return false;}
     }
-    bool ok=true;size_t written=0;
+    int failure=0;size_t written=0;
     for(size_t i=0;i<e->buffer_count;i++) {
-        Buffer *b=e->buffers[i];if(b->diagnostic || b->state==b->saved_state)continue;
+        Buffer *b=e->buffers[i];if(b->state==b->saved_state)continue;
         RecoverySlot *slot=slot_for(r,b->id);
-        if(!slot){errno=ENOSPC;ok=false;break;}
+        if(!slot){if(!failure)failure=ENOSPC;continue;}
         if(slot->checkpointed && slot->durable && slot->revision==b->revision)continue;
         if(!force && slot->attempted && now-slot->attempt_ms<RECOVERY_INTERVAL_MS)continue;
         slot->attempted=true;slot->attempt_ms=now;
-        if(!checkpoint(r,slot,b)){ok=false;break;}written++;
+        if(!checkpoint(r,slot,b)) {
+            if(!failure)failure=errno?errno:EIO;
+            continue; /* Other buffers may still be recoverable. */
+        }
+        written++;
     }
-    if(!ok)editor_message(e,"Recovery checkpoint failed: %s (original files unchanged)",strerror(errno));
+    if(failure)editor_message(e,"Recovery checkpoint failed: %s (original files unchanged)",strerror(failure));
     else if(force)editor_message(e,"Recovery checkpoint complete: %zu buffer%s in %s",written,written==1?"":"s",r->path);
-    return ok;
+    return !failure;
 }
 void editor_recovery_destroy(Editor *e) {
     Recovery *r=e->recovery;if(!r)return;
@@ -256,6 +263,6 @@ void editor_recovery_destroy(Editor *e) {
 void editor_recovery_finish(Editor *e,bool discard) {
     if(!e->safety_mode || !recovery_enabled(e)){editor_recovery_destroy(e);return;}
     if(discard)for(size_t i=0;i<e->buffer_count;i++)editor_recovery_forget(e,e->buffers[i]);
-    else if(!editor_recovery_tick(e,true))fprintf(stderr,"cpymacs: %s\n",e->message);
+    else if(!editor_recovery_tick(e,true))editor_diagnostic(e->message);
     editor_recovery_destroy(e);
 }

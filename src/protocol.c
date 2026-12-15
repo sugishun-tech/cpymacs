@@ -79,7 +79,7 @@ static bool drag_selection(Editor *e,json_object *req) {
     e->panes[e->active_pane].point=editor_buffer(e)->point;e->active_pane=target;editor_switch(e,b);e->group++;e->last_kind=0;
     bool ok=editor_replace_deferred(e,from,to-from,text,length);free(text);
     if(ok){b->point=destination+n;b->mark=destination;b->has_mark=b->mark_active=true;b->selection_origin=CP_SELECTION_MOUSE;b->goal_valid=false;
-        if(b->history_pos){Edit *d=&b->history[b->history_pos-1];d->after_point=b->point;d->after_mark=b->mark;}
+        if(b->history_pos){Edit *d=&b->history[b->history_pos-1];d->after_point=b->point;d->after_mark=b->mark;d->after_selection=editor_selection(b);}
         plugins_event(e,"text_changed");}
     return ok;
 }
@@ -98,12 +98,18 @@ json_object *editor_request(Editor *e,json_object *req) {
     /* Layout commands use the dimensions of this request, including commands
        without snapshots and the first input after a terminal resize. */
     e->rows=rows;e->cols=cols;
+    /* A separate client must not change the target of an outstanding
+       save/kill confirmation. Keep the prompt live for keys or C-g. */
+    if(e->close_mode && (!strcmp(op,"open") || !strcmp(op,"save") ||
+       !strcmp(op,"replace") || !strcmp(op,"set_text") || !strcmp(op,"point") ||
+       (!strcmp(op,"command") && strcmp(json_string(req,"name",""),"keyboard-quit") &&
+        strcmp(json_string(req,"name",""),"kill-emacs"))))
+        return failure("Finish or cancel the save/close prompt first");
     if(!strcmp(op,"open") || !strcmp(op,"replace") || !strcmp(op,"set_text") ||
        !strcmp(op,"point"))e->last_kind=0;
     if(!strcmp(op,"poll")) {
         if(!field_type(req,"since",json_type_int,true))return failure("poll requires an integer since token");
-        /* Idle connected clients can trigger a due checkpoint via poll; the
-         * local frontend still needs another request after 30 seconds. */
+        /* A poll can also trigger a due checkpoint. */
         if(e->safety_mode)editor_recovery_tick(e,false);
         if((uint64_t)json_int(req,"since",-1)==editor_state_id(e,rows,cols)){
             json_object *r=json_object_new_object();json_object_object_add(r,"ok",json_object_new_boolean(true));
@@ -121,7 +127,14 @@ json_object *editor_request(Editor *e,json_object *req) {
             if(!editor_key_valid(json_object_get_string(key),(size_t)length))
                 return failure("Every key must contain 1 to 80 UTF-8 bytes and use canonical control-key names");
         }
-        for(size_t i=0;i<json_object_array_length(keys) && !e->quit && !e->detach;i++)if(!editor_key(e,json_object_get_string(json_object_array_get_idx(keys,i))))ok=false;
+        char first_error[sizeof e->message];
+        for(size_t i=0;i<json_object_array_length(keys) && !e->quit && !e->detach;i++) {
+            if(!editor_key(e,json_object_get_string(json_object_array_get_idx(keys,i))) && ok) {
+                snprintf(first_error,sizeof first_error,"%s",*e->message?e->message:"Key failed");
+                ok=false;
+            }
+        }
+        if(!ok)editor_message(e,"%s",first_error);
     }else if(!strcmp(op,"insert") || !strcmp(op,"terminal_paste")) {
         if(!field_type(req,"text",json_type_string,true))return failure("text must be a string");
         const char *s=json_string(req,"text","");e->group++;e->last_kind=0;

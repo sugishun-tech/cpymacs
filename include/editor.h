@@ -14,7 +14,9 @@
 typedef struct {
     size_t at, removed_len, added_len, before_point, after_point;
     size_t before_mark, after_mark;
-    char *removed, *added;
+    Piece *inactive; /* Owns the portion currently outside the document. */
+    size_t append_start;
+    unsigned char before_selection, after_selection;
     uint64_t group, before_state, after_state;
     unsigned char before_eol, after_eol; /* 0=unchanged, 1=LF, 2=CRLF, 3=CR */
 } Edit;
@@ -142,10 +144,13 @@ Buffer *editor_by_id(Editor *e,int id);
 void editor_drop_buffer(Editor *e,Buffer *b);
 void editor_init(Editor *e);
 void editor_destroy(Editor *e);
+void editor_diagnostic(const char *message);
 void editor_message(Editor *e,const char *fmt,...);
 void editor_switch(Editor *e,Buffer *b);
 bool editor_open(Editor *e,const char *path);
 bool editor_save(Editor *e,const char *path,bool force);
+void editor_clear_history(Buffer *b);
+unsigned char editor_selection(const Buffer *b);
 bool editor_replace(Editor *e,size_t at,size_t count,const char *text,size_t length);
 /* Finalize command-specific cursor/history metadata before notifying hooks. */
 bool editor_replace_deferred(Editor *e,size_t at,size_t count,const char *text,size_t length);

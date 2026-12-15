@@ -78,7 +78,7 @@ static int word_face(Buffer *b,const char *text,size_t length) {
     return 0;
 }
 static void span(json_object *a,size_t start,size_t end,int style) {
-    if(!a || end<=start)return;json_object *s=json_object_new_array();
+    if(!a || end<=start)return;json_object *s=json_object_new_array_ext(3);
     json_object_array_add(s,json_object_new_int64((int64_t)start));json_object_array_add(s,json_object_new_int64((int64_t)end));json_object_array_add(s,json_object_new_int(style));json_object_array_add(a,s);
 }
 static unsigned scan(Buffer *b,const char *s,size_t n,unsigned state,json_object *out) {

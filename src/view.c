@@ -35,7 +35,7 @@ uint64_t editor_state_id(const Editor *e,int rows,int cols) {
     }
     for(size_t i=0;i<e->buffer_count;i++){
         const Buffer *b=e->buffers[i];HASH(b->id);HASH(b->revision);HASH(b->point);HASH(b->mark);
-        HASH(b->state);HASH(b->saved_state);HASH(b->mark_active);HASH(b->selection_origin);HASH(b->readonly);HASH(b->crlf);HASH(b->cr_only);
+        HASH(b->state);HASH(b->saved_state);HASH(b->has_mark);HASH(b->mark_active);HASH(b->selection_origin);HASH(b->readonly);HASH(b->crlf);HASH(b->cr_only);
         HASH(b->tab_width);HASH(b->indent_width);HASH(b->indent_tabs_mode);HASH(b->auto_indent);HASH(b->syntax.kind);
         STRING(b->name);STRING(b->path);STRING(b->mode);STRING(b->syntax.name);STRING(b->syntax.keywords);STRING(b->syntax.builtins);
     }
@@ -46,7 +46,7 @@ uint64_t editor_state_id(const Editor *e,int rows,int cols) {
 static void color_span(json_object *spans,size_t a,size_t z,int style) {
     if(a==z)return;size_t len=json_object_array_length(spans);
     if(len){json_object *last=json_object_array_get_idx(spans,len-1);if(json_object_get_int(json_object_array_get_idx(last,2))==style && (size_t)json_object_get_int64(json_object_array_get_idx(last,1))==a){json_object_array_put_idx(last,1,json_object_new_int64((int64_t)z));return;}}
-    json_object *s=json_object_new_array();json_object_array_add(s,json_object_new_int64((int64_t)a));json_object_array_add(s,json_object_new_int64((int64_t)z));json_object_array_add(s,json_object_new_int(style));json_object_array_add(spans,s);
+    json_object *s=json_object_new_array_ext(3);json_object_array_add(s,json_object_new_int64((int64_t)a));json_object_array_add(s,json_object_new_int64((int64_t)z));json_object_array_add(s,json_object_new_int(style));json_object_array_add(spans,s);
 }
 typedef struct {
     Buffer *buffer;
@@ -108,10 +108,11 @@ static unsigned char *search_styles(const SearchPaint *paint,Buffer *b,size_t at
     }
     free(raw);return faces;
 }
-static json_object *visible_line(Editor *e,Buffer *b,size_t row,size_t left,int cols,size_t point,const SearchPaint *search) {
+static json_object *visible_line(Editor *e,Buffer *b,size_t row,size_t left,int cols,size_t point,const SearchPaint *search,
+                                 size_t line_start,size_t eol_end) {
     enum { ZERO_WIDTH_BYTES=4096, EXTRA_CHUNK_BYTES=4096 };
-    json_object *result=json_object_new_object(),*styles=json_object_new_array();
-    size_t line_start=text_line_start(&b->text,row),eol_end=text_line_start(&b->text,row+1),end=eol_end;
+    json_object *result=json_object_new_object(),*styles=json_object_new_array_ext(4);
+    size_t end=eol_end;
     if(end>line_start && text_byte(&b->text,end-1)=='\n')end--;
     if(end>line_start && text_byte(&b->text,end-1)=='\r')end--;
     /* The usual unscrolled viewport already knows its byte position. Avoid
@@ -244,7 +245,7 @@ json_object *editor_snapshot(Editor *e,int rows,int cols) {
            document. Keep inactive panes usable after those edits as well. */
         if(textrows>0){if(row<p->top)p->top=row;if(row-p->top>=(size_t)textrows)p->top=row-(size_t)textrows+1;}
         if(textcols>0){if(column<p->left)p->left=column;if(column-p->left>=(size_t)textcols)p->left=column-(size_t)textcols+1;}
-        json_object *pane=json_object_new_object(),*lines=json_object_new_array();
+        json_object *pane=json_object_new_object(),*lines=json_object_new_array_ext(textrows);
         json_set_int(pane,"index",index);json_set_int(pane,"id",b->id);json_set_int(pane,"x",x);json_set_int(pane,"y",y);json_set_int(pane,"width",width);json_set_int(pane,"height",height);json_set_int(pane,"gutter",gutter);
         json_set_int(pane,"top",(int64_t)p->top);json_set_int(pane,"left",(int64_t)p->left);json_set_int(pane,"point",(int64_t)point);json_set_int(pane,"mark",(int64_t)b->mark);
         json_set_int(pane,"size",(int64_t)text_size(&b->text));json_set_int(pane,"characters",(int64_t)text_chars(&b->text));json_set_int(pane,"line_count",(int64_t)text_lines(&b->text));json_set_int(pane,"revision",(int64_t)b->revision);
@@ -258,10 +259,26 @@ json_object *editor_snapshot(Editor *e,int rows,int cols) {
         json_object_object_add(pane,"mark_active",json_object_new_boolean(b->mark_active));json_object_object_add(pane,"readonly",json_object_new_boolean(b->readonly));
         json_set_string(pane,"selection_origin",b->selection_origin==CP_SELECTION_MOUSE?"mouse":"keyboard");
         json_object_object_add(pane,"auto_indent",json_object_new_boolean(b->auto_indent));
+        /* Resolve the first row once. One bounded sequential read supplies
+         * ordinary line boundaries; jump through the index for long lines.
+         * A CR at the right edge of the read may be half a CRLF. */
+        size_t line_start=text_line_start(&b->text,p->top),block_start=line_start;
+        size_t count=text_size(&b->text)-block_start;
+        char block[8193];
+        if(count>=sizeof block)count=sizeof block-1;
+        text_copy(&b->text,block_start,count,block);block[count]=0;
         for(int r=0;r<textrows;r++) {
             size_t physical=p->top+(size_t)r;
             if(physical>=text_lines(&b->text)){json_object *empty=json_object_new_object();json_set_string(empty,"text","");json_set_int(empty,"line",-1);json_object_object_add(empty,"spans",json_object_new_array());json_object_array_add(lines,empty);}
-            else json_object_array_add(lines,visible_line(e,b,physical,p->left,textcols,point,&search));
+            else {
+                size_t offset=line_start-block_start,next;
+                if(offset<count)offset+=strcspn(block+offset,"\r\n");
+                if(offset<count && (block[offset]!='\r' || offset+1<count)) {
+                    next=block_start+offset+1+(size_t)(block[offset]=='\r' && block[offset+1]=='\n');
+                } else next=text_line_start(&b->text,physical+1);
+                json_object_array_add(lines,visible_line(e,b,physical,p->left,textcols,point,&search,line_start,next));
+                line_start=next;
+            }
         }
         size_t name_len=strlen(b->name);if(name_len>120)name_len=120;name_len=utf8_complete_prefix(b->name,name_len);
         char mode[512];snprintf(mode,sizeof mode,"%s %s [%s] %.*s  %zu:%zu  %s  %s",b->readonly?"%%-":b->state!=b->saved_state?"**":"--",index==e->active_pane?">":" ",e->safety_mode?"SAFETY":"FAST",(int)name_len,b->name,row+1,column,b->mode,b->crlf?"CRLF":b->cr_only?"CR":"LF");json_set_string(pane,"modeline",mode);

@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 
@@ -22,6 +23,9 @@ def _map_position(before: str, after: str, position: int) -> int:
     # The native buffer recognizes only LF, CRLF and CR. str.splitlines also
     # splits Unicode separators and form feeds, which are document characters.
     if before == after:
+        return min(max(position, 0), len(after))
+    # Avoid unbounded line lists and quadratic matching on generated files.
+    if any(text.count("\n") + text.count("\r") > 50000 for text in (before, after)):
         return min(max(position, 0), len(after))
     old_lines = re.findall(r"[^\r\n]*(?:\r\n|\r|\n|$)", before)
     new_lines = re.findall(r"[^\r\n]*(?:\r\n|\r|\n|$)", after)
@@ -57,14 +61,14 @@ def format_buffer(api):
                         ("autopep8", ["--in-place", "--ignore=E501"])):
         executable = shutil.which(name)
         if executable:
-            programs.append((executable, flags))
+            programs.append((os.path.abspath(executable), flags))
     if not programs:
         # The supplied .emacs deliberately ignores absent executables.
         return
+    if info["size"] > MAX_FORMAT_BYTES:
+        raise RuntimeError("Formatter size limit exceeded (16 MiB)")
     original = api.get_text()
     encoded = original.encode("utf-8")
-    if len(encoded) > MAX_FORMAT_BYTES:
-        raise RuntimeError("Formatter size limit exceeded (16 MiB)")
     old_character_point = len(encoded[:info["point"]].decode("utf-8"))
     source_dir = api.path.parent if api.path else None
     temp_dir = source_dir if source_dir and os.access(source_dir, os.W_OK) else None
@@ -78,7 +82,7 @@ def format_buffer(api):
             temporary.write(encoded)
         for executable, flags in programs:
             result = subprocess.run([executable, *flags, str(temp_path)],
-                                    cwd=source_dir, stdout=subprocess.PIPE,
+                                    cwd=source_dir, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, check=False,
                                     timeout=TIMEOUT_SECONDS)
             logs.append(result.stdout.decode("utf-8", errors="replace"))
@@ -87,9 +91,17 @@ def format_buffer(api):
                 raise RuntimeError(f"{Path(executable).name} failed with exit code "
                                    f"{result.returncode}; see *Python formatter*")
         # Limit malicious or broken tool output before allocating a large string.
-        if temp_path.stat().st_size > MAX_FORMAT_BYTES:
-            raise RuntimeError("Formatter output exceeds the 16 MiB safety limit")
-        formatted = temp_path.read_bytes().decode("utf-8")
+        fd = os.open(temp_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as result_file:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_nlink != 1:
+                raise RuntimeError("Unexpected formatter output file")
+            if st.st_size > MAX_FORMAT_BYTES:
+                raise RuntimeError("Formatter output exceeds the 16 MiB safety limit")
+            output = result_file.read(st.st_size + 1)
+            if len(output) != st.st_size:
+                raise RuntimeError("Formatter output changed while reading")
+        formatted = output.decode("utf-8")
         if "\x00" in formatted:
             raise RuntimeError("Formatter output contains a NUL byte")
         # Hooks or future asynchronous integrations must not overwrite newer work.

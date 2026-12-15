@@ -23,6 +23,10 @@ size_t text_lines(const Text *t);
 size_t text_chars(const Text *t);
 /* s may reference a valid slice of original or added, including across growth. */
 bool text_insert(Text *t, size_t at, const char *s, size_t n);
+/* Swap a document range with an exclusively owned, detached piece tree.
+ * Detached pieces share immutable byte storage with their original Text. */
+void text_exchange(Text *t, size_t at, size_t n, Piece **inactive);
+void text_discard(Piece *inactive);
 bool text_delete(Text *t, size_t at, size_t n);
 char *text_slice(const Text *t, size_t at, size_t n);
 void text_copy(const Text *t, size_t at, size_t n, char *out);

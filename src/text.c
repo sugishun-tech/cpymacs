@@ -199,7 +199,7 @@ bool text_insert(Text *t,size_t at,const char *s,size_t n) {
         t->added=xrealloc(t->added,cap); t->added_cap=cap;
         if(aliases)s=t->added+source_offset;
     }
-    memcpy(t->added+t->added_len,s,n); t->added[end]=0;
+    memmove(t->added+t->added_len,s,n); t->added[end]=0;
     Piece *a,*b;size_t offset=t->added_len;t->added_len=end;
     if(!append_at(t->root,at,offset,t->added+offset,n)) {
         split(t,t->root,at,&a,&b);
@@ -207,10 +207,19 @@ bool text_insert(Text *t,size_t at,const char *s,size_t n) {
     }
     return true;
 }
+void text_discard(Piece *inactive) { destroy(inactive); }
+void text_exchange(Text *t,size_t at,size_t n,Piece **inactive) {
+    Piece *a,*b,*c;
+    split(t,t->root,at,&a,&b);
+    if(n)split(t,b,n,&b,&c);
+    else {c=b;b=NULL;}
+    t->root=join(join(a,*inactive),c);
+    *inactive=b;
+}
 bool text_delete(Text *t,size_t at,size_t n) {
     if(at>text_size(t) || n>text_size(t)-at || !text_boundary(t,at) || !text_boundary(t,at+n)) return false;
     if(!n)return true;
-    Piece *a,*b,*c; split(t,t->root,at,&a,&b); split(t,b,n,&b,&c); destroy(b); t->root=join(a,c); return true;
+    Piece *cut=NULL;text_exchange(t,at,n,&cut);destroy(cut);return true;
 }
 static void copy_range(const Text *t,const Piece *p,size_t at,size_t n,char **out) {
     if(!p || !n) return;
