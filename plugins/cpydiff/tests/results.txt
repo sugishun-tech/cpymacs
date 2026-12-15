@@ -1,0 +1,45 @@
+test_boundary_guard (test_core.Algorithm.test_boundary_guard) ... ok
+test_directory (test_core.Algorithm.test_directory) ... ok
+test_eol (test_core.Algorithm.test_eol) ... ok
+test_exact (test_core.Algorithm.test_exact) ... ok
+test_folded_virtual_alignment (test_core.Algorithm.test_folded_virtual_alignment) ... ok
+test_ignore_space (test_core.Algorithm.test_ignore_space) ... ok
+test_limits (test_core.Algorithm.test_limits) ... ok
+test_merge_adjacency_and_insertions (test_core.Algorithm.test_merge_adjacency_and_insertions) ... ok
+test_merge_properties (test_core.Algorithm.test_merge_properties) ... ok
+test_myers_minimal (test_core.Algorithm.test_myers_minimal) ... ok
+test_roundtrip (test_core.Algorithm.test_roundtrip) ... ok
+test_auto_merge (test_editor.Editor.test_auto_merge) ... ok
+test_cancel_invalid_input_and_reentry (test_editor.Editor.test_cancel_invalid_input_and_reentry) ... ok
+test_cannot_apply_to_ancestor (test_editor.Editor.test_cannot_apply_to_ancestor) ... ok
+test_closed_source_and_name_reuse (test_editor.Editor.test_closed_source_and_name_reuse) ... ok
+test_custom_bindings_and_global_flags (test_editor.Editor.test_custom_bindings_and_global_flags) ... ok
+test_directory_drilldown (test_editor.Editor.test_directory_drilldown) ... ok
+test_equal_empty_insert_delete (test_editor.Editor.test_equal_empty_insert_delete) ... ok
+test_exact_merge_both_ways_and_native_undo (test_editor.Editor.test_exact_merge_both_ways_and_native_undo) ... ok
+test_existing_undo_unsaved_and_no_alias_buffers (test_editor.Editor.test_existing_undo_unsaved_and_no_alias_buffers) ... ok
+test_external_file_and_before_save_hook (test_editor.Editor.test_external_file_and_before_save_hook) ... ok
+test_full_buffer_table (test_editor.Editor.test_full_buffer_table) ... ok
+test_hooks_and_new_edits (test_editor.Editor.test_hooks_and_new_edits) ... ok
+test_large_scroll_and_resize (test_editor.Editor.test_large_scroll_and_resize) ... ok
+test_limit_refuses_to_merge (test_editor.Editor.test_limit_refuses_to_merge) ... ok
+test_mx_layout_binding_and_cleanup (test_editor.Editor.test_mx_layout_binding_and_cleanup) ... ok
+test_read_only (test_editor.Editor.test_read_only) ... ok
+test_repeated_access_and_name_collision (test_editor.Editor.test_repeated_access_and_name_collision) ... ok
+test_safety_rejection (test_editor.Editor.test_safety_rejection) ... ok
+test_save_bom_and_trailing_whitespace (test_editor.Editor.test_save_bom_and_trailing_whitespace) ... ok
+test_single_buffer_slot_fallback (test_editor.Editor.test_single_buffer_slot_fallback) ... ok
+test_single_pane_retry (test_editor.Editor.test_single_pane_retry) ... ok
+test_stale_source_guard_preserves_native_edits (test_editor.Editor.test_stale_source_guard_preserves_native_edits) ... ok
+test_symlink_parent_resolution (test_editor.Editor.test_symlink_parent_resolution) ... ok
+test_three_way (test_editor.Editor.test_three_way) ... ok
+test_too_large_and_bad_encoding (test_editor.Editor.test_too_large_and_bad_encoding) ... ok
+test_view_changed_by_user (test_editor.Editor.test_view_changed_by_user) ... ok
+test_whitespace_and_strict_eol (test_editor.Editor.test_whitespace_and_strict_eol) ... ok
+test_cancel_and_unsaved (test_pty.Terminal.test_cancel_and_unsaved) ... ok
+test_real_keys (test_pty.Terminal.test_real_keys) ... ok
+
+----------------------------------------------------------------------
+Ran 40 tests in 2.987s
+
+OK

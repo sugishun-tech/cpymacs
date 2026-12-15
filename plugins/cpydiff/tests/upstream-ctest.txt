@@ -1,0 +1,66 @@
+Internal ctest changing into directory: build
+Test project build
+      Start  1: audit_regressions
+      Start  2: terminal_palette
+      Start  3: terminal_colors
+ 1/30 Test  #2: terminal_palette .................   Passed    0.05 sec
+      Start  4: terminal_input
+ 2/30 Test  #1: audit_regressions ................   Passed    0.49 sec
+      Start  5: render_protocol
+ 3/30 Test  #5: render_protocol ..................   Passed    1.68 sec
+      Start  6: search_ui
+ 4/30 Test  #6: search_ui ........................   Passed    0.27 sec
+      Start  7: core_regressions
+ 5/30 Test  #7: core_regressions .................   Passed    0.43 sec
+      Start  8: view_randomized
+ 6/30 Test  #8: view_randomized ..................   Passed    0.44 sec
+      Start  9: window_layout
+ 7/30 Test  #9: window_layout ....................   Passed    2.01 sec
+      Start 10: emacs_window_reference
+ 8/30 Test #10: emacs_window_reference ...........   Passed    0.16 sec
+      Start 11: python_api
+ 9/30 Test #11: python_api .......................   Passed    1.27 sec
+      Start 12: frontends
+10/30 Test #12: frontends ........................   Passed    1.31 sec
+      Start 13: execution_modes
+11/30 Test #13: execution_modes ..................   Passed    0.26 sec
+      Start 14: terminal_stream
+12/30 Test #14: terminal_stream ..................   Passed    0.86 sec
+      Start 15: edit_model
+13/30 Test #15: edit_model .......................   Passed    1.70 sec
+      Start 16: text_properties
+14/30 Test #16: text_properties ..................   Passed    0.96 sec
+      Start 17: backend_framing
+15/30 Test #17: backend_framing ..................   Passed    0.23 sec
+      Start 18: json_protocol
+16/30 Test #18: json_protocol ....................   Passed    0.31 sec
+      Start 19: syntax_state
+17/30 Test #19: syntax_state .....................   Passed    0.22 sec
+      Start 20: storage_regressions
+18/30 Test #20: storage_regressions ..............   Passed    0.15 sec
+      Start 21: storage_safety
+19/30 Test #21: storage_safety ...................   Passed    0.82 sec
+      Start 22: text_safety
+20/30 Test #22: text_safety ......................   Passed    0.77 sec
+      Start 23: safety_cli
+21/30 Test #23: safety_cli .......................   Passed    3.93 sec
+      Start 24: recovery
+22/30 Test  #3: terminal_colors ..................   Passed   18.60 sec
+      Start 25: editing_regressions
+23/30 Test #24: recovery .........................   Passed    1.19 sec
+      Start 26: indentation
+24/30 Test #26: indentation ......................   Passed    2.09 sec
+      Start 27: mode_settings
+25/30 Test #25: editing_regressions ..............   Passed    3.20 sec
+      Start 28: exit_prompts
+26/30 Test #27: mode_settings ....................   Passed    1.25 sec
+      Start 29: integration
+27/30 Test #28: exit_prompts .....................   Passed    2.53 sec
+      Start 30: documentation
+28/30 Test #30: documentation ....................   Passed    0.21 sec
+29/30 Test  #4: terminal_input ...................   Passed   26.14 sec
+30/30 Test #29: integration ......................   Passed    5.45 sec
+
+100% tests passed, 0 tests failed out of 30
+
+Total Test time (real) =  28.27 sec

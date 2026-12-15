@@ -1,0 +1,447 @@
+{
+  "os": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "python": "3.12.16",
+  "version": "0.1.0",
+  "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "editor": {
+    "base": {
+      "startup": {
+        "median_ms": 34.0825,
+        "p95_ms": 41.4309,
+        "n": 25
+      },
+      "typing": {
+        "median_ms": 1.8678,
+        "p95_ms": 3.0604,
+        "n": 25
+      },
+      "movement": {
+        "median_ms": 2.2054,
+        "p95_ms": 3.4358,
+        "n": 25
+      }
+    },
+    "installed": {
+      "startup": {
+        "median_ms": 34.9464,
+        "p95_ms": 48.836,
+        "n": 25
+      },
+      "typing": {
+        "median_ms": 1.9101,
+        "p95_ms": 3.6795,
+        "n": 25
+      },
+      "movement": {
+        "median_ms": 2.1419,
+        "p95_ms": 2.9776,
+        "n": 25
+      }
+    },
+    "after_quit": {
+      "startup": {
+        "median_ms": 34.5645,
+        "p95_ms": 45.187,
+        "n": 25
+      },
+      "typing": {
+        "median_ms": 2.5134,
+        "p95_ms": 3.9449,
+        "n": 25
+      },
+      "movement": {
+        "median_ms": 2.531,
+        "p95_ms": 4.3643,
+        "n": 25
+      }
+    }
+  },
+  "comparison": [
+    {
+      "case": "sparse",
+      "bytes_A": 2200000,
+      "bytes_B": 2199980,
+      "message": "Ediff 1/2 exact | a A>B b B>A u/U TAB save:B ? q",
+      "median_peak_delta_KiB": 41300,
+      "measures": {
+        "open": {
+          "median_ms": 104.3995,
+          "p95_ms": 195.4556,
+          "n": 7
+        },
+        "n": {
+          "median_ms": 0.7125,
+          "p95_ms": 0.7914,
+          "n": 7
+        },
+        "p": {
+          "median_ms": 0.6966,
+          "p95_ms": 0.831,
+          "n": 7
+        },
+        "v": {
+          "median_ms": 0.5217,
+          "p95_ms": 0.6522,
+          "n": 7
+        },
+        "V": {
+          "median_ms": 0.622,
+          "p95_ms": 0.693,
+          "n": 7
+        },
+        ".": {
+          "median_ms": 0.6326,
+          "p95_ms": 0.7162,
+          "n": 7
+        },
+        "r": {
+          "median_ms": 9.193,
+          "p95_ms": 12.7204,
+          "n": 7
+        },
+        "a": {
+          "median_ms": 47.5277,
+          "p95_ms": 86.9933,
+          "n": 7
+        },
+        "q": {
+          "median_ms": 0.5473,
+          "p95_ms": 0.6672,
+          "n": 7
+        }
+      }
+    },
+    {
+      "case": "equal",
+      "bytes_A": 2200000,
+      "bytes_B": 2200000,
+      "message": "Ediff 0/0 | identical (exact) | q close",
+      "median_peak_delta_KiB": 30108,
+      "measures": {
+        "open": {
+          "median_ms": 90.6484,
+          "p95_ms": 95.9595,
+          "n": 7
+        },
+        "n": {
+          "median_ms": 0.3971,
+          "p95_ms": 0.7523,
+          "n": 7
+        },
+        "p": {
+          "median_ms": 0.3103,
+          "p95_ms": 0.4322,
+          "n": 7
+        },
+        "v": {
+          "median_ms": 0.376,
+          "p95_ms": 0.4867,
+          "n": 7
+        },
+        "V": {
+          "median_ms": 0.5217,
+          "p95_ms": 0.5594,
+          "n": 7
+        },
+        ".": {
+          "median_ms": 0.4364,
+          "p95_ms": 0.5884,
+          "n": 7
+        },
+        "r": {
+          "median_ms": 9.1415,
+          "p95_ms": 12.7307,
+          "n": 7
+        },
+        "a": {
+          "median_ms": 0.4697,
+          "p95_ms": 0.7998,
+          "n": 7
+        },
+        "q": {
+          "median_ms": 0.4927,
+          "p95_ms": 2.4509,
+          "n": 7
+        }
+      }
+    },
+    {
+      "case": "tiny",
+      "bytes_A": 8,
+      "bytes_B": 8,
+      "message": "Ediff 1/1 exact | a A>B b B>A u/U TAB save:B ? q",
+      "median_peak_delta_KiB": 588,
+      "measures": {
+        "open": {
+          "median_ms": 5.1203,
+          "p95_ms": 5.3889,
+          "n": 7
+        },
+        "n": {
+          "median_ms": 0.4611,
+          "p95_ms": 0.6049,
+          "n": 7
+        },
+        "p": {
+          "median_ms": 0.3937,
+          "p95_ms": 0.5243,
+          "n": 7
+        },
+        "v": {
+          "median_ms": 0.3503,
+          "p95_ms": 0.4187,
+          "n": 7
+        },
+        "V": {
+          "median_ms": 0.3901,
+          "p95_ms": 0.5264,
+          "n": 7
+        },
+        ".": {
+          "median_ms": 0.3366,
+          "p95_ms": 0.4085,
+          "n": 7
+        },
+        "r": {
+          "median_ms": 0.486,
+          "p95_ms": 0.502,
+          "n": 7
+        },
+        "a": {
+          "median_ms": 0.4896,
+          "p95_ms": 0.6526,
+          "n": 7
+        },
+        "q": {
+          "median_ms": 0.3149,
+          "p95_ms": 0.4516,
+          "n": 7
+        }
+      }
+    },
+    {
+      "case": "coarse",
+      "bytes_A": 200000,
+      "bytes_B": 200000,
+      "message": "Ediff 1/1 | coarse region, copying disabled",
+      "median_peak_delta_KiB": 13264,
+      "measures": {
+        "open": {
+          "median_ms": 66.0397,
+          "p95_ms": 75.4091,
+          "n": 7
+        },
+        "n": {
+          "median_ms": 1.2529,
+          "p95_ms": 2.3528,
+          "n": 7
+        },
+        "p": {
+          "median_ms": 1.1583,
+          "p95_ms": 2.757,
+          "n": 7
+        },
+        "v": {
+          "median_ms": 1.2405,
+          "p95_ms": 3.0812,
+          "n": 7
+        },
+        "V": {
+          "median_ms": 1.3208,
+          "p95_ms": 5.1012,
+          "n": 7
+        },
+        ".": {
+          "median_ms": 1.2397,
+          "p95_ms": 2.3397,
+          "n": 7
+        },
+        "r": {
+          "median_ms": 16.7202,
+          "p95_ms": 19.5413,
+          "n": 7
+        },
+        "a": {
+          "median_ms": 0.5577,
+          "p95_ms": 1.7796,
+          "n": 7
+        },
+        "q": {
+          "median_ms": 0.4387,
+          "p95_ms": 0.9633,
+          "n": 7
+        }
+      }
+    }
+  ],
+  "algorithms": {
+    "unique": {
+      "SequenceMatcher": {
+        "median_ms": 0.7731,
+        "p95_ms": 0.9515,
+        "n": 5,
+        "hunks": 3,
+        "coarse": 0,
+        "replaced_lines": 3
+      },
+      "Myers_capped": {
+        "median_ms": 0.1783,
+        "p95_ms": 0.2131,
+        "n": 5,
+        "hunks": 3,
+        "coarse": 0,
+        "replaced_lines": 3
+      },
+      "Patience_single_pass": {
+        "median_ms": 0.7143,
+        "p95_ms": 0.7899,
+        "n": 5,
+        "hunks": 3,
+        "coarse": 0,
+        "replaced_lines": 3
+      },
+      "Histogram_prototype": {
+        "median_ms": 1.0032,
+        "p95_ms": 1.393,
+        "n": 5,
+        "hunks": 3,
+        "coarse": 3,
+        "replaced_lines": 3
+      },
+      "cpydiff": {
+        "median_ms": 0.0754,
+        "p95_ms": 0.0817,
+        "n": 5,
+        "hunks": 3,
+        "coarse": 0,
+        "replaced_lines": 3
+      }
+    },
+    "repeated": {
+      "SequenceMatcher": {
+        "median_ms": 243.2303,
+        "p95_ms": 293.6637,
+        "n": 5,
+        "hunks": 3,
+        "coarse": 0,
+        "replaced_lines": 1284
+      },
+      "Myers_capped": {
+        "median_ms": 0.1817,
+        "p95_ms": 0.2023,
+        "n": 5,
+        "hunks": 4,
+        "coarse": 0,
+        "replaced_lines": 6
+      },
+      "Patience_single_pass": {
+        "median_ms": 0.1505,
+        "p95_ms": 0.2001,
+        "n": 5,
+        "hunks": 1,
+        "coarse": 1,
+        "replaced_lines": 1291
+      },
+      "Histogram_prototype": {
+        "median_ms": 0.5446,
+        "p95_ms": 0.593,
+        "n": 5,
+        "hunks": 1,
+        "coarse": 1,
+        "replaced_lines": 1291
+      },
+      "cpydiff": {
+        "median_ms": 0.0735,
+        "p95_ms": 0.0751,
+        "n": 5,
+        "hunks": 3,
+        "coarse": 0,
+        "replaced_lines": 3
+      }
+    },
+    "rewrite": {
+      "SequenceMatcher": {
+        "median_ms": 0.3477,
+        "p95_ms": 0.3785,
+        "n": 5,
+        "hunks": 1,
+        "coarse": 0,
+        "replaced_lines": 1500
+      },
+      "Myers_capped": {
+        "median_ms": 1.4183,
+        "p95_ms": 1.6009,
+        "n": 5,
+        "hunks": 1,
+        "coarse": 1,
+        "replaced_lines": 1500
+      },
+      "Patience_single_pass": {
+        "median_ms": 0.2981,
+        "p95_ms": 0.3325,
+        "n": 5,
+        "hunks": 1,
+        "coarse": 1,
+        "replaced_lines": 1500
+      },
+      "Histogram_prototype": {
+        "median_ms": 0.3929,
+        "p95_ms": 0.4004,
+        "n": 5,
+        "hunks": 1,
+        "coarse": 1,
+        "replaced_lines": 1500
+      },
+      "cpydiff": {
+        "median_ms": 1.7726,
+        "p95_ms": 2.0951,
+        "n": 5,
+        "hunks": 1,
+        "coarse": 0,
+        "replaced_lines": 1500
+      }
+    },
+    "shift": {
+      "SequenceMatcher": {
+        "median_ms": 0.6,
+        "p95_ms": 0.7321,
+        "n": 5,
+        "hunks": 2,
+        "coarse": 0,
+        "replaced_lines": 240
+      },
+      "Myers_capped": {
+        "median_ms": 1.3398,
+        "p95_ms": 1.4784,
+        "n": 5,
+        "hunks": 1,
+        "coarse": 1,
+        "replaced_lines": 1500
+      },
+      "Patience_single_pass": {
+        "median_ms": 0.719,
+        "p95_ms": 0.8889,
+        "n": 5,
+        "hunks": 2,
+        "coarse": 0,
+        "replaced_lines": 240
+      },
+      "Histogram_prototype": {
+        "median_ms": 1.6754,
+        "p95_ms": 1.6962,
+        "n": 5,
+        "hunks": 2,
+        "coarse": 0,
+        "replaced_lines": 240
+      },
+      "cpydiff": {
+        "median_ms": 0.6654,
+        "p95_ms": 0.8022,
+        "n": 5,
+        "hunks": 2,
+        "coarse": 0,
+        "replaced_lines": 240
+      }
+    }
+  }
+}
