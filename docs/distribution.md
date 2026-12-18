@@ -7,15 +7,15 @@ Run these commands in the download directory. The same APT command upgrades
 an earlier package and resolves runtime dependencies.
 
 ```sh
-sha256sum --check --strict cpymacs_0.2.10-1_amd64.deb.sha256
-dpkg-deb --info cpymacs_0.2.10-1_amd64.deb
+sha256sum --check --strict cpymacs_0.2.11-1_amd64.deb.sha256
+dpkg-deb --info cpymacs_0.2.11-1_amd64.deb
 sudo apt-get update
-sudo apt-get install ./cpymacs_0.2.10-1_amd64.deb
+sudo apt-get install ./cpymacs_0.2.11-1_amd64.deb
 /usr/bin/cpymacs --version
 /usr/bin/cpymacs --safety
 ```
 
-Use a package built for the installed Debian suite. The 0.2.10 verification
+Use a package built for the installed Debian suite. The 0.2.11 verification
 target was Debian 13 (trixie). Check `type -a cpymacs` for a previous manual
 install under `/usr/local` that takes precedence in the shell. Back up a
 manually installed tree under `/usr` before giving those paths to dpkg.
@@ -48,7 +48,7 @@ It runs without a Git checkout.
 
 ```sh
 python3 packaging/test_release.py
-python3 packaging/release.py 0.2.10
+python3 packaging/release.py 0.2.11
 (cd build-deb && sha256sum --check --strict *.sha256 && dpkg-deb --info ./*.deb)
 ```
 
@@ -56,7 +56,7 @@ To exercise an upgrade, supply a trusted previous package. The scripts under
 `packaging/` that install and purge software run inside disposable images.
 
 ```sh
-python3 packaging/release.py 0.2.10 --output build-upgrade --previous /path/to/previous.deb
+python3 packaging/release.py 0.2.11 --output build-upgrade --previous /path/to/previous.deb
 ```
 
 A fresh `debian:stable-slim` image provides both stages. The build checks the
@@ -90,8 +90,8 @@ sha256sum --check --strict --quiet MANIFEST.sha256
 After the reviewed commit is on the intended branch, tag that commit once.
 
 ```sh
-git tag -a 0.2.10 -m 'cpymacs 0.2.10'
-git push origin refs/tags/0.2.10
+git tag -a 0.2.11 -m 'cpymacs 0.2.11'
+git push origin refs/tags/0.2.11
 ```
 
 The tag workflow accepts only exact numeric `X.Y.Z` names with no leading

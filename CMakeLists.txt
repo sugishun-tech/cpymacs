@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.18)
-project(cpymacs VERSION 0.2.10 LANGUAGES C)
+project(cpymacs VERSION 0.2.11 LANGUAGES C)
 include(GNUInstallDirs)
 include(CTest)
 option(CPYMACS_SANITIZERS "Enable address and undefined-behavior sanitizers" OFF)

@@ -27,7 +27,7 @@ class Transport(unittest.TestCase):
                         TERM="xterm-256color", LC_ALL="C.UTF-8")
 
     def start(self, *args, **kwargs):
-        proc = subprocess.Popen([BINARY, "-q", *args], stderr=subprocess.PIPE,
+        proc = subprocess.Popen([BINARY, *args], stderr=subprocess.PIPE,
                                 env=self.env, **kwargs)
 
         def cleanup():
@@ -75,7 +75,7 @@ class Transport(unittest.TestCase):
             'subprocess.run([sys.executable, "-c", "print(123)"], check=True)\n'
             'assert os.read(0, 1) == b""\n'
             'api.status("ready")\n')
-        proc = self.start("--batch", "--config", config, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        proc = self.start("-q", "--batch", "--config", config, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         out, err = proc.communicate(b'{"op":"hello"}\n', timeout=8)
         self.assertEqual(proc.returncode, 0, err)
         self.assertEqual(len(out.splitlines()), 1, out[:100])
@@ -87,7 +87,7 @@ class Transport(unittest.TestCase):
         config = self.root / "slow.py"
         marker = self.root / "loading"
         config.write_text(f"from pathlib import Path\nimport time\nPath({str(marker)!r}).touch()\ntime.sleep(0.3)\n")
-        proc = self.terminal("--config", config)
+        proc = self.terminal("-q", "--config", config)
         self.read_until(b"\x1b[?2004h")
         until = time.monotonic() + 4
         while not marker.exists() and time.monotonic() < until:
@@ -102,16 +102,25 @@ class Transport(unittest.TestCase):
     def test_startup_exit_status_is_visible(self):
         config = self.root / "exit.py"
         config.write_text("import os\nos._exit(42)\n")
-        self.failure(self.terminal("--config", config), b"exited with status 42")
+        self.failure(self.terminal("-q", "--config", config), b"exited with status 42")
 
     def test_idle_child_death_restores_tty_without_another_key(self):
         config = self.root / "pid.py"
         pid = self.root / "backend.pid"
         config.write_text(f"import os, pathlib\npathlib.Path({str(pid)!r}).write_text(str(os.getpid()))\n")
-        proc = self.terminal("--config", config)
+        proc = self.terminal("-q", "--config", config)
         self.read_until(b"scratch")
         os.kill(int(pid.read_text()), signal.SIGKILL)
         self.failure(proc, b"signal 9")
+
+    def test_connect_reaches_socket_without_backend_options(self):
+        # Exercise the same launcher even where Unix listeners are unavailable.
+        proc = self.terminal("--connect", str(self.root / "missing.sock"))
+        status = proc.wait(timeout=3)
+        errors = proc.stderr.read()
+        self.assertEqual(status, 1, errors)
+        self.assertIn(b"cpymacs connection:", errors)
+        self.assertEqual(termios.tcgetattr(self.slave), self.original)
 
     def test_truncated_reply_restores_tty(self):
         path = str(self.root / "test.sock")
@@ -124,14 +133,19 @@ class Transport(unittest.TestCase):
             server.listen(1)
             server.settimeout(5)
             proc = self.terminal("--connect", path)
+            ready, _, _ = select.select([server, proc.stderr], [], [], 5)
+            if server not in ready:
+                message = os.read(proc.stderr.fileno(), 4096) if proc.stderr in ready else b"timeout"
+                self.fail(f"frontend did not connect: {message!r}")
             with server.accept()[0] as peer:
                 peer.settimeout(5)
-                self.assertIn(b"snapshot", peer.recv(1024))
+                with peer.makefile("rb") as stream:
+                    self.assertEqual(json.loads(stream.readline())["op"], "snapshot")
                 peer.sendall(b'{"ok":true')
             self.failure(proc, b"Protocol error")
 
     def test_termination_during_backpressure_checkpoints_latest_edit(self):
-        proc = self.start("--safety", "--batch", "--no-python",
+        proc = self.start("-q", "--safety", "--batch", "--no-python",
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         for text in ("first", "x" * (2**20)):
             proc.stdin.write(json.dumps(dict(op="insert", text=text, no_snapshot=True)).encode()+b"\n")

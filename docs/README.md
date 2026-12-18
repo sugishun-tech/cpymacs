@@ -12,7 +12,7 @@ Open the [offline manual](index.html) in a browser or start with the
 | Customize Python or port Emacs settings | [API](api.html), [plugins](plugins.html), [migration](migration.html) |
 | Understand or extend the editor | [Architecture](architecture.html), [client protocol](protocol.html) |
 | Build, test, install and publish a Debian package | [Distribution](distribution.md), [provenance and notices](provenance.md) |
-| Check the current tests, measurements and limitations | [0.2.10 verification](verification-0.2.10.md) |
+| Check the transport test fix and earlier measurements | [0.2.11 changes](../CHANGELOG.md), [0.2.10 verification](verification-0.2.10.md) |
 
 ## Development
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.11 - 2026-12-19
+
+- Fix the CI transport test. Its launcher passed the backend-only option `-q` to `--connect`, so the frontend rejected its arguments before reaching the test server. Pass `-q` only when starting a local backend.
+- Exercise connection argument handling even on hosts that deny Unix listeners. Report startup errors directly and read the complete snapshot request before simulating a truncated reply.
+- The 0.2.10 tag already exists. Use 0.2.11 for the corrected package. Editor behavior and cpydiff 0.1.1 are unchanged.
+
 ## 0.2.10 - 2026-12-19
 
 - Recognize both CSI encodings of F8 and bracketed paste throughout manual capture. A malformed mouse report can no longer hide NUL or swallow cancellation. Reject truncated UTF-8 before a raw C1 end marker without losing the next key. Keep target-EOL conversion, literal mode and terminal mouse ownership unchanged.
