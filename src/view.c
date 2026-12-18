@@ -129,7 +129,7 @@ static json_object *visible_line(Editor *e,Buffer *b,size_t row,size_t left,int 
     json_object *lex=NULL;size_t spanindex=0;
     /* Large-file and pathological-line guards bound interactive lexing work. */
     if(e->show_highlight && b->syntax.kind && text_size(&b->text)<=16u*1024u*1024u && end-line_start<=256u*1024u)
-        lex=editor_line_spans(b,row,NULL,end-line_start);
+        lex=editor_visible_spans(b,row,end-line_start,at-line_start,(size_t)cols);
     size_t span_count=lex?json_object_array_length(lex):0;
     size_t sel_a=b->mark<point?b->mark:point,sel_z=b->mark>point?b->mark:point;
     bool visible_base=false;size_t right=left+(size_t)cols;

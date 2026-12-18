@@ -265,11 +265,15 @@ static bool unresolved_symlink(const char *path) {
     /* Canonical names must never become replacement symlinks on save. */
     struct stat st;return lstat(path,&st)==0 && S_ISLNK(st.st_mode);
 }
-static bool same_file_state(const struct stat *a,const struct stat *b) {
+/* Installing a verified temporary with rename/link can change ctime. */
+static bool same_except_ctime(const struct stat *a,const struct stat *b) {
     return a->st_dev==b->st_dev && a->st_ino==b->st_ino && a->st_size==b->st_size
         && a->st_mode==b->st_mode && a->st_uid==b->st_uid && a->st_gid==b->st_gid
         && a->st_nlink==b->st_nlink
-        && a->st_mtim.tv_sec==b->st_mtim.tv_sec && a->st_mtim.tv_nsec==b->st_mtim.tv_nsec
+        && a->st_mtim.tv_sec==b->st_mtim.tv_sec && a->st_mtim.tv_nsec==b->st_mtim.tv_nsec;
+}
+static bool same_file_state(const struct stat *a,const struct stat *b) {
+    return same_except_ctime(a,b)
         && a->st_ctim.tv_sec==b->st_ctim.tv_sec && a->st_ctim.tv_nsec==b->st_ctim.tv_nsec;
 }
 static bool digest_bytes(const void *data,size_t length,unsigned char digest[32]) {
@@ -346,7 +350,7 @@ static int transaction_file(int directory,char name[96],mode_t mode) {
     }
     errno=EEXIST;return -1;
 }
-static bool temporary_matches(int directory,const char *name,const struct stat *st) {
+static bool single_link_matches(int directory,const char *name,const struct stat *st) {
     struct stat named;
     if(fstatat(directory,name,&named,AT_SYMLINK_NOFOLLOW)!=0)return false;
     if(named.st_nlink!=1 || !same_file_state(st,&named)){errno=EBUSY;return false;}
@@ -420,16 +424,35 @@ static bool source_unchanged(int source,const struct stat *before) {
     struct stat after;if(fstat(source,&after)!=0)return false;
     if(!same_file_state(before,&after)){errno=EBUSY;return false;}return true;
 }
-static bool backup_previous(int directory,const char *path,int source,
-                            const struct stat *original,const unsigned char *expected,
-                            unsigned char digest[32]) {
-    if(mkdirat(directory,".cpymacs-backups",0700)!=0 && errno!=EEXIST)return false;
+typedef struct {
+    char name[176];
+    struct stat file;
+} BackupRecord;
+static int open_backup_directory(int directory) {
     int backup=openat(directory,".cpymacs-backups",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
-    if(backup<0)return false;
+    if(backup<0)return -1;
     struct stat permissions;
     if(fstat(backup,&permissions)!=0 || permissions.st_uid!=geteuid() || (permissions.st_mode&0077)) {
-        close(backup);errno=EPERM;return false;
+        close(backup);errno=EPERM;return -1;
     }
+    return backup;
+}
+static bool backup_still_named(int directory,const BackupRecord *record) {
+    int backup=open_backup_directory(directory);
+    if(backup<0)return false;
+    bool ok=single_link_matches(backup,record->name,&record->file);
+    int error=errno;
+    if(close(backup)!=0 && ok)return false;
+    if(!ok)errno=error;
+    return ok;
+}
+static bool backup_previous(int directory,const char *path,int source,
+                            const struct stat *original,const unsigned char *expected,
+                            BackupRecord *record) {
+    if(mkdirat(directory,".cpymacs-backups",0700)!=0 && errno!=EEXIST)return false;
+    int backup=open_backup_directory(directory);
+    if(backup<0)return false;
+    unsigned char digest[32];
     char temporary[96]="";int target=transaction_file(backup,temporary,0600);bool ok=target>=0;
     int error=ok?0:errno;
     if(ok && !copy_digest(source,target,digest)){error=errno;ok=false;}
@@ -463,10 +486,13 @@ static bool backup_previous(int directory,const char *path,int source,
                 if(!copy_digest(latest,-1,prior_digest) || !source_unchanged(latest,&previous)){error=errno;ok=false;}
                 else duplicate=!memcmp(prior_digest,digest,32);
             }
-            if(duplicate && fsync(latest)!=0){error=errno;ok=false;}
+            if(duplicate) {
+                record->file=previous;
+                if(fsync(latest)!=0){error=errno;ok=false;}
+            }
             if(close(latest)!=0 && ok){error=errno;ok=false;}
         }
-        if(ok && !temporary_matches(backup,temporary,&snapshot)) {
+        if(ok && !single_link_matches(backup,temporary,&snapshot)) {
             error=errno;ok=false;temporary[0]=0;
         }
         /* Three distinct previous on-disk versions, newest .1; never follow a
@@ -476,10 +502,14 @@ static bool backup_previous(int directory,const char *path,int source,
             snprintf(newer,sizeof newer,"%s.%d",stem,generation+1);
             if(renameat(backup,older,backup,newer)!=0 && errno!=ENOENT){error=errno;ok=false;}
         }
-        snprintf(newer,sizeof newer,"%s.1",stem);
+        snprintf(record->name,sizeof record->name,"%s.1",stem);
         if(ok && !duplicate) {
-            if(renameat(backup,temporary,backup,newer)!=0){error=errno;ok=false;}
-            else temporary[0]=0;
+            if(renameat(backup,temporary,backup,record->name)!=0){error=errno;ok=false;}
+            else {
+                temporary[0]=0;
+                if(fstatat(backup,record->name,&record->file,AT_SYMLINK_NOFOLLOW)!=0){error=errno;ok=false;}
+                else if(!same_except_ctime(&snapshot,&record->file)){error=EBUSY;ok=false;}
+            }
         }
         if(ok && (fsync(backup)!=0 || fsync(directory)!=0)){error=errno;ok=false;}
     }
@@ -571,6 +601,7 @@ bool editor_save(Editor *e,const char *path,bool force) {
     struct stat now;bool exists=false;
     int source=-1,fd=-1,error=0;char temporary[96]="";const char *stage="Save";bool committed=false;
     bool same=b->path && !strcmp(b->path,p);unsigned char digest[32],old_digest[32];
+    BackupRecord backup;
     mode_t new_mode=0;void *new_acl=NULL;
 #ifdef __linux__
     ssize_t new_acl_length=-1;
@@ -621,7 +652,7 @@ bool editor_save(Editor *e,const char *path,bool force) {
     }
     if(safety && exists) {
         const unsigned char *expected=!force && same && b->disk_digest_known?b->disk_digest:NULL;
-        if(!backup_previous(dirfd,p,source,&now,expected,old_digest)){error=errno;stage="Backup or disk-content verification";goto failed;}
+        if(!backup_previous(dirfd,p,source,&now,expected,&backup)){error=errno;stage="Backup or disk-content verification";goto failed;}
     }
     fd=transaction_file(dirfd,temporary,exists?0600:0666);
     if(fd<0){error=errno;stage="Creating save temporary";goto failed;}
@@ -684,6 +715,9 @@ bool editor_save(Editor *e,const char *path,bool force) {
     }
     if(fclose(f)!=0 && written){written=false;error=errno;stage="Closing save temporary";}fd=-1;
     if(!written)goto failed;
+    /* Writing and syncing a large replacement can take time. The verified
+     * previous version must still be reachable by its advertised name. */
+    if(safety && exists && !backup_still_named(dirfd,&backup)){error=errno;stage="Backup changed during save";goto failed;}
     /* force authorizes the version observed at entry, never an edit that raced
      * this save. The remaining final-check/rename race requires writer locking
      * outside the editor; no POSIX replace operation is compare-and-swap. */
@@ -692,7 +726,7 @@ bool editor_save(Editor *e,const char *path,bool force) {
     if((!present && errno!=ENOENT) || present!=exists || (exists && !same_file_state(&now,&check))) {
         error=EBUSY;stage="Destination changed during save";goto failed;
     }
-    if(!temporary_matches(dirfd,temporary,&replacement)) {
+    if(!single_link_matches(dirfd,temporary,&replacement)) {
         error=errno;stage="Save temporary changed";temporary[0]=0;goto failed;
     }
     if(exists) {
@@ -713,10 +747,7 @@ bool editor_save(Editor *e,const char *path,bool force) {
     }
     /* rename/link may update ctime. The other metadata and the file bytes must
      * still identify precisely the verified replacement. */
-    if(check.st_dev!=replacement.st_dev || check.st_ino!=replacement.st_ino || check.st_size!=replacement.st_size
-       || check.st_mode!=replacement.st_mode || check.st_uid!=replacement.st_uid || check.st_gid!=replacement.st_gid
-       || check.st_nlink!=1 || check.st_mtim.tv_sec!=replacement.st_mtim.tv_sec
-       || check.st_mtim.tv_nsec!=replacement.st_mtim.tv_nsec) {
+    if(check.st_nlink!=1 || !same_except_ctime(&replacement,&check)) {
         error=EBUSY;stage="Destination verification after replacement";goto failed;
     }
     if(safety) {
@@ -728,6 +759,12 @@ bool editor_save(Editor *e,const char *path,bool force) {
             error=errno;stage="Saved-byte verification after replacement";goto failed;
         }
         if(close(fd)!=0){fd=-1;error=errno;stage="Closing verified destination";goto failed;}fd=-1;
+        if(exists && !backup_still_named(dirfd,&backup)){error=errno;stage="Backup verification after replacement";goto failed;}
+        /* An open descriptor can still provide the right bytes after a
+         * directory move or a replacement of its directory entry. */
+        if(!directory_still_named(dirfd,directory) || !single_link_matches(dirfd,base,&check)) {
+            error=errno;stage="Destination changed during readback";goto failed;
+        }
     }
     {
         bool changed=!b->path || strcmp(b->path,p);
@@ -740,14 +777,20 @@ bool editor_save(Editor *e,const char *path,bool force) {
         editor_recovery_forget(e,b);
         if(source>=0)close(source);close(dirfd);free(directory);free(new_acl);
         if(changed)plugins_event(e,"after_open");
-        plugins_event(e,"after_save");editor_message(e,"Wrote %s%s",b->path,safety && exists?" (3 backup generations)":"");return true;
+        plugins_event(e,"after_save");
+        if(b->state!=b->saved_state)editor_message(e,"Wrote file, but hook edits remain unsaved: %s",b->path);
+        else editor_message(e,"Wrote %s%s",b->path,safety && exists?" (backup verified)":"");
+        return true;
     }
 failed:
     if(committed) {
         /* The rename has already happened: do not lie that the old file is
          * intact or mark the buffer clean when durability is unconfirmed. */
         b->disk_known=false;b->disk_digest_known=false;b->saved_state=++e->next_state;
-        editor_message(e,"%s failed: %s; file may already contain new data; buffer remains unsaved%s",stage,strerror(error?error:EIO),safety && exists?"; previous bytes are in .cpymacs-backups":"");
+        const char *hint="";
+        if(safety && exists)hint=directory_still_named(dirfd,directory) && backup_still_named(dirfd,&backup)?
+            "; previous bytes are in .cpymacs-backups":"; backup location unconfirmed";
+        editor_message(e,"%s failed: %s; file may already contain new data; buffer remains unsaved%s",stage,strerror(error?error:EIO),hint);
     } else editor_message(e,"%s failed: %s; original file kept",stage,strerror(error?error:EIO));
 rejected:
     if(fd>=0 && close(fd)!=0)perror("cpymacs: close temporary");

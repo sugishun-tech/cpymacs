@@ -4,7 +4,7 @@
 Usage:
   python tests/check_installation.py --build build --cmake cmake \
       --stage /tmp/cpymacs-install-stage --relocated /tmp/cpymacs-relocated \
-      --report docs/install-smoke-0.2.9.json
+      --report /tmp/cpymacs-install-smoke.json
 
 Both prefixes must be new paths. The script never removes an existing install.
 Runtime children use a conventional PATH and no Python/loader/cpymacs overrides.
@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import select
 import shutil
 import subprocess
@@ -27,6 +28,7 @@ import time
 from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parents[1]
+VERSION = re.search(r"^project\(cpymacs\s+VERSION\s+(\S+)", (ROOT / "CMakeLists.txt").read_text(), re.M)[1]
 STANDARD_PATH = '/usr/local/bin:/usr/bin:/bin'
 
 
@@ -114,8 +116,16 @@ def verify_installation(binary: Path, prefix: Path, source: Path, report: dict):
                                      'user_configuration': 'disabled with --no-user-config'}
     version = subprocess.run([str(binary), '--version'], capture_output=True, text=True,
                              env=environment, cwd=prefix, timeout=15)
-    check('relocated version without loader or Python overrides', version.returncode == 0 and version.stdout.strip() == 'cpymacs 0.2.9',
+    check('relocated version without loader or Python overrides', version.returncode == 0 and version.stdout.strip() == f'cpymacs {VERSION}',
           {'stdout': version.stdout.strip(), 'stderr': version.stderr})
+    help_text = subprocess.run([str(binary), '--help'], capture_output=True, text=True,
+                               env=environment, cwd=prefix, timeout=15)
+    check('help agrees with CMake', help_text.returncode == 0 and
+          help_text.stdout.startswith(f'cpymacs {VERSION}\nUsage:') and '--safety' in help_text.stdout)
+    doc = prefix / 'share' / 'doc' / 'cpymacs'
+    for path in ('README.md', 'CHANGELOG.md', 'LICENSE', 'index.html', 'docs/index.html',
+                 'docs/README.md', 'docs/UNICODE-LICENSE.txt', 'docs/safety.md', 'docs/configuration.md'):
+        check(f'installed {path} matches the documentation layout', (doc / path).is_file())
     if shutil.which('ldd', path=environment['PATH']):
         libraries = subprocess.run(['ldd', str(binary)], capture_output=True, text=True,
                                    env=environment, timeout=15)
@@ -131,7 +141,15 @@ def verify_installation(binary: Path, prefix: Path, source: Path, report: dict):
 
     with tempfile.TemporaryDirectory(prefix='cpymacs-installed-smoke-', dir=prefix.parent) as temporary:
         directory = Path(temporary)
-        environment['XDG_STATE_HOME'] = str(directory / 'state')
+        environment.update(HOME=str(directory), XDG_CONFIG_HOME=str(directory / 'config'),
+                           XDG_STATE_HOME=str(directory / 'state'))
+        for example in ('dotemacs.py', 'init.py'):
+            path = prefix / 'share' / 'cpymacs' / 'examples' / example
+            with Backend(binary, environment, directory, '--config', path) as configured:
+                check(f'installed {example} loads', configured.hello['ok'])
+                if example == 'init.py':
+                    configured.request('key', key='<f5>')
+                    check('example key binding inserts timestamp', configured.pane['point'] == 19)
         fast_directory = directory / 'fast'
         fast_directory.mkdir()
         fast_recovery = directory / 'fast-recovery'
@@ -258,11 +276,11 @@ def main(argv=None):
     parser.add_argument('--cmake', default='cmake')
     parser.add_argument('--stage', type=Path, required=True)
     parser.add_argument('--relocated', type=Path, required=True)
-    parser.add_argument('--report', type=Path, default=ROOT / 'docs' / 'install-smoke-0.2.9.json')
+    parser.add_argument('--report', type=Path, default=Path(f'install-smoke-{VERSION}.json'))
     args = parser.parse_args(argv)
     stage = args.stage.resolve()
     relocated = args.relocated.resolve()
-    report = {'version': '0.2.9', 'scenario': 'fast-default-and-opt-in-safety',
+    report = {'version': VERSION, 'scenario': 'fast-default-and-opt-in-safety',
               'recorded_utc': datetime.now(timezone.utc).isoformat(),
               'prefix_moved_after_install': False, 'stage_prefix': str(stage),
               'relocated_prefix': str(relocated), 'checks': [],

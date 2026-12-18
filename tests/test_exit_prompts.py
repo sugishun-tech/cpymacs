@@ -337,6 +337,30 @@ class ExitPrompts(unittest.TestCase):
                 self.assertTrue(session.pane["modified"])
                 self.assertIn("after-save edit", session.text())
 
+    def test_save_reports_hook_edits_and_cancel_restores_dirty_buffers(self):
+        config = self.directory / "annotate.py"
+        config.write_text('api.on("after_save", lambda editor: editor.insert("hook "))\n')
+        for mode in ("fast", "safety"):
+            with self.subTest(mode=mode):
+                first = self.file(f"one-{mode}.txt")
+                second = self.file(f"two-{mode}.txt")
+                session = self.session(f"--{mode}", "--config", config, first)
+                session.set("first draft")
+                session.keys("C-x", "C-s")
+                self.assertIn("unsaved", session.state["message"])
+                self.assertTrue(session.pane["modified"])
+                self.assertEqual(first.read_text(), "first draft")
+                session.request("open", path=str(second))
+                session.set("second draft")
+                self.quit_prompt(session, second)
+                session.keys("n", "C-g")
+                self.assertFalse(session.state["quit"])
+                self.assertEqual(session.text(), "second draft")
+                self.assertTrue(session.pane["modified"])
+                session.request("open", path=str(first))
+                self.assertEqual(session.text(), "hook first draft")
+                self.assertTrue(session.pane["modified"])
+
     def test_save_some_buffers_does_not_quit(self):
         session, path = self.changed_file()
         session.keys("C-x", "s", "y")

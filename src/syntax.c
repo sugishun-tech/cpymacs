@@ -77,14 +77,21 @@ static int word_face(Buffer *b,const char *text,size_t length) {
     }
     return 0;
 }
-static void span(json_object *a,size_t start,size_t end,int style) {
-    if(!a || end<=start)return;json_object *s=json_object_new_array_ext(3);
-    json_object_array_add(s,json_object_new_int64((int64_t)start));json_object_array_add(s,json_object_new_int64((int64_t)end));json_object_array_add(s,json_object_new_int(style));json_object_array_add(a,s);
+typedef struct {
+    json_object *spans;
+    size_t first,limit;
+} SpanWindow;
+static void span(SpanWindow *out,size_t start,size_t end,int style) {
+    if(!out || end<=start || end<=out->first || start>=out->limit)return;
+    json_object *s=json_object_new_array_ext(3);
+    json_object_array_add(s,json_object_new_int64((int64_t)start));json_object_array_add(s,json_object_new_int64((int64_t)end));json_object_array_add(s,json_object_new_int(style));json_object_array_add(out->spans,s);
 }
-static unsigned scan(Buffer *b,const char *s,size_t n,unsigned state,json_object *out) {
+static unsigned scan(Buffer *b,const char *s,size_t n,unsigned state,SpanWindow *out) {
     int kind=b->syntax.kind;if(!kind)return NORMAL;
     size_t i=0;int declaration=0;
     while(i<n) {
+        /* Still compute the next line's state past the right edge. */
+        if(out && i>=out->limit)out=NULL;
         /* Cold jumps need the state before the viewport, not token faces.
            In NORMAL, only quotes or comment openers can change that state.
            Skip ordinary source bytes with a bounded scan, without copying
@@ -191,7 +198,8 @@ static unsigned state_at(Buffer *b,size_t row) {
     }
     return b->lex_states[row];
 }
-json_object *editor_line_spans(Buffer *b,size_t row,const char *line,size_t n) {
+static json_object *line_spans(Buffer *b,size_t row,const char *line,size_t n,
+                               size_t first,size_t columns) {
     if(!b->syntax.kind)return json_object_new_array();
     unsigned state=state_at(b,row),end;json_object *a;
     CachedLine *cached=NULL;
@@ -207,7 +215,22 @@ json_object *editor_line_spans(Buffer *b,size_t row,const char *line,size_t n) {
     if(same && (cached->revision==b->revision || !memcmp(cached->text,line,n))){
         a=json_object_get(cached->spans);end=cached->end;
     }else{
-        a=json_object_new_array();end=scan(b,line,n,state,a);
+        a=json_object_new_array();
+        SpanWindow window={a,0,n};
+        if(!cached && columns<n){
+            /* Cached rows need all spans for later horizontal moves. On a
+               long uncached row, create JSON only for potential visibility.
+               Each ASCII byte consumes at least one cell, even a tab or a
+               control. Allow any number of non-ASCII bytes, including marks
+               following the last visible glyph. Keep entire tokens so a
+               viewport starting inside a string or identifier is correct. */
+            window.first=first;
+            for(size_t i=first;i<n;i++)if((unsigned char)line[i]<128){
+                if(!columns){window.limit=i;break;}
+                columns--;
+            }
+        }
+        end=scan(b,line,n,state,&window);
         if(cached){
             free(cached->text);if(cached->spans)json_object_put(cached->spans);
             cached->text=xmalloc(n+1);memcpy(cached->text,line,n);cached->text[n]=0;
@@ -218,4 +241,10 @@ json_object *editor_line_spans(Buffer *b,size_t row,const char *line,size_t n) {
     free(owned);
     if(row+1<text_lines(&b->text) && row+1==b->lex_valid) {b->lex_states[row+1]=(unsigned char)end;b->lex_valid++;}
     return a;
+}
+json_object *editor_line_spans(Buffer *b,size_t row,const char *line,size_t n) {
+    return line_spans(b,row,line,n,0,n);
+}
+json_object *editor_visible_spans(Buffer *b,size_t row,size_t n,size_t first,size_t columns) {
+    return line_spans(b,row,NULL,n,first,columns);
 }

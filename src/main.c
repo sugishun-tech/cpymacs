@@ -26,7 +26,7 @@
 static volatile sig_atomic_t interrupted;
 static void stop_handler(int signal_number){(void)signal_number;interrupted=1;}
 static void usage(void) {
-    puts("cpymacs 0.2.9\nUsage: cpymacs [OPTIONS] [FILE ...]\n"
+    puts("cpymacs " CPYMACS_VERSION "\nUsage: cpymacs [OPTIONS] [FILE ...]\n"
          "  --fast                      Fast mode (default): no automatic safety scans or copies\n"
          "  --safety                    Safety mode: save checks, verified backups and recovery\n"
          "  --tui-colors MODE           Terminal colours: auto (default), truecolor, 256, mono\n"
@@ -211,8 +211,26 @@ static void idle_checkpoint(void *context) {
     Editor *e=context;
     if(e->recovery && !editor_recovery_tick(e,false))editor_diagnostic(e->message);
 }
-static int backend_stdio(Editor *e) {
-    Connection input={.fd=STDIN_FILENO,.interrupted=&interrupted};json_tokener *tok=request_parser();
+/* Python's sys.stdout assignment cannot protect the wire from os.write,
+ * native extensions or inherited subprocess descriptors. Keep protocol I/O
+ * private even while site modules and configuration are being initialized. */
+static bool reserve_protocol(int *reader,int *writer) {
+    *reader=fcntl(STDIN_FILENO,F_DUPFD_CLOEXEC,3);
+    if(*reader<0)return false;
+    *writer=fcntl(STDOUT_FILENO,F_DUPFD_CLOEXEC,3);
+    if(*writer<0){close(*reader);return false;}
+    int sink=open("/dev/null",O_RDWR|O_CLOEXEC);
+    if(sink>=0 && dup2(sink,STDIN_FILENO)>=0 &&
+       dup2(STDERR_FILENO,STDOUT_FILENO)>=0) {
+        if(sink!=STDERR_FILENO)close(sink);
+        return true;
+    }
+    int error=errno;
+    if(sink>=0)close(sink);
+    close(*reader);close(*writer);errno=error;return false;
+}
+static int backend_stdio(Editor *e,int reader,int writer) {
+    Connection input={.fd=reader,.interrupted=&interrupted};json_tokener *tok=request_parser();
     if(e->safety_mode){input.idle=idle_checkpoint;input.context=e;}
     int status=0;
     while(!e->quit && !interrupted) {
@@ -223,7 +241,7 @@ static int backend_stdio(Editor *e) {
         }
         json_object *response=parse_request(e,tok,line,input.frame_length);free(line);
         const char *text=json_object_to_json_string_ext(response,JSON_C_TO_STRING_PLAIN);
-        bool ok=protocol_write_line(STDOUT_FILENO,text,strlen(text));
+        bool ok=protocol_write_line(writer,text,strlen(text),&interrupted);
         if(!ok && !interrupted){perror("cpymacs: backend output");status=1;}
         json_object_put(response);if(!ok)break;
     }
@@ -361,7 +379,7 @@ static int run_editor(int argc,char **argv,char **files,char **forward,char *exe
             else{if(config_count==32){fputs("Too many configuration files\n",stderr);return 2;}forward[forward_count++]=argv[i];configs[config_count++]=argv[++i];forward[forward_count++]=argv[i];}
         }else if(!positional && (!strcmp(s,"--no-user-config")||!strcmp(s,"-q"))){no_user=true;forward[forward_count++]=argv[i];}
         else if(!positional && !strcmp(s,"--no-python")){no_python=true;forward[forward_count++]=argv[i];}
-        else if(!positional && !strcmp(s,"--version")){puts("cpymacs 0.2.9");return 0;}
+        else if(!positional && !strcmp(s,"--version")){puts("cpymacs " CPYMACS_VERSION);return 0;}
         else if(!positional && !strcmp(s,"--help")){usage();return 0;}
         else if(!positional && s[0]=='-'){editor_diagnostic("unknown option:");editor_diagnostic(s);return 2;}
         else{files[file_count++]=argv[i];forward[forward_count++]=argv[i];}
@@ -381,12 +399,19 @@ static int run_editor(int argc,char **argv,char **files,char **forward,char *exe
     signal(SIGXFSZ,SIG_IGN);
     signal(SIGPIPE,SIG_IGN);
     if(backend||server) {
+        int reader=STDIN_FILENO,writer=STDOUT_FILENO;
+        if(backend && !no_python && !reserve_protocol(&reader,&writer)) {
+            perror("cpymacs: reserve protocol descriptors");return 1;
+        }
         Editor e;editor_init(&e);e.safety_mode=safety_mode;for(int i=0;i<config_count;i++)e.config_paths[e.config_count++]=configs[i];
         char *python=python_path(exe);if(!no_python && !plugins_init(&e,python,!no_user))editor_diagnostic(e.message);free(python);
         for(int i=0;i<file_count;i++)if(!editor_open(&e,files[i]))editor_diagnostic(e.message);
         struct sigaction action={0};action.sa_handler=stop_handler;sigemptyset(&action.sa_mask);
         sigaction(SIGTERM,&action,NULL);sigaction(SIGINT,&action,NULL);sigaction(SIGHUP,&action,NULL);
-        int status=server?backend_server(&e,server):backend_stdio(&e);editor_recovery_finish(&e,e.quit);editor_destroy(&e);return status;
+        int status=server?backend_server(&e,server):backend_stdio(&e,reader,writer);
+        editor_recovery_finish(&e,e.quit);editor_destroy(&e);
+        if(reader!=STDIN_FILENO){close(reader);close(writer);}
+        return status;
     }
     TermColors checked_mode;
     if(!term_colors_parse(color_policy,&checked_mode)) {fputs("cpymacs: --tui-colors must be auto, truecolor, 256, or mono\n",stderr);return 2;}
@@ -402,7 +427,9 @@ static int run_editor(int argc,char **argv,char **files,char **forward,char *exe
         if(resp)json_object_put(resp);
         connection_close(&connection);return 1;
     }json_object_put(resp);}
-    int result=tui_run(&connection,color_policy,cursor_policy,mouse_policy);connection_close(&connection);return result;
+    int result=tui_run(&connection,color_policy,cursor_policy,mouse_policy);
+    if(!connection_close(&connection) && !result)result=1;
+    return result;
 }
 
 int main(int argc,char **argv) {

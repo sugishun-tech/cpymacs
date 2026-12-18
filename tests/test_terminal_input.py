@@ -288,6 +288,36 @@ class TerminalInputTests(unittest.TestCase):
         until(lambda: self.text() == "originalX")
         self.assertIn(b"Paste cancelled", self.output)
 
+    def test_f8_capture_raw_c1_controls_and_utf8_lookalikes(self):
+        # A raw C1 CSI starts the same capture as ESC [. U+009B and the
+        # 0x9b at the end of U+65DB are UTF-8 data even across packets.
+        self.write(b"\x9b19~\x9b19;1:3~\x9b<0;1;1M")
+        lookalikes = b""
+        for char, tail in (("\u009b", b"19~"), ("\u65db", b"200~"), ("\u009b", b"103;5u")):
+            encoded = char.encode()
+            lookalikes += encoded + tail
+            self.write(encoded[:-1])
+            time.sleep(0.02)
+            self.write(encoded[-1:] + tail)
+        self.write(b"\x9b200~literal\x07\x1b[19~\x9b201~\x9b19;1:1~")
+        self.write(b"\x07X")  # Also recovers from a stuck capture on failure.
+        self.assertEqual(self.text().encode(), lookalikes + b"literal\x07\x1b[19~X")
+        self.write(b"\x1b[19~discard\x9b103;5uY\x07")
+        self.assertEqual(self.text().encode(), lookalikes + b"literal\x07\x1b[19~XY")
+
+    def test_f8_malformed_x10_cannot_hide_nul_or_cancel(self):
+        self.write(b"\x1b[19~before\x1b[M \x00!after\x1b[19~")
+        until(lambda: b"NUL" in self.output)
+        self.assertEqual(self.text(), "")
+        self.write(b"\x1b[19~discard\x1b[M \x07XY\x07")
+        self.assertEqual(self.text(), "XY")
+
+    def test_only_typed_return_indents_after_a_python_suite(self):
+        self.write(b"if True:\r")
+        self.assertEqual(self.text(), "if True:\n    ")
+        self.paste(b"if nested:\r\tline   \r\r")
+        self.assertEqual(self.text(), "if True:\n    if nested:\n\tline   \n\n")
+
     def test_f8_capture_does_not_execute_clipboard_control_keys(self):
         payload = b"\x18\x03\x18\x13\x7f\x01\x1b[31m\r\tZ"
         self.write(b"\x1b[19~" + payload + b"\x1b[19~")
@@ -378,6 +408,21 @@ class TerminalInputTests(unittest.TestCase):
                 # Allow ample scheduler/accounting noise; the regression used
                 # an entire core throughout this otherwise idle interval.
                 self.assertLess(consumed, 0.15)
+
+    def test_search_macro_and_failed_direction_change_over_pty(self):
+        # C-x ( C-s a M-d C-x ) C-x e must delete exactly one word
+        # suffix per search, both while recording and on playback.
+        self.seed("abc def abc ghi")
+        self.write(b"\x18(\x13a\x1bd\x18)\x18e")
+        self.assertEqual(self.text(), "a def a ghi")
+        self.assertEqual(self.point(), 7)
+
+        self.seed("cat cat")
+        # Start on the second cat, fail, reverse, cancel the failed
+        # extension and shorten to ca. Accept at the start of that cat.
+        self.write(b"\x13cat\x13z\x12\x07\x7f\r")
+        self.assertEqual(self.point(), 4)
+        self.assertEqual(self.text(), "cat cat")
 
     def test_rapid_window_shortcuts_remain_ordered_across_batches_and_delays(self):
         self.seed("unchanged")
@@ -701,6 +746,14 @@ class TerminalInputTests(unittest.TestCase):
         self.write(b"X")
         until(lambda: self.text() == "X")
 
+    def test_invalid_utf8_before_c1_closer_does_not_swallow_following_keys(self):
+        for broken in (b"\xe6", b"\xf0\x90", b"\xed\xa0", b"\xe0\x80"):
+            with self.subTest(broken=broken):
+                self.seed("original", point=8)
+                # The extra 7-bit closer also releases a stuck decoder on failure.
+                self.write(b"\x9b200~discard" + broken + b"\x9b201~X\x1b[201~Y")
+                self.assertEqual(self.text(), "originalXY")
+
     def test_oversized_paste_is_discarded_until_its_end(self):
         # A control byte uses six JSON bytes: exercise the actual wire limit.
         payload = b"\x01" * ((16 * 1024 * 1024) // 6 + 1024)
@@ -968,12 +1021,18 @@ class TerminalInputTests(unittest.TestCase):
         self.write(b"\x183")
         self.assertEqual(self.text(), "a" * 100)
 
-        def screen():
-            return TerminalModel().feed(bytes(self.output))
+        def separator_row(expected):
+            # The PTY reader may have stopped mid-CSI or mid-row. Check all
+            # three cells in one immutable snapshot once the frame is complete.
+            data = bytes(self.output)
+            if not data.endswith(b"H"):
+                return False
+            screen = TerminalModel().feed(data)
+            return screen is not None and "".join(
+                screen.cells.get((0, col), ("",))[0] for col in (38, 39, 40)
+            ) == expected
 
-        until(lambda: screen().cells.get((0, 39), (None,))[0] == "|")
-        self.assertEqual(screen().cells[0, 38][0], "a")
-        self.assertEqual(screen().cells[0, 40][0], "a")
+        until(lambda: separator_row("a|a"))
         self.request("point", byte=3)
         self.write(b"\x18o")
         self.request("point", byte=9)
@@ -985,7 +1044,7 @@ class TerminalInputTests(unittest.TestCase):
         self.assertEqual(self.point(), 38)
         self.write(b"\x180")
         self.assertEqual(self.text(), "a" * 100)
-        until(lambda: screen().cells.get((0, 39), (None,))[0] == "a")
+        until(lambda: separator_row("aaa"))
 
 
 if __name__ == "__main__":

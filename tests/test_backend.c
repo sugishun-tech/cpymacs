@@ -173,7 +173,18 @@ static void half_closed_client_gets_response(void) {
     close(fds[1]);json_tokener_free(tok);editor_destroy(&e);
 }
 
+static void truncated_response(void) {
+    int fds[2];CHECK(socketpair(AF_UNIX,SOCK_STREAM,0,fds)==0);
+    Connection c={.fd=fds[0]};
+    CHECK(protocol_write(fds[1],"{",1));
+    CHECK(shutdown(fds[1],SHUT_WR)==0);
+    json_object *req=request_new("snapshot");
+    CHECK(!connection_request(&c,req) && errno==EPROTO);
+    json_object_put(req);connection_close(&c);close(fds[1]);
+}
+
 int main(void) {
+    truncated_response();
     setlocale(LC_ALL,"C.UTF-8");signal(SIGPIPE,SIG_IGN);
     parser_recovery();every_unicode_scalar_roundtrips();unescaped_controls_are_rejected();frame_boundaries();pipeline_stops_at_quit();half_closed_client_gets_response();
     puts("PASS: all Unicode scalars in raw/escaped JSON, strict parser recovery, maximum frames, pipelined quit and half-close reply draining");

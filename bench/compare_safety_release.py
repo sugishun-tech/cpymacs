@@ -2,7 +2,7 @@
 """Compare existing Release binaries before/after integrity protections.
 
 This two-way helper selects safety mode in the revised candidate. To compare
-the previous 0.2.9 with both current modes, use compare_modes_release.py.
+both modes on two mode-aware releases, use compare_modes_release.py.
 
 No build or installation is performed. Each executable is copied to a private
 location before measurement so later relinking cannot invalidate a run.
@@ -172,6 +172,7 @@ def saves(binary: Path, environment: dict[str, str], size: int, directory: Path)
     directory.mkdir()
     path = directory / "source.txt"
     fixture(path, size)
+    expected = b"B" + path.read_bytes()[1:]
     with Session(binary, environment, path) as session:
         # Create the first backup / populate caches outside steady-state timing.
         session.request("replace", start=0, end=1, text="A")
@@ -186,7 +187,7 @@ def saves(binary: Path, environment: dict[str, str], size: int, directory: Path)
             start = time.perf_counter_ns()
             session.request("save")
             unchanged.append((time.perf_counter_ns() - start) / 1e6)
-        if path.stat().st_size != size or path.read_bytes()[0:1] != b"B":
+        if path.read_bytes() != expected:
             raise AssertionError("Save workload wrote incorrect contents")
     shutil.rmtree(directory)
     return {"input_bytes": size, "modified_save_ms": statistics.median(modified),

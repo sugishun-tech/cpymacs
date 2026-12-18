@@ -21,12 +21,32 @@ void json_set_string(json_object *o,const char *key,const char *value){json_obje
 void json_set_int(json_object *o,const char *key,int64_t value){json_object_object_add(o,key,json_object_new_int64(value));}
 json_object *request_new(const char *op){json_object *r=json_object_new_object();json_set_string(r,"op",op);return r;}
 bool protocol_write(int fd,const char *s,size_t n){while(n){ssize_t k=write(fd,s,n);if(k<0 && errno==EINTR)continue;if(k<=0)return false;s+=k;n-=(size_t)k;}return true;}
-bool protocol_write_line(int fd,const char *s,size_t n) {
+/* A signal can interrupt a large write after some bytes have already been
+ * accepted. Check the flag on short writes as well as EINTR, before retrying.
+ * Frontend sends must stay cancellable even when the backend stops reading. */
+static bool write_frame(int fd,const char *s,size_t n,const volatile sig_atomic_t *stop,bool socket_output) {
     struct iovec parts[2]={{(void *)s,n},{(void *)"\n",1}};
-    ssize_t written;do{written=writev(fd,parts,2);}while(written<0 && errno==EINTR);
-    if(written<=0)return false;
-    size_t sent=(size_t)written;
-    return sent>n || (protocol_write(fd,s+sent,n-sent) && protocol_write(fd,"\n",1));
+    for(;;) {
+        if(stop && *stop){errno=EINTR;return false;}
+        ssize_t written;
+        if(socket_output) {
+            struct msghdr msg={.msg_iov=parts,.msg_iovlen=2};
+            written=sendmsg(fd,&msg,MSG_DONTWAIT);
+        } else written=writev(fd,parts,2);
+        if(written<0 && errno==EINTR)continue;
+        if(written<0 && (errno==EAGAIN || errno==EWOULDBLOCK)) {
+            struct pollfd ready={.fd=fd,.events=POLLOUT};
+            if(poll(&ready,1,250)<0 && errno!=EINTR)return false;
+            continue;
+        }
+        if(written<=0)return false;
+        if((size_t)written>parts[0].iov_len)return true;
+        parts[0].iov_base=(char *)parts[0].iov_base+written;
+        parts[0].iov_len-=(size_t)written;
+    }
+}
+bool protocol_write_line(int fd,const char *s,size_t n,const volatile sig_atomic_t *stop) {
+    return write_frame(fd,s,n,stop,false);
 }
 char *protocol_read_line(Connection *c) {
     size_t searched=0;
@@ -74,10 +94,42 @@ bool connection_open(Connection *c,const char *path,const char *executable,char 
 }
 json_object *connection_request(Connection *c,json_object *request) {
     const char *s=json_object_to_json_string_ext(request,JSON_C_TO_STRING_PLAIN);size_t n=strlen(s);
-    if(n>CP_MAX_FRAME || !protocol_write_line(c->fd,s,n))return NULL;
-    char *line=protocol_read_line(c);if(!line)return NULL;json_object *response=json_tokener_parse(line);free(line);return response;
+    if(n>CP_MAX_FRAME){errno=EMSGSIZE;return NULL;}
+    if(!write_frame(c->fd,s,n,c->interrupted,true))return NULL;
+    char *line=protocol_read_line(c);
+    c->pending_reply=!line && errno==EINTR;
+    if(!line){if(!errno)errno=ECONNRESET;return NULL;}
+    json_object *response=json_tokener_parse(line);free(line);
+    if(!response || !json_object_is_type(json_field(response,"ok"),json_type_boolean)) {
+        if(response)json_object_put(response);
+        errno=EPROTO;return NULL;
+    }
+    return response;
 }
-void connection_close(Connection *c) {
-    if(c->fd>=0)close(c->fd);free(c->input);c->input=NULL;c->fd=-1;
-    if(c->child>0){int status;while(waitpid(c->child,&status,0)<0 && errno==EINTR){}}c->child=0;
+bool connection_close(Connection *c) {
+    if(c->child>0 && c->fd>=0 && c->pending_reply) {
+        /* A signal interrupted the frontend after a complete request. Stop
+         * sending, but let the private backend finish the in-flight response
+         * and run normal EOF recovery without a spurious broken pipe. */
+        if(shutdown(c->fd,SHUT_WR)==0) {
+            char data[8192];
+            for(;;) {
+                ssize_t n=read(c->fd,data,sizeof data);
+                if(n<0 && errno==EINTR)continue;
+                if(n<=0 || memchr(data,'\n',(size_t)n))break;
+            }
+        }
+    }
+    if(c->fd>=0)close(c->fd);
+    free(c->input);c->input=NULL;c->fd=-1;
+    if(c->child<=0)return true;
+    int status;
+    pid_t child;
+    do{child=waitpid(c->child,&status,0);}while(child<0 && errno==EINTR);
+    c->child=0;
+    if(child<0){perror("cpymacs: wait for backend");return false;}
+    if(WIFEXITED(status) && WEXITSTATUS(status)==0)return true;
+    if(WIFEXITED(status))fprintf(stderr,"cpymacs: backend exited with status %d\n",WEXITSTATUS(status));
+    else if(WIFSIGNALED(status))fprintf(stderr,"cpymacs: backend terminated by signal %d\n",WTERMSIG(status));
+    return false;
 }

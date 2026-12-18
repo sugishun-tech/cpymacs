@@ -1,65 +1,56 @@
-# cpymacs 0.2.9 初回版の記録（起動モード分離前）
+# Initial cpymacs 0.2.9 review
 
-この文書は起動モードを分離する前の履歴。現在の仕様は[最新版の報告](review-0.2.9.md)を参照。
+This record compares the supplied 0.2.8 with the first 0.2.9, before
+[the fast/safety split](review-0.2.9.md). Additional checking and copies
+increased open and save costs.
 
-対象は添付された0.2.8のソース。入力から保存までのデータ完全性を中心に、実際に再現できた不具合を修正し、保存前検査、保存時の照合、3世代バックアップ、未保存内容の回復、Git indexの独立検査を追加した。
+## Reproductions
 
-通常のキー編集の処理量はほぼ維持した。一方、ファイルの読込・保存には検査とI/Oの追加コストがある。「全体が高速化した」「あらゆる障害がなくなった」という結論ではない。
+- json-c 0.18 decoded U+1DAB5 as U+FFFD from the valid JSON pair
+  `\ud836\udeb5` while preserving raw UTF-8. Earlier strict parsing
+  converted non-ASCII to escapes and exposed valid input to this problem.
+  Validation and lossless Unicode decoding were separated. ASCII kept a
+  single parse. Invalid surrogates, NUL and integer overflow were rejected.
+  `tests/test_backend.c` compared all bytes for 1,112,063 non-NUL Unicode
+  scalars in raw and escaped JSON, including unassigned values and
+  noncharacters. The save policy was separate.
+- Raw C1 CSI and OSC introducers could be discarded as invalid UTF-8,
+  leaving payload bytes as text. The decoder consumed controls as units,
+  distinguished continuation bytes and preserved a pending C-x across
+  unsupported CSI. Tests used fragmented PTY input, paste and similar UTF-8.
+- A buffer switch inside `__index__` or `__bool__` could apply settings
+  to the wrong buffer. API attribute lookup and hooks that replaced the API
+  invalidated borrowed references. Two baseline tests reproduced SIGSEGV
+  and a third reproduced misapplied settings. Strong references and buffer
+  validation covered reentry.
+- Query replace overwrote point after a hook shortened the text to the
+  three-byte character U+65E5. Point remained 10 and further input failed.
+  Finalizing history before notification and stopping on hook changes kept
+  the new point. Tests examined raw Python API offsets as well as snapshots.
 
-## 1. 実際に見つけた不具合
+## Safeguards and operations
 
-### 正当なUnicode文字がU+FFFDに変わる
+The Unicode 17 table identified new, altered or additional copies of
+flagged lines by content and count. Editing visible text on such a line
+could trigger review. Existing characters, endings, BOM and EOF state
+were preserved. Newly mixed line endings prompted review. After a blocked
+`C-x C-s`, use `M-x safety-check`, `M-x safety-next` and, if intentional,
+`M-x safety-approve` before saving. Any edit including a pre-save hook
+invalidated approval. Force save retained this check.
 
-この環境のjson-c 0.18では、例としてU+1DAB5を正当なJSONサロゲートペア `\ud836\udeb5` として解析すると、U+FFFDへ置換されることを再現した。同じ文字を生のUTF-8で渡した場合は保持される。
+Existing file identity, size, mtime and ctime checks gained SHA-256.
+Both the temporary and installed files were compared to the buffer.
+Private `.cpymacs-backups/` retained three distinct prior generations
+without filling them on retries. Sync errors prevented success, leaving
+dirty state and uncertainty after replacement. Saves protected mode, owner,
+group, xattrs, ACLs, hard links, changed symlinks and parent identity.
+Cooperating writers used directory locks and exclusive new-file creation.
 
-従来のcpymacsは厳密なJSON解析を行うために非ASCII文字をエスケープへ変換していた。そのため、ユーザーの正当なUTF-8入力もこの変質経路を通っていた。これは今回の「変な特殊文字が入るのでは」という懸念に直接該当する不具合だった。
-
-修正では、厳密な構文検証用の解析結果をテキストとして使わず、Unicodeを含む要求は元の文字を保持する経路で復号する。ASCIIだけの通常要求は1回のparseを維持する。不正サロゲート、NUL、整数overflowも先に拒否する。
-
-`tests/test_backend.c` はNULを除く全1,112,063 Unicodeスカラー値を生成し、生UTF-8 JSONとエスケープJSONの両方で全バイト一致を検証する。未割当文字やnoncharacterも「正確に運べるか」のテストには含める。保存時に確認するかどうかは別のポリシーである。
-
-### 端末の制御シーケンスの末尾が本文へ漏れる
-
-生のC1 CSI/OSC等の先頭バイトだけを無効UTF-8として捨て、その後ろの数値や本文をキー入力として扱い得る経路を修正した。C1の制御情報をひとまとまりとして処理し、UTF-8の継続バイトと区別する。
-
-未対応CSIで保留中の`C-x`を消し、後続の`o`や`0`を普通の文字として挿入する問題も修正した。分割入力、bracketed paste、制御文字に似たUTF-8を実際のLinux疑似端末で確認する。
-
-### Pythonコールバックの再入で参照が無効になる
-
-設定値の`__index__` / `__bool__`がバッファを切り替えた場合、古いバッファへの参照を使う経路を修正した。また、コマンドAPIの属性アクセスやhookがAPIを差し替えた場合に、解放済みの借用参照を使わないよう強参照の保持期間を直した。
-
-追加した回帰テストを旧版でも実行した。コマンドAPIとhookの2ケースは旧版でSIGSEGV、設定変換のケースは不適切な設定適用を再現した。
-
-### Query replace後にカーソルが本文の範囲外になる
-
-置換後のhookが本文を短縮しても、古い置換座標でカーソル位置を上書きしていた。旧版で、本文が「日」の3バイトになったのに内部カーソルが10のままとなり、次の普通の文字入力が失敗することを再現した。
-
-置換結果と履歴を確定してからhookを通知し、hookが内容やカーソルを変えたらその結果を維持して置換継続を止めるようにした。表示用スナップショットの位置丸めだけでは内部不整合を隠してしまうため、Python APIの生のカーソル位置も検証する。
-
-## 2. 追加した安全機構
-
-| 領域 | 実装 |
-|---|---|
-| 保存前の文字検査 | Unicode 17.0の固定表。新規・変更・複製増加した特殊文字の行を検出。元の文字を削除・正規化しない |
-| 明示的な確認 | `safety-check`、`safety-next`、`safety-approve`。承認は確認したrevisionだけ有効 |
-| 改行 | 新たなLF/CRLF/CR混在を検出。既存の改行・BOM・末尾改行の有無を保持 |
-| 保存前の競合検知 | device/inode/size/mtime/ctimeに加え、実際の内容のSHA-256を照合 |
-| 保存中の検証 | 一時ファイルと置換後ファイルをバッファとバイト単位で照合 |
-| バックアップ | 同じディレクトリの非公開 `.cpymacs-backups/` に直前の内容を最大3世代保存。失敗リトライによる同一世代の水増しを防止 |
-| 同期・失敗 | file/directory fsyncの失敗を成功扱いにしない。置換後の失敗は内容が変わった可能性を明示し未保存を維持 |
-| 属性・パス | mode/owner/group/xattrs/ACLの保持。hardlinkの黙った切断、変更されたsymlink、親directory差替えを防護 |
-| 同時保存 | cpymacs同士のディレクトリロック、新規ファイルの排他的作成 |
-| 回復コピー | 原本とは別の非公開領域へチェックポイント。EOF/処理可能な終了シグナルで最後のコピーを試行 |
-| 独立した検査 | Python標準ライブラリ製CLIでGit indexまたは明示ファイルを検査。任意でPython構文もcompileだけ行う |
-| 継続的な回帰検証 | Release/ASan/UBSan、Unicode往復、参照モデル、端末、I/O故障注入、回復のテストとGitHub Actions定義 |
-
-保存前検査は特殊文字の合計数だけを比べない。特殊文字を含む行の本文とその出現回数を照合するため、同じ数のゼロ幅文字が別の内容へ入り込む場合も確認対象になる。その代わり、その行の普通の文字を編集した場合も再確認が必要になる。
-
-## 3. 使い方の変更
-
-通常は従来どおり `C-x C-s` で保存する。停止された場合は `M-x safety-check` → `M-x safety-next` で文字と位置を確認し、意図した内容なら `M-x safety-approve` → 保存する。承認後の編集、保存前hookによる追加変更は承認を失効させる。`force-save-buffer`でもこの検査は省略しない。
-
-回復用チェックポイントは最初のdirty状態と、その後の要求処理の境界で30秒以上空いている場合に作成する。`M-x recovery-checkpoint` は手動で記録する。保存先は `XDG_STATE_HOME/cpymacs/recovery`、未指定なら `HOME/.local/state/cpymacs/recovery`。`CPYMACS_RECOVERY_DIR`で明示できるが、絶対パスかつ非公開の実ディレクトリを要求する。`CPYMACS_RECOVERY=0`はこの回復コピーだけを無効にする。
+Checkpoints were attempted on first dirty state, at due request boundaries
+after 30 seconds, on EOF and handled shutdown. `M-x recovery-checkpoint`
+requested a manual write. The location was `$XDG_STATE_HOME/cpymacs/recovery`
+or `$HOME/.local/state/cpymacs/recovery`. `CPYMACS_RECOVERY_DIR` required a
+private absolute real directory. `CPYMACS_RECOVERY=0` disabled these copies.
 
 ```sh
 python3 tools/recover.py --list
@@ -68,60 +59,57 @@ python3 tools/check_text_safety.py --staged
 python3 tools/check_text_safety.py --staged --syntax
 ```
 
-回復ツールは内容のSHA-256を検証して、存在しない別名ファイルへ展開する。記録された原本や既存ファイルへの上書きは拒否する。復元した内容にも通常の文字検査・差分確認を行う。
+The recovery tool verified SHA-256 and extracted to a new path. Compare
+the contents before restoration. The independent Python checker read staged
+blobs or named files and optionally compiled syntax without executing it.
+The sample hook and GitHub Actions definition were supplied without
+automatic hook installation, pushes or hosted runs.
 
-Gitフックは例を同梱したが自動設定は行わない。GitHub Actionsも定義ファイルを同梱したもので、この作業でリポジトリへpushしたりリモート実行したりはしていない。
+## Measurements
 
-## 4. 性能
+Seven alternating runs per fixed binary on one Release/LTO host, excluding
+startup and with recovery measured separately. See [all samples](performance-0.2.9-initial.json).
 
-同じ環境・Release/LTOで、0.2.8と0.2.9を7回ずつ交互の順序で測定した。起動時間は除外し、比較用バイナリはコピーして固定した。通常比較では回復コピーを無効にし、そのコストは別測定した。詳細と全サンプルは `performance-0.2.9-initial.json`。
-
-| 対象 | 0.2.8 | 0.2.9 |
+| Workload | 0.2.8 | Initial 0.2.9 |
 |---|---:|---:|
-| CのASCIIキー処理10万回・CPU時間 | 13.60 ms | 13.72 ms |
-| Cの日本語キー処理10万回・CPU時間 | 13.29 ms | 12.74 ms |
-| 16 MiBのファイルを開く | 12.53 ms | 33.97 ms |
-| 64 KiB Unicode貼り付け・生JSON | 1.136 ms | 1.335 ms |
-| 64 KiB Unicode貼り付け・エスケープJSON | 1.191 ms | 1.899 ms |
-| 1 MiB・変更した内容の保存 | 0.290 ms | 4.964 ms |
-| 1 MiB・変更なしの保存 | 0.263 ms | 0.713 ms |
-| 16 MiB・変更した内容の保存 | 5.901 ms | 81.735 ms |
-| 16 MiB・変更なしの保存 | 6.076 ms | 11.504 ms |
+| 100,000 native ASCII keys, CPU | 13.60 ms | 13.72 ms |
+| 100,000 native Japanese keys, CPU | 13.29 ms | 12.74 ms |
+| Open 16 MiB | 12.53 ms | 33.97 ms |
+| 64 KiB Unicode paste, raw JSON | 1.136 ms | 1.335 ms |
+| 64 KiB Unicode paste, escaped JSON | 1.191 ms | 1.899 ms |
+| Save changed 1 MiB | 0.290 ms | 4.964 ms |
+| Save unchanged 1 MiB | 0.263 ms | 0.713 ms |
+| Save changed 16 MiB | 5.901 ms | 81.735 ms |
+| Save unchanged 16 MiB | 6.076 ms | 11.504 ms |
 
-キー処理の数％の差は高速化の成果と扱わない。この計測はPython hook・端末描画・SSH回線の遅延を含む打鍵応答全体ではない。
+The small key differences exclude hooks, drawing and SSH. First edit with
+recovery rose from 0.076 to 1.883 ms on 1 MiB and 0.089 to 21.188 ms on
+16 MiB. The next 16 MiB edit took 0.057 versus 0.087 ms. Clean history
+skipped replacement and backup rotation but still checked the disk hash.
+Matching bytes in dirty history could cause a rewrite. Figures describe a
+warm temporary filesystem.
 
-回復コピーを有効にした場合の初回編集は、1 MiBで0.076→1.883ms、16 MiBで0.089→21.188msだった。16 MiBの直後の次の編集は0.057→0.087msで、毎打鍵に同じ書き込みを繰り返す構造ではない。
+## Verification and limits
 
-保存は旧版より重い。保存済み状態のバッファではinodeの置換と世代追加を省略するが、それでも内容ハッシュの確認は残す。内容が偶然元と同じでも、未保存の編集として扱われている場合は書き直すことがある。数値はこの実行環境の一時ファイルシステム・ウォームキャッシュでの測定であり、実機SSDやネットワークファイルシステムでの遅延を保証しない。
+Release passed 25 groups in 24.92 seconds and ASan/UBSan in 26.49 seconds.
+Each passed 434 of 439 Python tests. All 11 relocation checks passed.
+See [verification](verification-0.2.9-initial.json) and
+[installation](install-smoke-0.2.9-initial.json).
 
-## 5. 検証の記録
+Coverage included all scalar round trips, 50 PTY cases, BOM and mixed
+endings, EOF variants, 18 text safety, 19 CLI, 19 storage safety and 18
+recovery tests. Fault injection covered damaged backups, readback mismatch,
+file and directory sync, attribute loss, deceptive stat, parent replacement
+and lock contention. A separate 2,500-edit model covered UTF-8, mixed EOL,
+replace, set_text, undo/redo and invalid offsets. Native checks included
+60,000 random edits, 660,000 properties, 6,000 large edits and 50,000
+sequential inserts. Three pinned Unicode inputs reproduced the C and JSON
+tables.
 
-Release、ASan／UBSanの両方で **25スイートすべて成功**。各構成でPythonテスト439件中434件が成功し、環境制約による5件をskipとして記録した。所要時間はRelease 24.92秒、sanitized 26.49秒。インストール先を移動した後の11項目も成功した。
-
-最終の集計、環境、skip理由、実行ログは `verification-0.2.9-initial.json` に記録する。
-
-主な検証内容は次のとおり。
-
-- 全1,112,063 Unicodeスカラー値について生UTF-8とJSON escapeの2経路で全バイト照合。
-- 50件の端末入力テスト。分割されたCSI/OSC/C1/UTF-8、貼り付け境界、マウス操作など。
-- 元のファイルと保存後のBOM、CR/LF/CRLF、混在改行、末尾改行なしのバイト一致。
-- 保存時故障注入。backup破損、書込後読み戻し不一致、file/directory fsync失敗、metadata保持失敗、偽装stat、親directory差替え、lock競合など。
-- 文字検査18テスト、独立CLI19テスト、ストレージ安全19テスト、回復18テスト。
-- 追加した2,500編集操作の独立文字列モデル照合。UTF-8、混在改行、replace、set_text、undo/redo、不正offsetを組み合わせる。
-- 既存のネイティブtext検査には60,000回のランダム編集、660,000項目のプロパティ確認、6,000回の大きなバッファ編集、50,000回の連続挿入が含まれる。
-- 再現可能なUnicode検出表生成。公式の3つの入力データのSHA-256を固定し、生成したC表とJSONが一致することを確認。
-
-## 6. 残る限界
-
-- 最後のチェックポイント以降の未保存編集は、SIGKILLや電源断で失われ得る。要求が来ない完全な無操作中に、独立タイマーで30秒ごとにflushする方式ではない。
-- バックアップは3世代のローカルコピー。長期履歴や別媒体のバックアップは別途必要になる。
-- cpymacs同士のロックは、無関係な外部プロセスを止めない。既存ファイルの最終確認とrenameの間の競合は完全には除去できない。
-- 実機PuTTY/Windows/SSHの全組合せは検証していない。端末側で送信前に変更されたデータは再構成できない。
-- Linuxの通常の拡張属性は実測した。POSIX ACL専用ケースはこの環境のファイルシステムが非対応だったためskipとし、実測済みとは記載しない。
-- この環境では一部のAF_UNIX server検証も実行制約によってskipになる。socketpair・backend framing等は別に検証する。
-- ASan/UBSanは使用するが、実行環境でLeakSanitizerが動かないためリーク検査は無効。メモリ安全性の数学的証明ではない。
-- 信頼するPython設定は任意のファイル操作が可能。設定をサンドボックス化したわけではない。
-- 巨大な編集履歴には総量制限を導入していない。極端なメモリ不足での全編集の保全は保証しない。
-- Unicodeの同形異字、ソースコードの意味、設定値や検索文字列の正しさまではこの検査では保証しない。
-
-詳細な操作と仕様は `safety-ja.md` を参照。
+Linux xattrs, socketpair and framing ran. ACL and some AF_UNIX server
+checks skipped. LeakSanitizer, physical PuTTY and every SSH path remained
+unverified. A kill or power loss can lose edits after the last checkpoint.
+Local generations are finite. Other writers can race the last check and
+rename. Trusted Python can write files, history has no aggregate memory
+cap and text checks cannot validate semantics or every confusable.
+See [current behavior](safety.md) for idle polling and mode selection.

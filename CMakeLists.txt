@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.18)
-project(cpymacs VERSION 0.2.9 LANGUAGES C)
+project(cpymacs VERSION 0.2.10 LANGUAGES C)
 include(GNUInstallDirs)
 include(CTest)
 option(CPYMACS_SANITIZERS "Enable address and undefined-behavior sanitizers" OFF)
@@ -34,6 +34,7 @@ target_link_libraries(cpymacs_core PUBLIC cpymacs_text cpymacs_transport PRIVATE
 add_library(cpymacs_term_style STATIC src/term_style.c)
 target_include_directories(cpymacs_term_style PUBLIC include)
 target_link_libraries(cpymacs_term_style PUBLIC m)
+add_compile_definitions(CPYMACS_VERSION="${PROJECT_VERSION}")
 add_executable(cpymacs src/main.c src/tui.c)
 target_link_libraries(cpymacs PRIVATE cpymacs_core cpymacs_term_style Python3::Python)
 # Embedded Python can live outside the system loader's default directories.
@@ -45,8 +46,11 @@ target_compile_definitions(cpymacs PRIVATE
 install(TARGETS cpymacs RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(DIRECTORY python/ DESTINATION ${CMAKE_INSTALL_DATADIR}/cpymacs/python
         PATTERN "__pycache__" EXCLUDE)
-install(DIRECTORY docs/ DESTINATION ${CMAKE_INSTALL_DOCDIR})
-install(FILES LICENSE README.md CHANGELOG.md FIXES-ja.md REVIEW-ja.md DESTINATION ${CMAKE_INSTALL_DOCDIR})
+install(DIRECTORY docs/ DESTINATION ${CMAKE_INSTALL_DOCDIR}/docs)
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/index.html"
+     "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>cpymacs</title><meta http-equiv=\"refresh\" content=\"0;url=docs/index.html\"><a href=\"docs/index.html\">cpymacs documentation</a></html>\n")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/index.html" DESTINATION ${CMAKE_INSTALL_DOCDIR})
+install(FILES LICENSE README.md CHANGELOG.md DESTINATION ${CMAKE_INSTALL_DOCDIR})
 install(DIRECTORY examples/ DESTINATION ${CMAKE_INSTALL_DATADIR}/cpymacs/examples)
 install(DIRECTORY tools/ DESTINATION ${CMAKE_INSTALL_DATADIR}/cpymacs/tools
         PATTERN "__pycache__" EXCLUDE)
@@ -91,6 +95,8 @@ if(BUILD_TESTING)
   add_executable(test_backend tests/test_backend.c)
   target_link_libraries(test_backend PRIVATE cpymacs_core cpymacs_term_style Python3::Python)
   add_test(NAME backend_framing COMMAND test_backend)
+  add_test(NAME transport_lifecycle COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_transport.py $<TARGET_FILE:cpymacs>)
+  set_tests_properties(transport_lifecycle PROPERTIES TIMEOUT 45)
   add_test(NAME json_protocol COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_json_protocol.py $<TARGET_FILE:cpymacs>)
   set_tests_properties(json_protocol PROPERTIES TIMEOUT 60)
   add_executable(test_syntax_state tests/test_syntax_state.c)

@@ -1,88 +1,83 @@
-# cpymacs 0.2.4 修正・検証報告
+# cpymacs 0.2.4 review
 
-対象は添付された0.2.3。2026-11-29に修正・測定した。READMEはインストール方法と基本操作だけに保ち、詳細をこのファイルへまとめた。
+On 2026-11-29 the supplied 0.2.3 became terminal-only. `cpymacs file.py`
+stopped consulting `DISPLAY`. The release removed `src/gui_x11.c`, GUI
+drivers, tests and installation, X11 discovery and linkage, frontend flags,
+font controls and scaling. Themes, syntax and search colors remained. Help,
+documentation and harnesses changed accordingly. See [migration](usage.md)
+for obsolete launcher flags and `cpymacs-gui` cleanup.
 
-## 端末専用化
+## Implementation and measurements
 
-- `cpymacs file.py`で常に端末版を起動する。`DISPLAY`による切り替えは廃止。
-- `src/gui_x11.c`、GUI実行ファイルのビルド・インストール、X11の探索・リンク、GUIドライバーと専用テストを削除。
-- `--nox`・`-nox`・`-nw`を削除。裸の`nox`は通常のファイル名として扱う。
-- 端末で機能しないフォントAPI・設定・拡大縮小コマンドを削除。テーマ・構文色・検索色は維持。
-- README、CLIヘルプ、現行HTML文書、ベンチマーク、テストの起動方法を更新。
-- 新しいインストールには`cpymacs`だけを置く。旧版で既に入れた`cpymacs-gui`の削除方法は`FIXES-ja.md`に記載。
+KMP skipped piece interiors missing a required completion byte while retaining
+cross-piece matches and linear worst-case behavior. Reverse single-byte search
+used `memrchr()`. File opens transferred ownership of the read buffer instead
+of copying. Counts and long motions used 4,096-byte blocks with UTF-8 and CRLF
+support. Small motions kept their original path. The renderer fetched geometry
+once per frame and cached ANSI strings until theme changes. JSON Lines used
+offsets, `writev()` and parser reuse. Editing skipped inactive lexical caches
+and filtered bindings by first character.
 
-## 高速化とメモリ削減
+Medians of seven alternating runs per version on one host with GCC 14.2.0
+Release/LTO, matching harness and version-specific headers and libraries.
+[Conditions and samples](performance-0.2.4.json).
 
-### 実装
-
-1. **検索**：一致の完了に必要な文字が存在しないピースでは、次のピースとの境界判定に必要な末尾だけを調べる。KMPの線形最悪計算量と跨ぎ一致を維持し、同じ文字が繰り返す検索の無駄を減らした。逆方向の1バイト探索はlibcの`memrchr()`を使う。
-2. **ファイル読込**：読み込んだ領域の所有権をそのままテキストストレージへ移す。ファイル全体をもう一度確保してコピーする処理を削除。ピース内の文字・改行集計も4096バイトの上限に合わせて改善した。
-3. **移動**：大量の文字移動と単語移動を4096バイト単位で読む。文字ごとの木探索を削減し、UTF-8・CRLFの挙動を維持。少数文字の移動は従来の軽い処理を使う。
-4. **描画**：ペインの座標・寸法・行配列をフレームごとに取得する。ANSI配色文字列はテーマ単位でキャッシュし、毎回の数値整形を減らす。テーマ変更時は両方のキャッシュを更新する。
-5. **通信**：受信済みのJSON行をオフセットで消費し、後続バイトの詰め直しを減らす。本文と改行を`writev()`でまとめて送る。バックエンドの厳密JSONパーサーを再利用する。
-6. **編集**：未使用の字句キャッシュに対する行探索を省略し、キーバインド探索では先頭文字が異なる候補を早期除外する。
-
-### 測定
-
-同一ホスト、GCC 14.2.0、Release/LTO。同じハーネスをそれぞれの版のヘッダー・実装でビルドし、旧版→新版、新版→旧版を交互に7回ずつ実行した中央値。全サンプルと条件は`docs/performance-0.2.4.json`に収録。
-
-| 処理・条件 | 0.2.3 | 0.2.4 | 時間比 |
+| Workload | 0.2.3 | 0.2.4 | Time ratio |
 |---|---:|---:|---:|
-| 8 MiB、接頭辞反復の順方向不一致検索12回 | 169.34 ms | 1.36 ms | 124.15倍 |
-| 8 MiB、接頭辞反復の逆方向不一致検索12回 | 183.05 ms | 1.66 ms | 110.01倍 |
-| 8 MiB、通常の逆方向不一致検索12回 | 7.76 ms | 1.63 ms | 4.75倍 |
-| 1 MiBのASCII単語を前後12往復 | 879.09 ms | 61.23 ms | 14.36倍 |
-| 10万文字移動を前後24往復 | 57.87 ms | 7.09 ms | 8.16倍 |
-| 通常テキスト描画、50行×160列、3000フレーム | 50.03 ms | 34.67 ms | 1.44倍 |
-| 構文色付き描画、同じ条件 | 186.31 ms | 153.61 ms | 1.21倍 |
-| 64 MiBのファイルをバックエンド通信経由で開く | 115.69 ms | 82.27 ms | 1.41倍 |
+| 12 repeated-prefix forward misses on 8 MiB | 169.34 ms | 1.36 ms | 124.15× |
+| 12 repeated-prefix reverse misses on 8 MiB | 183.05 ms | 1.66 ms | 110.01× |
+| 12 ordinary reverse misses on 8 MiB | 7.76 ms | 1.63 ms | 4.75× |
+| 12 round trips across a 1 MiB ASCII word | 879.09 ms | 61.23 ms | 14.36× |
+| 24 round trips of 100,000 characters | 57.87 ms | 7.09 ms | 8.16× |
+| 3,000 plain frames at 50 × 160 | 50.03 ms | 34.67 ms | 1.44× |
+| Same with syntax colors | 186.31 ms | 153.61 ms | 1.21× |
+| Open 64 MiB through backend protocol | 115.69 ms | 82.27 ms | 1.41× |
 
-ネイティブ読込ハーネスでのプロセス最大RSSは137,600 KiB→72,064 KiB（約134.4 MiB→70.4 MiB）、**47.6%削減**。Pythonプラグインと表示処理を含まない計測だが、64 MiB分の二重確保を除いた効果と整合する。
+Native peak RSS fell 47.6%, from 137,600 to 72,064 KiB, excluding Python
+plugins and display. The repeated-prefix stress case searched for patterns
+such as `aaaaaz` among repeated `a` bytes. Search and motion omit startup,
+IPC and drawing. Rendering sent fresh snapshots to `/dev/null` without
+copy/free time or emulator latency.
 
-接頭辞反復検索は`a`が続く文書に対する`aaaaaz`などのストレス条件。検索・移動の表の値は起動・IPC・描画を含まない。描画は新しいJSONスナップショットを毎回渡し、コピー・解放時間を除いて`/dev/null`へ出力している。端末エミュレータの実表示遅延を測った数字ではない。
-
-通常のキー入力＋スナップショットの通信往復は、1 MiBで0.1668→0.1625 ms、64 MiBで0.1642→0.1630 msとほぼ横ばい。通常の順方向不一致検索、コールド構文解析などもほぼ横ばいだった。エディタ全体が100倍速いという測定ではない。
-
-ネイティブ単独のファイル読込は270.81→90.41 msという中央値だったが、旧版115.74〜406.44 ms、新版84.03〜166.38 msとばらつきが大きい。この速度比は参考値とし、表では別ワークロードの通信経由読込を示した。元データはすべて保存した。
-
-再測定は次のスクリプトを使う。両方のソースをそれぞれ`build/`にReleaseビルドしておく。
+Key-plus-snapshot round trips barely changed, from 0.1668 to 0.1625 ms on
+1 MiB and 0.1642 to 0.1630 ms on 64 MiB. Ordinary forward misses and cold
+lexing also stayed similar. Native open medians were 270.81 and 90.41 ms,
+but ranges were 115.74–406.44 and 84.03–166.38 ms. The table uses the
+separate protocol workload. Build each version in its own `build/` first.
 
 ```sh
 python bench/compare_release.py /path/to/0.2.3 /path/to/0.2.4 --runs 7
 python bench/compare_protocol.py /path/to/0.2.3/build /path/to/0.2.4/build --samples 7
 ```
 
-## 不具合修正
+## Fixes
 
-| 対象 | 修正した問題 |
-|---|---|
-| ファイル読込 | `stat`でサイズ0と返る通常ファイルを空として開く。`/proc/version`などをEOFまで読むよう修正。 |
-| キーの一括入力 | 不正な空文字・過長キーが配列にあると、一部のキーだけ実行されて本文が変わる。全体を事前検証。 |
-| 終了・detach | 同じ配列に残ったキーが終了要求後にも本文を変更する。要求到達時に処理を停止。 |
-| マクロ | 途中のコマンド失敗を無視し、後続編集と繰り返しを続ける。最初の失敗で止める。 |
-| マクロ定義 | 再生中にマクロを再定義すると、再生元の記憶域を消せる。再生中の定義開始・終了を拒否。 |
-| Undo / Redo | 指定回数より履歴が少ないと、途中まで変更した内容のフック通知と選択解除が抜ける。適用分を通知してから履歴不足を返す。回数0では通知しない。 |
-| 中クリック | クリック先を無視して古いカーソル位置へ貼り付ける。本文のクリック先へ貼り付け、UI領域では編集しない。 |
-| 分割画面 | 範囲選択ドラッグが隣のペインへ入ると、別のバッファへ切り替わる。開始ペインに選択更新を限定。 |
-| マウス報告 | 横ホイールが縦スクロール、追加ボタンが左クリックに化ける。未対応の報告を無視。 |
-| サーバー通信 | 最大サイズのJSON行末と次の行を一度に受信すると、フレーム上限を誤判定する。完全な各行を処理してから残りの上限を検査。 |
-| サーバー通信 | クライアントが送信側だけを閉じると、未送信の応答も捨てる。応答を送り終えてから閉じる。 |
-| JSON | 不正な「バックスラッシュ＋生の非ASCII文字」がUnicode正規化で合法化される。厳密に拒否し、正しい二重バックスラッシュ＋Unicodeは許可。 |
-| 終了シグナル | 入力待ち・未完JSON行待ちのバックエンドがSIGTERM/SIGINTで終了しない。入力を閉じなくても停止できるよう修正。 |
-| 起動 | TTYがない通常起動でも設定ファイルを実行してしまう。バックエンド生成前に拒否する。競合するバックエンド起動指定も拒否。 |
+- Read zero-stat-size regular files such as `/proc/version` to EOF. Validate
+  whole key arrays, including empty and oversized keys. Stop at quit or detach.
+- Halt macros at the first failure and reject redefinition during playback.
+  Report applied undo/redo and clear the selection before returning a history
+  shortage. A zero count sends no notification.
+- Middle-click pastes only at document positions. Drag selection stays in
+  its original pane. Ignore horizontal wheel and unsupported button reports.
+- Consume complete JSON lines before checking remaining frame length. Flush
+  replies after client write-half close. Reject a backslash followed by raw
+  non-ASCII while retaining valid escaped backslashes followed by Unicode.
+- Handle SIGTERM/SIGINT while idle or waiting on an incomplete line. Reject
+  conflicting backend options and terminal launches without a TTY before
+  executing configuration.
 
-## 検証
+## Verification
 
-ReleaseとASan/UBSanの両ビルドでCTest **14グループ成功**。Python個別ケースは各ビルド211件中209件成功、2件を環境制約でスキップ。これに加え、ネイティブのテキスト・配色・バックエンドフレーミング検査と文書チェックが成功した。
+Release and ASan/UBSan each passed 14 CTest groups, 209 of 211 Python cases
+with two environmental skips, native text, colors, framing and documentation.
+Main new regressions failed on 0.2.3. Coverage included random edits,
+search, Unicode and EOL references, PTY key handling, paste, search colors,
+theme changes, mouse, resize and restoration, Python hooks, save, undo and
+macros. Relocation loaded the moved Python modules outside the checkout,
+reported 0.2.4 and showed no GUI binary or X11/Xft/XCB dependency.
 
-ランダム編集・検索・Unicode表示・改行の独立参照テスト、実PTY上の入力・貼り付け・検索色・テーマ変更・マウス・リサイズ・端末復元、Pythonフック・保存・Undo・マクロを含む。新規の主要な不具合テストは旧版で失敗することも確認した。
-
-インストール先のディレクトリを移動し、ソース外から起動して、移動後の`share/cpymacs/python`をロードすることを確認。実行ファイルが0.2.4と報告し、X11/Xft/XCBの共有ライブラリ依存とGUI実行ファイルがないことも確認した。
-
-検証ログは`docs/test-logs/0.2.4-release-ctest.txt`、`0.2.4-sanitized-ctest.txt`、`0.2.4-install-smoke.txt`。機械可読の記録は`docs/verification-0.2.4.json`。
-
-### 確認範囲の限界
-
-この環境はAF_UNIXのリスニングソケットを作れないため、常駐サーバー接続と接続端末の配色の2ケースをスキップした。通常起動で使うsocketpairと、サーバーのフレーミング・半切断応答処理は検査している。実機の端末エミュレータ、Windows版PuTTY、日本語IMEの実操作は未検証。
-
-LeakSanitizerはptrace制約で動作しないため、`detect_leaks=0`でASan/UBSanを実施した。メモリアクセスと未定義動作の検査は有効だが、メモリリークが一切ないという保証にはならない。
+AF_UNIX restrictions skipped persistent-server connection and attached-client
+colors. Socketpair, framing and half-close responses ran. Physical terminals,
+Windows PuTTY and Japanese IME use were untested. Tracing constraints required
+`detect_leaks=0`. See [verification](verification-0.2.4.json) and the release,
+sanitizer and installation logs in `test-logs/0.2.4-*`.

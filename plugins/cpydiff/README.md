@@ -1,16 +1,18 @@
-# cpydiff 0.1.0
+# cpydiff 0.1.1
 
-An Ediff-style plugin for [cpymacs](https://github.com/sugishun-tech/cpymacs) 0.2.9 on Linux. MIT. Python 3.10+ standard library. No helper process.
+An optional Ediff-style plugin for [cpymacs](https://github.com/sugishun-tech/cpymacs) on Linux. Tested with cpymacs 0.2.9 and 0.2.10. It uses the Python 3.10+ standard library in the editor process and has its own [MIT license](LICENSE).
 
 ## Install
 
-From the extracted project root (the one containing this README), run
+Run these commands from `plugins/cpydiff/` in the source tree. The editor's CMake install leaves this plugin optional.
 
 ```sh
-install -Dm644 cpydiff/__init__.py ~/.config/cpymacs/cpydiff/__init__.py
+config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/cpymacs"
+install -Dm644 cpydiff/__init__.py "$config_dir/cpydiff/__init__.py"
+install -Dm644 LICENSE "$config_dir/cpydiff/LICENSE"
 ```
 
-Append the following to `~/.config/cpymacs/init.py` and restart cpymacs. Use the corresponding directory under `$XDG_CONFIG_HOME` if set. Keep your existing settings.
+Append the following [example](examples/init.py) once to `$config_dir/init.py` and restart cpymacs. Keep your existing settings. To upgrade from 0.1.0, repeat the file installation and restart with the existing configuration.
 
 ```python
 import sys
@@ -29,7 +31,7 @@ Run `M-x ediff` or `M-x ediff-files`. Type an existing file path on the first li
 
 - `M-x ediff-buffers` accepts existing buffer names, including unnamed drafts.
 - `M-x ediff-directories` compares two trees on disk. RET opens a DIFF pair, `d` returns and `r` rescans. One-sided entries, type changes, skipped links/devices and limits are listed. No tree writes.
-- `M-x ediff-merge` takes **ancestor, A, B** in that order. **B is the destination.** Independent changes combine in memory. For each conflict choose `a`, `b` or `o` (ancestor). Use `n` to advance. Once resolved, `t` toggles the result preview. Press `m` to apply to B in one undo group and return to A/B comparison. Save separately.
+- `M-x ediff-merge` takes **ancestor, A, B** in that order. **B is the destination.** Independent changes combine in memory. For each conflict choose `a`, `b` or `o` (ancestor). Use `n` to advance. Once resolved, `t` toggles the result preview. Press `m` to apply to B and return to A/B comparison. A change creates one undo group. If the result already matches B, the plugin keeps B's undo history intact. Save separately.
 
 | Keys in a view | Action |
 | --- | --- |
@@ -52,10 +54,14 @@ Copy uses whole raw lines, including their endings. `w` affects two-way matching
 
 ## Verify
 
+The tests and benchmarks use the installed `cpymacs` on `PATH`. Set `CPYMACS` to test a particular build.
+
 ```sh
-export CPYMACS=/absolute/path/to/cpymacs
+# export CPYMACS=/absolute/path/to/cpymacs
 python3 -m unittest discover -s tests -v
 python3 benchmarks/measure.py
 ```
 
-See [verification and timings](benchmarks/REPORT-ja.md), [raw metrics](benchmarks/results.json) and [test output](tests/results.txt).
+The 0.1.1 tests include a merge that already matches an unsaved B, selecting an ancestor without a final newline while preserving B's BOM, global key bindings and an `after_save` hook that leaves fresh edits unsaved. The plugin now reports these edits after saving.
+
+For historical 0.1.0 results see [verification and timings](benchmarks/REPORT.md), [raw metrics](benchmarks/results.json) and [test output](tests/results.txt).

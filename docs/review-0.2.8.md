@@ -1,95 +1,93 @@
-# cpymacs 0.2.8 修正・検証記録
+# cpymacs 0.2.8 review
 
-対象は添付の `cpymacs(1).zip`（0.2.7）。2026-12-05に修正・検証した。ソース、回帰テスト、測定用コード、全テストログを同梱する。
+On 2026-12-05 the supplied `cpymacs(1).zip` (0.2.7) was revised and
+verified. This record covers the source, regressions, harnesses and logs
+for that release.
 
-## 1. 入力から本文へ不要な文字が入る経路
+## Terminal and Unicode
 
-### 端末応答とキー操作を区別
+The frontend consumed recognized OSC color and clipboard replies, DCS
+status and terminal-name responses and Kitty APC replies incrementally
+through the terminator, including split reads, without unbounded storage.
+C-g and C-x escaped incomplete replies. Unrelated Meta keys remained usable.
+CSI status, position and size reports no longer broke a pending C-x and
+leaked o, 0 or 1. CSI-u and modifyOtherKeys Ctrl-0, Ctrl-1 and Ctrl-9 kept
+their modifiers.
 
-OSCの色・クリップボード応答、DCSの状態・端末名応答、Kitty APC応答の一部が通常文字として本文に挿入されていた。認識できる応答は終端まで逐次消費し、本文やキーバインドへ渡さない。分割受信にも対応し、応答全体を無制限にメモリへ蓄えない。未完の応答は `C-g` や `C-x` で抜けられる。応答ヘッダーに一致しない通常のMetaキーは従来どおり使える。
+C1 controls were handled for ordinary, Meta and extended input. Backend
+`key` and `keys` rejected raw C0, DEL and C1 before executing any element.
+Use named `RET`, `C-j` and `TAB` tokens. Files, paste and `insert` kept
+document characters. Tests covered CR, LF, CRLF, mixtures, blank lines,
+final newline variants, tabs, spaces, Japanese, combining marks, BOM,
+fragmented UTF-8 and brackets, bulk paste, F8 and undo/redo. Terminal paste
+matched destination EOL without indenting. Internal copies and saves retained
+bytes. Unmarked input required explicit F8 capture.
 
-CSIの状態・カーソル位置・ウィンドウ寸法などの応答が、保留中の `C-x` を未定義キーとして取り消してしまう問題も修正した。その結果、続く `o`・`0`・`1` などが本文へ漏れる経路を閉じた。
+Unprintable Unicode such as U+FDD0 and U+FDDB could previously turn into
+terminal control bytes. Rendering used a safe one-column `?` consistently in
+text, prompts, horizontal scrolling and point calculations without changing
+saved content. Chunked reading kept later visible text after long combining
+runs. A 4,096-byte zero-width display budget per row limited response size
+while retaining original bytes and offsets. Tests covered edge marks, syntax,
+selection, search, hit testing and copying `TAIL` after 10,000 combining marks.
 
-CSI-u／xterm modifyOtherKeys形式の `Ctrl-0`・`Ctrl-1`・`Ctrl-9` は、修飾を落として数字を挿入していた。Ctrl付きキーとして保持する。
+## Storage and hooks
 
-### 生の制御文字をキートークンとして挿入しない
+Offsets into the add store survived reallocation, fixing aliased insert
+use-after-free without a full copy. Replacement reused the undo copy.
+Conflict detection added ctime for same-size external edits with restored
+mtime, so metadata-only changes could also require an explicit force save.
 
-通常入力・Meta付き入力・拡張キー形式のC1制御文字を適切に処理する。バックエンドの `key`／`keys` でも、生のC0・DEL・C1を拒否する。改行やTabのキー操作には `RET`・`C-j`・`TAB` などの正規名を使う。配列は全要素を検査した後に実行するため、不正な後続要素のせいで先頭部分だけ編集されることはない。
+Kill, yank, open-line, transpose, case conversion and drag finalized point,
+mark and history before `text_changed`. Hook edits or undo kept their point
+and invalidated stale yank-pop ranges. Diagnostic refresh protected user
+edits and could regenerate a buffer undone to clean state.
 
-`insert`、明示的な貼り付け、読み込んだファイルの本文には、このキー検査を適用しない。文書に元から含まれる文字を勝手に削除しない。
+## Measurements
 
-### 改行と貼り付けの検証
+Same machine, harness and matching flags, alternating order. Medians used
+nine runs for keys and output and five for palette and viewport.
 
-CR・LF・CRLF、混在改行、空行、末尾改行の有無、タブ、空白、日本語、結合文字、BOM、分割UTF-8、分割bracketed paste、大量貼り付け、F8捕捉、Undo／Redoを回帰テストに含めた。
-
-外部の端末貼り付けは、従来の仕様どおり自動インデントせず、改行だけ編集先の形式にそろえる。既存文書・内部コピー・キルリング・通常の保存は、元のバイトを保持する。端末が貼り付けの区切りを送らない場合は、`F8 → 貼り付け → F8` を使う。区切りのない貼り付けと手入力を受信側だけで完全に区別することはできない。
-
-## 2. 表示とUnicode
-
-表示不能なUnicodeを、剰余計算でASCIIの制御バイトへ変換していた。たとえば `U+FDD0`／`U+FDDB` から実際の端末制御バイトを生成し得た。表示不能な非ASCII文字は1列の `?` として安全に描画し、本文・プロンプト・横スクロール・カーソル列をそろえた。文書の保存内容は変更しない。
-
-結合文字・ゼロ幅文字が多い行では、固定された先読みバイト数を使い切り、その後の可視文字まで表示されなくなっていた。必要なときだけ追加チャンクを読み、後続の日本語やASCIIまで描画する。右端の結合文字、構文色、選択、検索、ヒットテストも検証した。
-
-極端な入力で描画応答が巨大化しないよう、表示に含めるゼロ幅文字は1行4096バイトまでとする。超過分は表示のみ省略し、後続の可視文字まで走査する。元本文、コピー、保存、元バイト位置は保持する。1万個の結合文字に続く `TAIL` の選択・コピー・検索・位置判定をテストした。
-
-## 3. 保存・編集・Pythonフック
-
-- 追記用メモリ内の文字列を挿入元にした際、再確保後も古いポインタを参照するuse-after-freeを修正。挿入元の相対位置を保持し、通常挿入に余計な全文コピーを加えない。置換処理も所有済みのUndo用コピーを使う。
-- 同じサイズの外部編集後にmtimeが復元されると、変更を見落として上書きしていた。保存前の競合検出へctimeも加えた。属性変更だけでも保護のため保存を止める場合があり、明示的なforce-saveは利用できる。
-- kill、yank、open-line、文字転置、大文字・小文字変換、ドラッグ移動は、カーソル・マーク・Undo情報を確定してから `text_changed` を呼ぶ。フック内で本文を空にしたりUndoした後、古いカーソル位置で上書きする不具合を修正。フックで本文が変わった場合は、古い範囲のyank-popも無効化する。
-- 診断ログを編集可能にしてユーザーが追記した場合、その未保存内容を次回ログ更新で消さないようにした。Undoで未変更状態へ戻したログは再生成できる。
-
-## 4. 速度改善と測定
-
-同一マシン・同一測定コード・対応する同一コンパイル条件で0.2.7と比較した。キーと書き込みは9回、パレットと画面生成は5回、旧版と新版の順序を交互に反転させて測定した。下表は中央値。CPU時間と経過時間を区別する。
-
-| 処理 | 0.2.7 | 0.2.8 | 測定範囲 |
+| Workload | 0.2.7 | 0.2.8 | Scope |
 |---|---:|---:|---|
-| ASCIIを10万回入力 | 23.911 ms | 17.907 ms | Cのキー処理＋本文編集のCPU時間 |
-| 日本語を10万回入力 | 22.642 ms | 14.118 ms | Cのキー処理＋本文編集のCPU時間 |
-| 3万回編集した約2.25 MBの文書を100回出力 | 128.857 ms | 79.411 ms | シリアライズのCPU時間、`/dev/null` |
-| テーマのパレットを2000回更新 | 393.629 ms | 91.101 ms | 色計算の経過時間 |
-| 40×100のPython表示領域を4000回生成 | 1052.107 ms | 1047.246 ms | JSON生成を含む経過時間。実質同程度 |
+| 100,000 ASCII keys | 23.911 ms | 17.907 ms | Dispatch and edit CPU |
+| 100,000 Japanese keys | 22.642 ms | 14.118 ms | Dispatch and edit CPU |
+| 100 writes of about 2.25 MB after 30,000 edits | 128.857 ms | 79.411 ms | Serialization CPU to `/dev/null` |
+| 2,000 theme changes | 393.629 ms | 91.101 ms | Color computation elapsed |
+| 4,000 Python viewports at 40 × 100 | 1052.107 ms | 1047.246 ms | Elapsed including JSON |
 
-キー処理では、その文字で始まる割り当てがなければキーバインド全体の走査を省き、1文字入力用の一時コピーも省いた。通常キー・モード別割り当て・Unicodeのプレフィックス・実行中の再割り当てをテストした。
+A binding index skipped impossible first bytes and single keys avoided a
+temporary copy. Tests covered default, mode, Unicode and dynamic bindings.
+Fragmented output used 16 KiB batches and large blocks streamed directly.
+An unedited 2 MiB file written 100 times took 6.547 versus 6.459 ms.
+Quantizing each of 24 colors once preserved face and escape checksums.
+Unconvincing JSON capacity and tree construction changes were dropped.
 
-保存では細かく分割された本文の出力を16 KiBにまとめる。大きな元データのブロックは直接出力する。未編集の2 MiB文書100回では6.547 ms→6.459 msで、実質同程度。パレットは同じ24色を繰り返し量子化せず、1回ずつ計算して使い回す。全faceと出力エスケープ列のチェックサムが一致した。
+Clearing the lone-ESC timer on recognized CSI, SS3 and Meta UTF-8 prefixes
+avoided busy `poll(timeout=0)`. Over about 0.5 seconds waiting, CPU fell from
+0.50–0.51 seconds to below the 10 ms resolution in all three cases. These
+workloads exclude general SSH and disk sync costs. Palette work mainly
+affects startup and theme changes. See [samples](performance-0.2.8.json),
+[waiting CPU](terminal-input-0.2.8.json) and the `bench/` harnesses
+`bench_keys.c`, `bench_write.c`, `bench_palette.c`, `bench_terminal_input.py`
+and `bench_viewport.c`.
 
-さらに、ESC単独で開始したタイマーが、分割CSI・SS3・Meta付きUTF-8の続きを待つ段階にも残り、`poll(timeout=0)` で空回りしていた。明確な入力形式が判別できた段階でタイマーを解除した。約0.5秒の待機に対し、旧版は0.50～0.51秒のCPU時間、新版は3条件とも計測分解能10ms未満だった。「CPUを一切使わない」という意味ではない。
+## Verification and update
 
-これらは対象処理ごとの測定であり、エディタ全操作の倍率、SSHの遅延、実ディスクのfsync時間を表さない。パレット改善は主に起動・テーマ変更時の小さい処理に限られる。改善を確認できなかったJSON配列容量変更と木構築変更は採用しなかった。
+Release/LTO passed 21 groups in 22.37 seconds and ASan/UBSan in 26.64.
+Each passed 353 of 356 Python cases. Three AF_UNIX listener tests skipped.
+Socketpair and framing ran. Coverage included 46 PTY and 32 render tests,
+60,000 random text edits, 660,000 properties, 6,000 large edits, 101,592
+lexical comparisons over eight dialects and nine states, and Python 3.10
+grammar checks. All 12 relocation checks passed outside the tree without
+Python or loader overrides, including installed modules, version, help,
+BOM/tab/CRLF save, undo/redo, reopen and rebinding. The embedded runtime
+remained installed. See [verification](verification-0.2.8.json),
+[installation](install-smoke-0.2.8.json) and `test-logs/0.2.8-*`.
 
-全サンプルと条件は [performance-0.2.8.json](performance-0.2.8.json)、待機CPUの再現記録は [terminal-input-0.2.8.json](terminal-input-0.2.8.json)。測定用コードは `bench/bench_keys.c`、`bench/bench_write.c`、`bench/bench_palette.c`、`bench/bench_terminal_input.py`、既存の `bench/bench_viewport.c`。
-
-## 5. 検証結果
-
-| 検証 | 結果 |
-|---|---|
-| Release／LTO | 21/21 CTest系統成功、22.37秒 |
-| AddressSanitizer＋UndefinedBehaviorSanitizer | 21/21 CTest系統成功、26.64秒 |
-| Pythonテスト | 各ビルド356件中353件成功、3件は実行環境制約でスキップ |
-| 実PTYの端末入力 | 46/46成功 |
-| 表示プロトコル | 32/32成功 |
-| ネイティブ本文の性質テスト | 6万回のランダムUTF-8／CR／LF編集、66万項目、長文6000編集など成功 |
-| 字句解析 | 8方言・9状態、101,592比較成功 |
-| インストールと移設 | 12項目成功 |
-| Pythonソース構文 | Python 3.10構文で解析成功 |
-
-インストール先を別の場所へ移動し、ソース外で起動して、インストール済みPythonモジュールの読込、`--version`／`--help`、BOM・タブ・CRLFを含む保存、Undo／Redo、再オープン、キーの再割り当てを確認した。実行時のPython／動的ライブラリ用環境変数は外した。ビルド時に指定した埋め込みPythonランタイム自体は存在する環境での検証であり、バイナリ単体の別マシン配布を確認したものではない。
-
-記録は [verification-0.2.8.json](verification-0.2.8.json)、詳細ログは `docs/test-logs/0.2.8-*`、インストールの詳細は [install-smoke-0.2.8.json](install-smoke-0.2.8.json)。
-
-## 6. 検証範囲の限界
-
-WindowsのPuTTY実機と物理的な日本語IMEは動かしていない。Linuxの実PTYにPuTTY互換の入力バイト列を送り、実際のフロントエンドとバックエンドを接続して検証した。
-
-AF_UNIX待受ソケットがこの実行環境で禁止されているため、共有サーバー関連の3件はスキップした。socketpairとフレーミングのテストは実行した。LeakSanitizerも実行環境の制約により無効化しており、ASan／UBSanは有効。認識する拡張端末形式は互換サブセットであり、すべての端末の独自プロトコルを保証しない。
-
-既存の最大8画面・描画200行×500列の制限は維持する。これらの結果は実行した範囲の検証であり、不具合が一切残らないことの証明ではない。
-
-## 7. 更新方法
-
-ZIPを展開した `cpymacs` ディレクトリで実行する。依存パッケージの導入手順はREADMEを参照。
+Physical Japanese IME, Windows PuTTY and LeakSanitizer were untested. Linux
+PTYs used compatible byte sequences. Extended input support covered a subset.
+The eight-pane and 200 × 500 rendering limits remained.
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
@@ -100,4 +98,4 @@ cmake --install build --prefix "$HOME/.local"
 ~/.local/bin/cpymacs --version
 ```
 
-表示は `cpymacs 0.2.8`。
+For this historical release the last command printed `cpymacs 0.2.8`.

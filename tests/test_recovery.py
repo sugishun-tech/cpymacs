@@ -233,6 +233,50 @@ class RecoveryTests(unittest.TestCase):
         session.command('recovery-checkpoint')
         self.assertEqual(self.payload(checkpoint)[1], b'latest')
 
+    def test_unchanged_revision_repairs_missing_or_truncated_checkpoints(self):
+        original = self.directory / 'draft.txt'
+        original.write_bytes(b'original')
+        session = self.session(original)
+        session.set('draft')
+        checkpoint = self.checkpoints()[0]
+        before = checkpoint.stat()
+        session.command('recovery-checkpoint')
+        self.assertEqual(checkpoint.stat().st_ino, before.st_ino)
+        checkpoint.write_bytes(b'incomplete')
+        session.command('recovery-checkpoint')
+        self.assertEqual(self.payload(checkpoint)[1], b'draft')
+        checkpoint.unlink()
+        self.close(session)
+        self.assertEqual(self.payload(checkpoint)[1], b'draft')
+        self.assertEqual(original.read_bytes(), b'original')
+
+    def test_due_check_repairs_lost_snapshot_without_another_edit(self):
+        if not self.clock.exists():
+            self.skipTest('requires monotonic clock injection')
+        flag = self.directory / 'advance-clock'
+        session = self.session(LD_PRELOAD=self.preload_prefix + str(self.clock),
+                               CPYMACS_TEST_CLOCK_FLAG=str(flag))
+        session.set('draft')
+        checkpoint = self.checkpoints()[0]
+        checkpoint.unlink()
+        session.request('snapshot')
+        self.assertFalse(checkpoint.exists())
+        flag.touch()
+        session.request('snapshot')
+        self.assertEqual(self.payload(checkpoint)[1], b'draft')
+
+    def test_manual_checkpoint_rejects_moved_directory_even_without_an_edit(self):
+        session = self.session()
+        session.set('draft')
+        moved = self.directory / 'moved'
+        self.recovery.rename(moved)
+        self.recovery.mkdir(mode=0o700)
+        session.command('recovery-checkpoint', expected=False)
+        self.assertEqual(self.checkpoints(), [])
+        moved.rename(self.recovery)
+        session.command('recovery-checkpoint')
+        self.assertEqual(self.payload(self.checkpoints()[0])[1], b'draft')
+
     def test_hup_and_term_checkpoint_latest_unsaved_bytes_on_exit(self):
         for sig in (signal.SIGHUP, signal.SIGTERM):
             with self.subTest(signal=sig):

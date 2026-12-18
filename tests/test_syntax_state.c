@@ -15,13 +15,28 @@ static void compare(Buffer *buffer,const char *text,size_t length,unsigned initi
        adjacent chunk, must bound both paths. ASan checks their final byte. */
     char *bounded=xmalloc(length);if(length)memcpy(bounded,text,length);
     json_object *faces=json_object_new_array();
-    unsigned full=scan(buffer,bounded,length,initial,faces);
+    SpanWindow all={faces,0,length};
+    unsigned full=scan(buffer,bounded,length,initial,&all);
     unsigned state_only=scan(buffer,bounded,length,initial,NULL);
     if(full!=state_only) {
         fprintf(stderr,"dialect=%s kind=%d initial=%u length=%zu full=%u cold=%u\n",
                 buffer->syntax.name,buffer->syntax.kind,initial,length,full,state_only);
     }
-    CHECK(full==state_only);json_object_put(faces);free(bounded);
+    CHECK(full==state_only);
+    /* Offscreen tokens still affect declarations and the following line.
+       A clipped scan must return exactly the overlapping full tokens. */
+    SpanWindow visible={json_object_new_array(),length/3,length-length/3};
+    CHECK(full==scan(buffer,bounded,length,initial,&visible));
+    size_t kept=0;
+    for(size_t i=0;i<json_object_array_length(faces);i++) {
+        json_object *token=json_object_array_get_idx(faces,i);
+        size_t start=(size_t)json_object_get_int64(json_object_array_get_idx(token,0));
+        size_t end=(size_t)json_object_get_int64(json_object_array_get_idx(token,1));
+        if(start>=visible.limit || end<=visible.first)continue;
+        CHECK(json_object_equal(token,json_object_array_get_idx(visible.spans,kept++)));
+    }
+    CHECK(kept==json_object_array_length(visible.spans));
+    json_object_put(visible.spans);json_object_put(faces);free(bounded);
 }
 int main(void) {
     static const struct {const char *name;int kind;} dialects[]={
@@ -73,6 +88,6 @@ int main(void) {
         free(long_line);editor_lex_destroy(&buffer);
         free(buffer.syntax.name);free(buffer.syntax.keywords);free(buffer.syntax.builtins);
     }
-    printf("PASS: %zu cold/full lexer state comparisons across 8 dialects\n",comparisons);
+    printf("PASS: %zu cold/full/clipped lexer comparisons across 8 dialects\n",comparisons);
     return 0;
 }

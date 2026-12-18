@@ -14,14 +14,15 @@ static void check_paste(void) {
     bool manual=pick(2)!=0,bad=pick(12)==0;
     size_t n=0;
 #define ADD(s) do { const char *part=(s);size_t k=strlen(part);EXPECT(n+k<sizeof stream);memcpy(stream+n,part,k);n+=k; }while(0)
-    if(manual)ADD("\033[19~");
-    ADD("\033[200~");
+    /* Every delimiter combination also runs byte-by-byte. */
+    if(manual)ADD(trial&4?"\23319~":"\033[19~");
+    ADD(trial&8?"\233200~":"\033[200~");
     size_t start=n;
     for(unsigned j=pick(100);j;j--)ADD(tokens[pick(sizeof tokens/sizeof *tokens)]);
-    if(bad)stream[n++]=pick(2)?0:255;
+    if(bad)stream[n++]=pick(2)?0:(trial&32?0xe6:0xff);
     size_t len=n-start;
     ADD(pick(2)?"\033[201~":"\x9b" "201~");
-    if(manual)ADD("\033[19~");
+    if(manual)ADD(trial&16?"\23319~":"\033[19~");
     ADD("z");
 #undef ADD
     Input in={.bytes=stream,.escape_timeout=2000};

@@ -37,12 +37,28 @@ json_object *editor_command_names(Editor *e) {
     json_object *a=json_object_new_array(); for(int i=0;builtin_names[i];i++) json_object_array_add(a,json_object_new_string(builtin_names[i]));
     json_object *p=plugins_commands(e); if(p) { for(size_t i=0;i<json_object_array_length(p);i++) json_object_array_add(a,json_object_get(json_object_array_get_idx(p,i))); json_object_put(p); } return a;
 }
+/* Prefixes and full sequences must select the same chain. Use indices so
+ * reallocating the binding array cannot invalidate the links. */
+static unsigned binding_bucket(const char *key) {
+    /* Keep literal ASCII isolated from named keys and their prefixes. */
+    unsigned first=(unsigned char)*key;
+    if(first<128 && (!first || first==' ' || !key[1] || key[1]==' '))return first;
+    unsigned hash=0;
+    while(*key && *key!=' ')hash=hash*33u+(unsigned char)*key++;
+    return 128u+(hash&127u);
+}
 void editor_bind(Editor *e,const char *key,const char *command,const char *mode) {
     if(strlen(key)>=100 || strlen(command)>=100 || (mode && strlen(mode)>=80)) return;
-    e->binding_initials[(unsigned char)key[0]]=true;
-    for(size_t i=0;i<e->binding_count;i++) if(!strcmp(e->bindings[i].key,key) && !strcmp(e->bindings[i].mode,mode?mode:"")) { strcpy(e->bindings[i].command,command); return; }
+    size_t *head=&e->binding_heads[binding_bucket(key)];
+    for(size_t i=*head;i;i=e->bindings[i-1].previous) {
+        Binding *k=&e->bindings[i-1];
+        if(!strcmp(k->key,key) && !strcmp(k->mode,mode?mode:"")) {
+            strcpy(k->command,command);return;
+        }
+    }
     if(e->binding_count==e->binding_cap) { e->binding_cap=e->binding_cap?e->binding_cap*2:128; e->bindings=xrealloc(e->bindings,e->binding_cap*sizeof(Binding)); }
     Binding *b=&e->bindings[e->binding_count++]; strcpy(b->key,key); strcpy(b->command,command); strcpy(b->mode,mode?mode:"");
+    b->previous=*head;*head=e->binding_count;
 }
 void editor_default_bindings(Editor *e) {
     static const char *pairs[][2]={
@@ -647,7 +663,8 @@ static void search_update(Editor *e,bool repeat) {
     size_t at=editor_find(b,e->input,start,e->search_backward);
     if(at==SIZE_MAX && repeat){
         limit=e->search_backward?size:0;
-        at=editor_find(b,e->input,limit,e->search_backward);e->search_wrapped=true;
+        at=editor_find(b,e->input,limit,e->search_backward);
+        if(at!=SIZE_MAX)e->search_wrapped=true;
     }
     e->search_failed=at==SIZE_MAX;
     if(!e->search_failed){
@@ -688,6 +705,7 @@ static void complete_input(Editor *e) {
     if(first){if(common>=sizeof e->input)common=sizeof e->input-1;while(common && ((unsigned char)first[common]&0xc0)==0x80)common--;memcpy(e->input,first,common);e->input[common]=0;e->input_point=common;}
     editor_message(e,matches?"%s":"No completions",choices);json_object_put(names);
 }
+static bool buffer_key(Editor *e,const char *key);
 static bool prompt_key(Editor *e,const char *key) {
     e->message[0]=0;
     bool search=!strncmp(e->prompt_command,"isearch-",8);
@@ -730,10 +748,16 @@ static bool prompt_key(Editor *e,const char *key) {
     if(search && (!strcmp(key,"C-s")||!strcmp(key,"C-r"))){
         bool backward=!strcmp(key,"C-r"),changed=backward!=e->search_backward;e->search_backward=backward;
         if(!*e->input){snprintf(e->input,sizeof e->input,"%s",e->last_search);e->input_point=strlen(e->input);}
-        if(changed && e->search_has_match && !e->search_failed){
-            editor_buffer(e)->point=backward?e->search_match_start:e->search_match_end;
-            e->search_limit=backward?e->search_match_end:e->search_match_start;search_label(e);
-        }else search_update(e,true);return true;
+        if(changed && e->search_has_match){
+            /* Keep the new direction's anchor even if retrying a failed
+               extension finds nothing. C-g or DEL can restore this match. */
+            e->search_limit=backward?e->search_match_end:e->search_match_start;
+            if(!e->search_failed){
+                editor_buffer(e)->point=backward?e->search_match_start:e->search_match_end;
+                search_label(e);return true;
+            }
+        }
+        search_update(e,true);return true;
     }
     if(!strcmp(key,"RET")) {
         if(search){editor_finish_search(e,false);editor_message(e,"Search finished; mark saved where search started");return true;}
@@ -753,12 +777,18 @@ static bool prompt_key(Editor *e,const char *key) {
     else if(!strcmp(key,"C-k"))e->input[e->input_point]=0;
     else if(!strcmp(key,"C-y")){if(e->kill_count && !input_insert(e,e->kill_ring[0]))return false;}
     else if(key[0] && (strlen(key)==1 || (unsigned char)key[0]>=128)){if(!input_insert(e,key))return false;}
-    else if(search){editor_finish_search(e,false);return editor_key(e,key);}
+    else if(search){
+        /* editor_key already recorded this keystroke. Redispatching through
+           it would replay a motion or deletion twice in a keyboard macro. */
+        editor_finish_search(e,false);return buffer_key(e,key);
+    }
     else {editor_message(e,"Key not available in minibuffer: %s",key);return false;}
     if(search && changed)search_update(e,false);return true;
 }
 bool editor_key_valid(const char *key,size_t length) {
-    if(!key || !length || length>80 || !utf8_valid(key,length))return false;
+    if(!key || !length || length>80)return false;
+    if(length==1)return (unsigned char)*key>=32 && (unsigned char)*key<127;
+    if(!utf8_valid(key,length))return false;
     for(size_t i=0;i<length;) {
         size_t used;uint32_t c=utf8_decode(key+i,length-i,&used);
         if(c<32 || (c>=127 && c<=159))return false;
@@ -773,6 +803,9 @@ bool editor_key(Editor *e,const char *key) {
         if(e->macro_len==e->macro_cap){e->macro_cap=e->macro_cap?e->macro_cap*2:64;e->macro_keys=xrealloc(e->macro_keys,e->macro_cap*sizeof(char*));}e->macro_keys[e->macro_len++]=xstrdup(key);
     }
     if(*e->prompt_command)return prompt_key(e,key);
+    return buffer_key(e,key);
+}
+static bool buffer_key(Editor *e,const char *key) {
     if(!strcmp(key,"C-g"))return editor_command(e,"keyboard-quit",NULL,1,false);
     if(!strcmp(key,"C-u") && !*e->key_prefix){
         if(!e->prefix_set){e->prefix_value=4;e->prefix_digits=false;e->prefix_negative=false;}else if(!e->prefix_digits && e->prefix_value<=25000)e->prefix_value*=4;
@@ -787,19 +820,26 @@ bool editor_key(Editor *e,const char *key) {
         else {if(!e->prefix_digits)e->prefix_value=0;if(e->prefix_value>10000){editor_message(e,"Argument limit reached");return false;}e->prefix_value=e->prefix_value*10+c-'0';e->prefix_digits=true;}
         e->prefix_set=true;editor_message(e,"Arg: %s%ld",e->prefix_negative?"-":"",e->prefix_value);return true;
     }
-    char full[100];size_t prefix_len=strlen(e->key_prefix),key_len=strlen(key);
-    if(prefix_len && prefix_len+1+key_len>=sizeof full){
+    char combined[100];const char *full=key;
+    size_t prefix_len=strlen(e->key_prefix),key_len=strlen(key),len=key_len;
+    if(prefix_len && prefix_len+1+key_len>=sizeof combined){
         e->key_prefix[0]=0;e->prefix_set=false;editor_message(e,"Key sequence is too long");return false;
     }
-    if(prefix_len){memcpy(full,e->key_prefix,prefix_len);full[prefix_len]=' ';memcpy(full+prefix_len+1,key,key_len+1);}
-    else memcpy(full,key,key_len+1);
-    const char *command=NULL;bool is_prefix=false;size_t len=strlen(full);Buffer *b=editor_buffer(e);
-    /* Ordinary typing usually cannot match any binding. Keep this index in
-       editor_bind so custom literal keys and prefixes retain full precedence. */
-    if(e->binding_initials[(unsigned char)full[0]])for(int pass=0;pass<2;pass++)for(size_t i=0;i<e->binding_count;i++) {
-        Binding *k=&e->bindings[i];if(k->key[0]!=full[0] || (pass==0?*k->mode!=0:strcmp(k->mode,b->mode)!=0))continue;
-        if(!strcmp(k->key,full))command=k->command;
-        if(!strncmp(k->key,full,len) && k->key[len]==' ')is_prefix=true;
+    if(prefix_len) {
+        memcpy(combined,e->key_prefix,prefix_len);combined[prefix_len]=' ';
+        memcpy(combined+prefix_len+1,key,key_len+1);
+        full=combined;len+=prefix_len+1;
+    }
+    const char *command=NULL;bool is_prefix=false;Buffer *b=editor_buffer(e);
+    /* Local commands override global ones in either registration order.
+       An exact command always wins over a longer sequence sharing its prefix. */
+    for(size_t i=e->binding_heads[binding_bucket(full)];i;i=e->bindings[i-1].previous) {
+        Binding *k=&e->bindings[i-1];
+        if(strncmp(k->key,full,len) || (*k->mode && strcmp(k->mode,b->mode)))continue;
+        if(!k->key[len]){
+            command=k->command;
+            if(*k->mode)break;
+        }else if(k->key[len]==' ')is_prefix=true;
     }
     if(command){
         /* A Python command may add/rebind keys and reallocate bindings while
@@ -808,9 +848,9 @@ bool editor_key(Editor *e,const char *key) {
         e->key_prefix[0]=0;long count=e->prefix_set?e->prefix_value:1;if(e->prefix_set && e->prefix_negative)count=-count;bool explicit_count=e->prefix_set;e->prefix_set=e->prefix_digits=e->prefix_negative=false;return editor_command(e,name,NULL,count,explicit_count);
     }
     if(is_prefix){strcpy(e->key_prefix,full);editor_message(e,"%s-",full);return true;}
-    bool printable=!*e->key_prefix && (strlen(key)==1 || (unsigned char)key[0]>=128);
+    bool printable=!*e->key_prefix && (key_len==1 || (unsigned char)key[0]>=128);
     e->key_prefix[0]=0;
-    if(printable && utf8_valid(key,strlen(key))) {
+    if(printable) { /* editor_key already required a valid UTF-8 token. */
         long n=e->prefix_set?e->prefix_value:1;if(e->prefix_set && e->prefix_negative)n=-n;e->prefix_set=e->prefix_digits=e->prefix_negative=false;
         if(n<0 || n>100000){editor_message(e,"Invalid insertion count");return false;}
         e->group++;e->last_kind=0;e->message[0]=0;

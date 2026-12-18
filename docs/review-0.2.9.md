@@ -1,147 +1,130 @@
-# cpymacs 0.2.9 改訂版：高速・セーフティモードと検証報告
+# Revised cpymacs 0.2.9 review
 
-バージョンは0.2.9のまま、高速モードをデフォルトに変更し、追加の安全検査を行うセーフティモードを起動時に選べるようにした。前の0.2.9で修正したUnicode変質、端末制御文字の混入、Python再入時のクラッシュ、query replaceの不整合は、両モードで修正済みのままとなる。
+This revision kept the same version, made fast mode the default and
+offered additional checks at startup. Both modes retained the
+[initial Unicode, C1, Python reentry and query-replace fixes](review-0.2.9-initial.md).
 
-実測では高速モードの読込・保存と、両モードのUnicode貼付が短縮した。セーフティモードも保存内容の比較を保ったまま重複ハッシュを省いた。すべての操作を高速化した、すべてのバグを取り除いた、という結論ではない。
-
-## 1. 起動方法と設定
+## Mode selection
 
 ```sh
-cpymacs file.py                 # 高速モード（デフォルト）
-cpymacs --fast file.py          # 明示的な高速モード
-cpymacs --safety file.py        # セーフティモード
+cpymacs file.py
+cpymacs --fast file.py
+cpymacs --safety file.py
 CPYMACS_MODE=safety cpymacs file.py
 ```
 
-`CPYMACS_MODE`は`fast`または`safety`。未指定・空なら`fast`になる。コマンドラインの明示指定を環境変数より優先し、`--fast`と`--safety`の同時指定は拒否する。`--`以降は通常のファイル名として扱う。
+`CPYMACS_MODE` selected fast or safety, defaulting to fast when empty.
+A flag took precedence. Combining both flags failed. Arguments after
+`--` were filenames. The modeline showed `[FAST]` or `[SAFETY]`.
+Snapshots and `hello` even with `no_snapshot:true` reported `execution_mode`.
+A client inherited server policy and could not override it on `--connect`.
 
-モードラインに`[FAST]` / `[SAFETY]`を表示する。バックエンドのsnapshotにも`execution_mode`を返し、`hello`は`no_snapshot:true`でも同じ情報を返す。モードは起動時に決まり、途中では変更しない。`--connect`は接続先のモードを引き継ぐため、接続時の明示モード指定を拒否する。
+Both modes preserved UTF-8, rejected NUL, checked external metadata, paths,
+hard links, temporary size and permissions, retained ownership and xattrs,
+synced files and directories, used exclusive creation and atomic replacement
+and kept dirty state on failure. Fast mode bypassed automatic scans, hashing,
+readback, backup and recovery entirely, including recovery environment lookup
+and allocation. Even `CPYMACS_RECOVERY=1` could not enable it. Clean saves
+ran hooks and checked stat and parent identity. Explicit force overwrite of
+an external change still wrote the file.
 
-## 2. モードごとの処理
+Manual `safety-check` and `safety-next` worked in both modes. Fast mode
+lacked a baseline, marked all findings unreviewed and rejected approval and
+manual checkpoints. Safety added review for suspicious lines and newly mixed
+endings, hash checks, readback, three backup generations and optional
+recovery. Approval expired on editing, including save hooks. Force save
+retained the text guard.
 
-| 処理 | 高速モード | セーフティモード |
-|---|---|---|
-| UTF-8検証・NUL拒否・正確なUnicode復号 | 有効 | 有効 |
-| 既知の端末・Python・編集バグの修正 | 有効 | 有効 |
-| atomic置換、新規ファイルの排他的作成 | 有効 | 有効 |
-| statによる外部変更確認、path/hardlink保護 | 有効 | 有効 |
-| owner/group/mode/xattrs保持、file/directory fsync | 有効 | 有効 |
-| 保存前のサイズ・権限確認、失敗時の未保存状態 | 有効 | 有効 |
-| 自動の特殊文字・新たな改行混在の検査 | なし | 有効 |
-| 読込・保存時のSHA-256、書込後の全文照合 | なし | 有効 |
-| 3世代バックアップ | なし | 有効 |
-| 未保存内容の回復チェックポイント | なし | 有効（回復だけ無効化可） |
-| 手動の文字検査と該当箇所への移動 | 利用可 | 利用可 |
+## Performance and fixes
 
-高速モードで読込・保存時の全文scanやhashを実行してから結果だけ無視する構造にはしていない。対応する処理そのものを通らず、回復設定の環境参照や回復用状態確保も省く。`CPYMACS_RECOVERY=1`だけでは高速モードの回復は有効にならない。
+After UTF-8 validation an independent strict JSON grammar check replaced
+ASCII conversion and disposable json-c validation objects. A single decode
+kept raw UTF-8 and converted valid surrogate pairs during validation.
+Without pairs the scanner allocated no conversion buffer. Ordinary strings
+used eight-byte runs. NUL, malformed surrogates, invalid UTF-8, signed
+64-bit overflow, comments, trailing commas and excess data still failed.
 
-高速モードの保存済みバッファの再保存は、保存前hookを実行した後、statと親ディレクトリを再確認して終了する。外部変更を明示的に上書きするforce-saveは、バッファが保存済み状態でも実際に書き戻し、誤ってno-opにはしない。
+Safety mode reused the temporary-file digest while retaining post-replacement
+byte comparison. `safety-next` binary-searched flagged lines and scanned
+after point, caching results by revision.
 
-高速モードでも`M-x safety-check`と`M-x safety-next`を使える。読込時baselineを取らないため、特殊文字はすべて未確認として表示し、自動ガードが無効であることを示す。`safety-approve`と`recovery-checkpoint`はセーフティモードが必要な旨を表示して拒否する。
+- The request `{"op":"hello","id":1e999}` previously emitted invalid
+  `Infinity` as an ID. Recursive checks rejected non-finite values before
+  edits or replies, including nested values. Tests covered nonstandard
+  NaN/Infinity syntax, maximum double, overflow, `0e999` and underflow.
+- Recovery accepted a trailing slash in `CPYMACS_RECOVERY_DIR` while
+  rejecting symlinks and `..`.
+- Both modes caught short temporary contents after falsely successful
+  `fwrite` and unapplied permissions before replacement.
 
-セーフティモードの保存が止まった場合は、`safety-check`→`safety-next`で確認し、意図した内容なら`safety-approve`→保存する。承認はそのrevisionだけに有効で、以後の編集や保存前hookの変更で失効する。force-saveもこの検査を省略しない。
+## Measurement
 
-## 3. モード分離以外の最適化
+Seven runs per copied SHA-256-pinned binary, rotating and reversing order,
+same Release/LTO environment. Medians follow.
 
-### JSONの重複解析・コピーを削減
-
-前の0.2.9ではUnicodeを含む要求に対し、検証用のASCII化、json-cでの検証用オブジェクト生成、その破棄、元の文字を保持するための再解析を行っていた。
-
-今回、UTF-8の妥当性確認後に独立した厳密JSON grammar検証を行い、json-cによる復号を1回にした。生のUTF-8はコピーしない。有効なサロゲートペアを含む場合だけ、その検証中に正しいUTF-8へ変換する。サロゲートペアがなければ、検証・変換段階で動的メモリを確保しない。通常の文字列は8バイト単位の走査を使う。
-
-NUL、不正サロゲート、不正UTF-8、64bit整数overflow、コメント、末尾カンマ、後続データを引き続き拒否する。構文の検証を省くための高速化ではない。
-
-### 保存時の重複ハッシュを削減
-
-セーフティモードの一時ファイル照合時に求めたSHA-256を再利用する。置換後にもバッファとのバイト単位比較は行うが、同じ内容への二度目のハッシュ計算は行わない。
-
-### 特殊文字への順次移動
-
-`safety-next`はrisk行を二分探索し、現在位置より後ろだけを走査する。長い行に多数の警告がある場合、前方の文字を毎回走査していた処理を削減した。検査結果はrevisionごとに再利用する。
-
-## 4. 今回さらに修正した不具合
-
-### JSONの数値overflowで応答が壊れる
-
-`{"op":"hello","id":1e999}`を受け付けると、json-cが値を無限大として復号し、応答のIDにJSONとして不正な`Infinity`が出ることを再現した。復号後の値を再帰的に調べ、非有限数を編集前・応答前に拒否するようにした。入れ子の配列やオブジェクトも対象となる。
-
-`NaN` / `Infinity`などの非標準JSON綴りも拒否する。最大有限double、overflow境界、`0e999`、underflow、入れ子について独立した回帰テストを追加した。
-
-### 回復用ディレクトリの末尾スラッシュ
-
-`CPYMACS_RECOVERY_DIR=/absolute/path/recovery/`のような設定を、末尾の`/`だけを理由に拒否していた。末尾スラッシュを取り除いて扱い、symlinkや`..`の拒否は維持した。
-
-### 書込成功を返したのに長さ・権限が違う場合
-
-両モードで、保存一時ファイルのサイズと権限をcommit前に確認する。故障注入では`fwrite`が成功を返しても実データが欠ける場合や、権限変更が反映されない場合を拒否できた。全文を読み返さない高速モードにも、定数時間の確認を残した。
-
-### 前の0.2.9から維持した修正
-
-- この環境のjson-c 0.18でU+1DAB5等の正当なサロゲートペアがU+FFFDへ変質する経路。全非NUL Unicodeスカラー値をraw/escaped両方で照合する。
-- 生のC1 CSI/OSCなどの末尾が本文へ漏れる経路と、未対応CSIで保留中の`C-x`が失われる経路。
-- Pythonコールバックの再入で借用参照が無効になるクラッシュと、設定値変換中に対象バッファが変わる問題。
-- Query replace後のhookが本文を短縮しても古いカーソル位置を復元する問題。
-
-初回版の再現記録は`review-0.2.9-initial.md`に残した。
-
-## 5. 速度の測定結果
-
-前の0.2.9、今回の高速、今回のセーフティを同じ環境のRelease/LTOで7回ずつ測定した。実行順序を交代・反転し、バイナリはコピーしてSHA-256で固定した。以下は中央値。
-
-| 処理 | 前の0.2.9 | 今回の高速モード | 今回のセーフティモード |
+| Workload | Initial 0.2.9 | Revised fast | Revised safety |
 |---|---:|---:|---:|
-| C内部のASCIIキー処理10万回・CPU時間 | 14.451 ms | 13.422 ms | 14.186 ms |
-| ASCIIキー128個×128要求・IPC込み | 7.231 ms | 7.910 ms | 7.186 ms |
-| 16 MiBファイルの読込 | 33.861 ms | 13.097 ms | 35.984 ms |
-| 64 KiB Unicode貼付・生JSON | 1.302 ms | 0.662 ms | 0.675 ms |
-| 64 KiB Unicode貼付・escape JSON | 1.695 ms | 1.081 ms | 1.091 ms |
-| 1 MiBの変更保存 | 5.232 ms | 0.356 ms | 4.243 ms |
-| 1 MiBの保存済みバッファを再保存 | 0.737 ms | 0.027 ms | 0.740 ms |
-| 16 MiBの変更保存 | 85.859 ms | 6.309 ms | 72.661 ms |
-| 16 MiBの保存済みバッファを再保存 | 11.915 ms | 0.034 ms | 11.873 ms |
+| 100,000 native ASCII keys, CPU | 14.451 ms | 13.422 ms | 14.186 ms |
+| 128 requests of 128 ASCII keys, IPC included | 7.231 ms | 7.910 ms | 7.186 ms |
+| Open 16 MiB | 33.861 ms | 13.097 ms | 35.984 ms |
+| 64 KiB Unicode paste, raw JSON | 1.302 ms | 0.662 ms | 0.675 ms |
+| 64 KiB Unicode paste, escaped JSON | 1.695 ms | 1.081 ms | 1.091 ms |
+| Save changed 1 MiB | 5.232 ms | 0.356 ms | 4.243 ms |
+| Save clean 1 MiB | 0.737 ms | 0.027 ms | 0.740 ms |
+| Save changed 16 MiB | 85.859 ms | 6.309 ms | 72.661 ms |
+| Save clean 16 MiB | 11.915 ms | 0.034 ms | 11.873 ms |
 
-読込と保存の高速モードの差は、追加の全文検査・hash・readback・コピーを省いた効果を含む。Unicode貼付は両モードで短縮し、セーフティの変更保存も内容比較を維持したまま短縮した。
+Fast open and save avoided extra scans and copies. Both improved Unicode
+paste. Safety improved changed saves while retaining comparison, though
+its open median rose. Native keys exclude terminal, IPC and hooks. Fast
+IPC batches took about 9% longer with overlapping ranges.
 
-ASCIIキーのネイティブ処理は、両モード共通のcore呼び出しで、端末描画・IPC・Python hookを含まない。通常入力の全体的な高速化を示す値ではない。IPC込みASCII batchの高速モードはこの計測で前版より約9%長く、各群のサンプル範囲も重なっている。キー入力全般が速くなったという主張はしない。セーフティの読込も今回の中央値では少し長くなった。
+Recovery was disabled for the table. Enabling it in safety mode increased
+first edit from 0.079 to 1.849 ms on 1 MiB and 0.092 to 22.153 ms on 16 MiB.
+The next 16 MiB edit took 0.055 versus 0.092 ms. File and directory fsync
+remained enabled throughout. The warm temporary filesystem does not predict
+SSD, NFS or SSH behavior. See [samples](performance-0.2.9.json) and
+`bench/compare_modes_release.py`.
 
-通常比較では回復コピーを無効にし、コストは別測定した。今回のセーフティモードで回復を有効にした初回編集は、1 MiBで0.079→1.849 ms、16 MiBで0.092→22.153 ms。16 MiBの直後の次の編集は0.055→0.092 msで、毎打鍵にチェックポイントを書いてはいない。高速モードにはこの回復処理はない。
+## Verification
 
-保存時のfile/directory fsyncは全モードで有効。ファイルI/Oはこのホストのウォームキャッシュ・一時ファイルシステムで測定したため、実機SSD・NFS・SSH等のレイテンシを保証する数値ではない。測定条件と全サンプルは`performance-0.2.9.json`、再実行スクリプトは`../bench/compare_modes_release.py`。
-
-## 6. 検証結果
-
-| 構成 | CTest | Pythonテスト | 所要時間 |
+| Build and mode | CTest | Python | Elapsed |
 |---|---:|---:|---:|
-| Release・高速 | 27/27成功 | 466件中461成功・5 skip | 24.78秒 |
-| Release・セーフティ | 27/27成功 | 466件中461成功・5 skip | 24.42秒 |
-| ASan/UBSan・高速 | 27/27成功 | 466件中461成功・5 skip | 26.86秒 |
-| ASan/UBSan・セーフティ | 27/27成功 | 466件中461成功・5 skip | 26.59秒 |
+| Release fast | 27/27 | 461 passed, 5 skipped | 24.78 s |
+| Release safety | 27/27 | 461 passed, 5 skipped | 24.42 s |
+| ASan/UBSan fast | 27/27 | 461 passed, 5 skipped | 26.86 s |
+| ASan/UBSan safety | 27/27 | 461 passed, 5 skipped | 26.59 s |
 
-主な検証内容:
+- All 1,112,063 non-NUL Unicode scalar values matched in raw and escaped
+  JSON. Python's independent parser checked 12,098 frames including 1,200
+  random values, two representations, eight mutations each and fixed
+  numeric and syntax boundaries. All 32 C0 bytes in 16 positions covered
+  512 cases across eight-byte scan boundaries.
+- Eleven startup tests checked CLI precedence, invalid values, conflicts,
+  `--`, server policy and frontend handoff. Safety and recovery each had
+  21 tests. Storage passed 26 of 28.
+- Injected EIO on old and temporary file reads let fast saves complete and
+  blocked safety verification. Tests covered atomicity, size, attributes,
+  sync, conflicts, preservation and force save. Earlier coverage included
+  50 terminal cases, the 2,500-edit model and 60,000 native random edits.
+- All 32 relocation checks passed, including installed Python modules, both
+  modes, checker and recovery tools. Thirteen HTML pages and 272 local links
+  or fragments passed.
 
-- NULを除く全1,112,063 Unicodeスカラー値のraw UTF-8 / escaped JSON往復。全バイト一致を確認。
-- Python標準JSON parserを独立oracleとする12,098フレーム。1,200個の乱数値、2表現、各8変異、固定した異常数値・構文・境界を含む。
-- C0制御文字32種を16通りの位置に置く512ケース。8バイト走査の境界も確認。
-- 起動モード11テスト。CLI/env優先順位、無効値、相反指定、`--`、接続先policy、native TUIからbackendへの引継ぎ。
-- 文字安全21、回復21、ストレージ28テスト。ストレージは26成功とACL2 skip。
-- fast保存中の旧ファイル・一時ファイルreadをEIOにする故障注入ではfast保存が成功し、safetyでは検証失敗になることを確認。
-- atomic保存・サイズ・属性・fsync・外部変更・競合・原本保全・force-saveの確認。
-- 既存の50件の端末入力、2,500編集の独立モデル、60,000回のnativeランダム編集なども継続実行。
-- インストール先を移動した後の32項目すべて成功。Pythonモジュールが移動後prefixから読み込まれること、両modeとinstalled検査・回復ツールを確認。
-- HTML文書13ページ、272個のlocal link / fragmentを確認。
+Each configuration skipped two ACL tests due to ENOTSUP and three AF_UNIX
+bind cases. General xattrs, socketpair and framing ran. LeakSanitizer was
+disabled. The workflow definition included both modes without a hosted run
+or push. See [verification](verification-0.2.9.json) and
+[installation](install-smoke-0.2.9.json).
 
-skipは各構成で同じ5件。POSIX ACLの専用2ケースはこのファイルシステムがENOTSUP、一部AF_UNIX bindを使う3ケースは実行環境の制約となる。一般xattrs・socketpair・framingは検証した。ASan/UBSanは有効、LeakSanitizerは環境制約のため無効。
+## Limits
 
-集計・環境・実行ログは`verification-0.2.9.json`、インストール結果は`install-smoke-0.2.9.json`。GitHub Actionsも両modeの実行へ更新したが、この作業でpushやリモート実行はしていない。
-
-## 7. ビルドと運用上の範囲
-
-ビルド依存は前の0.2.9と同じ。Debian/Ubuntu用の手順は`../README.md`に記載した。`libssl-dev`はセーフティ用hash等に必要で、高速モードを既定にしてもビルド依存からは外していない。
-
-高速モードでは、メタデータを偽装・維持した外部変更や、長さが変わらない書込破損を内容照合で検出しない。これは今回分離した保護の差であり、修正済みのUnicode変質やクラッシュを戻したものではない。
-
-セーフティの回復は要求処理の境界で30秒間隔を確認する方式で、無操作中の専用timerではない。SIGKILLや電源断では最後のcheckpoint以降を失い得る。3世代backupは同じ媒体のローカルコピーで、長期履歴や別媒体のbackupを代替しない。
-
-協調しない外部プロセスによる最終確認とrenameの間の競合は残る。実機PuTTY/Windows/SSHの全組合せ、電源断、機器故障は検証していない。Python設定は信頼するコードを実行する仕組みで、sandboxではない。Unicode同形異字やソースの意味上の誤りまで判定しない。
-
-詳細な操作は`safety-ja.md`、独立したコミット前検査は`../tools/check_text_safety.py --staged --syntax`を参照。高速モードでも、このCLIを必要なタイミングだけ実行できる。
+`libssl-dev` remained required. Fast mode could miss metadata-preserving
+changes and same-length corruption. The historical report described the
+30-second checkpoint interval in terms of request boundaries. The backend
+also polls while idle. See [current safety and recovery](safety.md).
+Power loss or SIGKILL can lose edits since a checkpoint. Local copies do
+not replace long-term backups. The final rename race, physical hardware
+failures, PuTTY/Windows/SSH variations, trusted Python and Unicode confusables
+remain limits. The standalone `tools/check_text_safety.py --staged --syntax`
+check works independently of the editor mode.

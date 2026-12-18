@@ -15,7 +15,10 @@
 #define RECOVERY_MAGIC "CPYMACS-RECOVERY-1\n"
 typedef struct {
     int id;
-    uint64_t revision,attempt_ms;
+    uint64_t revision,attempt_ms,checked_ms;
+    ino_t inode;
+    off_t size;
+    struct timespec changed;
     bool checkpointed,attempted,durable;
     char file[96];
 } RecoverySlot;
@@ -155,6 +158,16 @@ static RecoverySlot *slot_for(Recovery *r,int id) {
     if(empty){empty->id=id;snprintf(empty->file,sizeof empty->file,"session-%s-buffer-%d.cpr",r->token,id);}
     return empty;
 }
+/* A revision identifies the in-memory text only. A cleanup tool can remove
+ * or truncate its last checkpoint while the buffer remains untouched. */
+static bool checkpoint_present(Recovery *r,RecoverySlot *slot) {
+    struct stat named;
+    return directory_named(r) &&
+           fstatat(r->directory,slot->file,&named,AT_SYMLINK_NOFOLLOW)==0 &&
+           S_ISREG(named.st_mode) && named.st_nlink==1 && named.st_ino==slot->inode &&
+           named.st_size==slot->size && named.st_ctim.tv_sec==slot->changed.tv_sec &&
+           named.st_ctim.tv_nsec==slot->changed.tv_nsec;
+}
 static bool checkpoint(Recovery *r,RecoverySlot *slot,Buffer *b) {
     if(!directory_named(r))return false;
     char digest[65];if(!text_digest(b,digest))return false;
@@ -188,15 +201,25 @@ static bool checkpoint(Recovery *r,RecoverySlot *slot,Buffer *b) {
     if(ok && !text_write(&b->text,stream,false)){error=errno;ok=false;}
     if(stream && fflush(stream)!=0){error=errno;ok=false;}
     if(ok && !verify_snapshot(fd,header,header_size,b)){error=errno;ok=false;}
-    if(ok && fsync(fd)!=0){error=errno;ok=false;}
+    struct stat verified;
+    if(ok && (fsync(fd)!=0 || fstat(fd,&verified)!=0)){error=errno;ok=false;}
     if(stream) {if(fclose(stream)!=0 && ok){error=errno;ok=false;}} else close(fd);
     free(header);
     if(ok && !directory_named(r)){error=errno;ok=false;}
     if(ok && renameat(r->directory,temporary,r->directory,slot->file)!=0){error=errno;ok=false;}
     if(ok) {
         slot->checkpointed=true;slot->durable=false;
-        if(fsync(r->directory)!=0 || !directory_named(r)){error=errno;ok=false;}
-        if(ok){slot->revision=b->revision;slot->durable=true;}
+        struct stat named;
+        if(fsync(r->directory)!=0 || !directory_named(r) ||
+           fstatat(r->directory,slot->file,&named,AT_SYMLINK_NOFOLLOW)!=0){error=errno;ok=false;}
+        else if(named.st_dev!=verified.st_dev || named.st_ino!=verified.st_ino ||
+                named.st_size!=verified.st_size || named.st_nlink!=1 ||
+                named.st_mtim.tv_sec!=verified.st_mtim.tv_sec ||
+                named.st_mtim.tv_nsec!=verified.st_mtim.tv_nsec){error=EBUSY;ok=false;}
+        else {
+            slot->inode=named.st_ino;slot->size=named.st_size;slot->changed=named.st_ctim;
+            slot->revision=b->revision;slot->durable=true;
+        }
     }
     else if(unlinkat(r->directory,temporary,0)!=0 && errno!=ENOENT)
         perror("cpymacs: recovery temporary cleanup");
@@ -243,9 +266,14 @@ bool editor_recovery_tick(Editor *e,bool force) {
         Buffer *b=e->buffers[i];if(b->state==b->saved_state)continue;
         RecoverySlot *slot=slot_for(r,b->id);
         if(!slot){if(!failure)failure=ENOSPC;continue;}
-        if(slot->checkpointed && slot->durable && slot->revision==b->revision)continue;
         if(!force && slot->attempted && now-slot->attempt_ms<RECOVERY_INTERVAL_MS)continue;
-        slot->attempted=true;slot->attempt_ms=now;
+        if(slot->durable && slot->revision==b->revision) {
+            /* Checking a healthy idle file must not delay the next edit. */
+            if(!force && now-slot->checked_ms<RECOVERY_INTERVAL_MS)continue;
+            slot->checked_ms=now;
+            if(checkpoint_present(r,slot))continue;
+        }
+        slot->attempted=true;slot->attempt_ms=slot->checked_ms=now;
         if(!checkpoint(r,slot,b)) {
             if(!failure)failure=errno?errno:EIO;
             continue; /* Other buffers may still be recoverable. */

@@ -160,6 +160,30 @@ class SearchUITests(unittest.TestCase):
         self.keys('C-s')
         self.assertEqual(self.pane['point'], 7)
 
+    def test_failed_direction_change_preserves_anchor_after_cancel(self):
+        for backward, point, start in ((False, 0, 0), (True, 7, 4)):
+            with self.subTest(backward=backward):
+                self.set('cat cat', point)
+                self.search('cat', backward=backward)
+                self.keys('z', 'C-s' if backward else 'C-r')
+                self.assertTrue(self.state['search']['failed'])
+                self.keys('C-g', 'DEL')
+                self.assertEqual(self.state['input'], 'ca')
+                self.assertFalse(self.state['search']['failed'])
+                self.assertEqual(self.state['search']['match_start'], start)
+                self.assertFalse(self.state['search']['wrapped'])
+                self.keys('C-g')
+                self.assertEqual(self.pane['point'], point)
+
+    def test_macro_records_key_leaving_search_only_once(self):
+        self.set('abc def abc ghi')
+        self.keys('C-x', '(', 'C-s', 'a', 'M-d', 'C-x', ')')
+        self.assertEqual(self.req('get_text', no_snapshot=True)['result'], 'a def abc ghi')
+        self.keys('C-x', 'e')
+        self.assertEqual(self.req('get_text', no_snapshot=True)['result'], 'a def a ghi')
+        self.keys('C-/')
+        self.assertEqual(self.req('get_text', no_snapshot=True)['result'], 'a def abc ghi')
+
     def test_minibuffer_caret_motion_does_not_restart_search(self):
         self.set('cat cat')
         self.search('cat')

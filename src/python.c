@@ -184,6 +184,8 @@ bool plugins_init(Editor *e,const char *python_dir,bool user_config) {
     active=e;if(PyImport_AppendInittab("_cpymacs",PyInit__cpymacs)<0)return false;
     PyConfig config;PyConfig_InitIsolatedConfig(&config);config.install_signal_handlers=0;
     config.site_import=1;config.user_site_directory=1;
+    /* Do not leave root-owned bytecode behind in package or user directories. */
+    if(geteuid()==0)config.write_bytecode=0;
     PyStatus status;
 #ifdef CPYMACS_INTERPRETER
     /* Embedded Python must not discover a different stdlib from PATH. */

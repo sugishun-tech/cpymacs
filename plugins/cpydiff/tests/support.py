@@ -6,7 +6,9 @@ import subprocess
 import shutil
 
 ROOT = Path(__file__).resolve().parents[1]
-EXE = str(Path(os.environ.get("CPYMACS", "cpymacs")).resolve())
+# Resolve an explicit path before switching to a disposable working directory.
+# A bare default command should use PATH, including for installed-package tests.
+EXE = str(Path(os.environ["CPYMACS"]).resolve()) if os.getenv("CPYMACS") else "cpymacs"
 
 
 def environment(home, plugin=True, extra=""):

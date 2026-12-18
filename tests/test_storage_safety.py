@@ -45,9 +45,24 @@ static int primary_temp(int fd) {
 static int backup_temp(int fd) {
     char path[PATH_MAX];return file_path(fd,path) && strstr(path,"/.cpymacs-backups/.cpymacs-");
 }
+static void move_backup(int parent) {
+    if(renameat(parent,".cpymacs-backups",parent,"unlinked-backups")==0)
+        mkdirat(parent,".cpymacs-backups",0700);
+}
 int fsync(int fd) {
     static int (*real_call)(int);if(!real_call)real_call=dlsym(RTLD_NEXT,"fsync");
     struct stat st;
+    if(fault_is("move_backup") && primary_temp(fd)) {
+        char path[PATH_MAX];
+        if(file_path(fd,path)) {
+            char *leaf=strrchr(path,'/');
+            if(leaf) {
+                *leaf=0;
+                int parent=open(path,O_DIRECTORY|O_RDONLY);
+                if(parent>=0){move_backup(parent);close(parent);}
+            }
+        }
+    }
     if((fault_is("file_sync") && primary_temp(fd)) || (fault_is("backup_sync") && backup_temp(fd))
        || (fault_is("directory_sync") && fstat(fd,&st)==0 && S_ISDIR(st.st_mode))) {errno=EIO;return -1;}
     return real_call(fd);
@@ -58,6 +73,7 @@ int renameat(int oldfd,const char *oldname,int newfd,const char *newname) {
     if(primary && fault_is("kill_before_rename"))kill(getpid(),SIGKILL);
     int result=real_call(oldfd,oldname,newfd,newname);
     if(primary && !result && fault_is("kill_after_rename"))kill(getpid(),SIGKILL);
+    if(primary && !result && fault_is("move_backup_after_replace"))move_backup(newfd);
     if(!result && fault_is("move_parent_after_replace")) {
         char directory[PATH_MAX],path[PATH_MAX],moved[PATH_MAX];const char *target=getenv("CPYMACS_TEST_TARGET");
         if(target && file_path(newfd,directory)) {
@@ -82,6 +98,8 @@ size_t fwrite(const void *data,size_t size,size_t count,FILE *stream) {
     static size_t (*real_call)(const void *,size_t,size_t,FILE *);
     if(!real_call)real_call=dlsym(RTLD_NEXT,"fwrite");
     if(fault_is("no_space") && primary_temp(fileno(stream))){errno=ENOSPC;return 0;}
+    if(count>1 && fault_is("short_write") && primary_temp(fileno(stream)))
+        return real_call(data,size,count/2,stream);
     if(fault_is("drop_write") && primary_temp(fileno(stream)))return count;
     return real_call(data,size,count,stream);
 }
@@ -99,6 +117,18 @@ ssize_t read(int fd,void *data,size_t count) {
     }
     ssize_t n=real_call(fd,data,count);
     if(n>0 && fault_is("corrupt_temp") && primary_temp(fd))((unsigned char *)data)[0]^=1;
+    if(n>0 && fault_is("move_during_readback")) {
+        const char *target=getenv("CPYMACS_TEST_TARGET");
+        char path[PATH_MAX],moved[PATH_MAX];
+        if(target && file_path(fd,path) && !strcmp(target,path) && n>=3 && !memcmp(data,"new",3)) {
+            char *leaf=strrchr(path,'/');
+            if(leaf) {
+                *leaf=0;
+                int length=snprintf(moved,sizeof moved,"%s-moved",path);
+                if(length>0 && (size_t)length<sizeof moved && rename(path,moved)==0)mkdir(path,0700);
+            }
+        }
+    }
     return n;
 }
 ssize_t write(int fd,const void *data,size_t count) {
@@ -382,6 +412,31 @@ class StorageSafety(unittest.TestCase):
                 self.assertEqual(session.text(), 'new version')
                 self.assert_no_temporary_files()
 
+    def test_short_write_keeps_undo_redo_and_allows_retry_in_both_modes(self):
+        for mode in ('fast', 'safety'):
+            with self.subTest(mode=mode):
+                path = self.path(name=f'short-{mode}.txt')
+                flag = self.directory / f'fail-{mode}'
+                session = self.session(path, mode=mode, fault='short_write', fault_active=flag)
+                draft = '編集中\t  \r\n' * 9000
+                session.set(draft)
+                flag.touch()
+                session.request('save', expected=False)
+                self.assertEqual(path.read_bytes(), b'old version')
+                self.assertTrue(session.pane['modified'])
+                self.assert_no_temporary_files()
+                session.command('undo')
+                self.assertEqual(session.text(), 'old version')
+                self.assertFalse(session.pane['modified'])
+                session.command('redo')
+                self.assertEqual(session.text(), draft)
+                self.assertTrue(session.pane['modified'])
+                flag.unlink()
+                session.request('save')
+                self.assertEqual(path.read_bytes(), draft.encode())
+                self.assertFalse(session.pane['modified'])
+                self.assertEqual(len(self.backups()), int(mode == 'safety'))
+
     def test_default_fast_mode_saves_literal_bytes_without_backups_or_approval(self):
         original = b'\xef\xbb\xbf' + '日\r\nA\rB\n'.encode()
         path = self.path(original)
@@ -591,6 +646,43 @@ class StorageSafety(unittest.TestCase):
         path = parent / 'document.txt'
         path.write_bytes(b'old version')
         session = self.session(path, fault='move_parent_after_replace')
+        session.set('new version')
+        response = session.request('save', expected=False)
+        self.assertIn('may already contain new data', response['error'])
+        self.assertFalse(path.exists())
+        self.assertEqual((self.directory / 'project-moved' / path.name).read_bytes(), b'new version')
+        self.assertTrue(session.pane['modified'])
+
+    def test_backup_unreachable_before_commit_preserves_original(self):
+        path = self.path()
+        session = self.session(path, fault='move_backup')
+        session.set('new version')
+        response = session.request('save', expected=False)
+        self.assertIn('original file kept', response['error'])
+        self.assertEqual(path.read_bytes(), b'old version')
+        self.assertTrue(session.pane['modified'])
+        self.assertEqual(self.backups(), [])
+        self.assertTrue((self.directory / 'unlinked-backups').is_dir())
+        self.assert_no_temporary_files()
+
+    def test_backup_unreachable_after_commit_keeps_draft_dirty(self):
+        path = self.path()
+        session = self.session(path, fault='move_backup_after_replace')
+        session.set('new version')
+        response = session.request('save', expected=False)
+        self.assertIn('may already contain new data', response['error'])
+        self.assertNotIn('previous bytes are in', response['error'])
+        self.assertEqual(path.read_bytes(), b'new version')
+        self.assertTrue(session.pane['modified'])
+        self.assertEqual(self.backups(), [])
+        self.assertTrue((self.directory / 'unlinked-backups').is_dir())
+
+    def test_parent_moved_during_final_readback_keeps_draft_dirty(self):
+        parent = self.directory / 'project'
+        parent.mkdir()
+        path = parent / 'document.txt'
+        path.write_bytes(b'old version')
+        session = self.session(path, fault='move_during_readback')
         session.set('new version')
         response = session.request('save', expected=False)
         self.assertIn('may already contain new data', response['error'])

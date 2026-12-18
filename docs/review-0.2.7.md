@@ -1,81 +1,85 @@
-# cpymacs 0.2.7 修正・検証記録
+# cpymacs 0.2.7 review
 
-対象は添付の `cpymacs-0.2.6(1).zip`。ソース、回帰テスト、測定用コード、結果を同梱する。
+The baseline was `cpymacs-0.2.6(1).zip`. A split tree replaced the
+single-orientation equal grid.
 
-## 選択画面だけの分割
+## Window geometry
 
-従来の「全画面を同じ向きに等分する」構造を、最大8個の画面を保持する分割ツリーへ置き換えた。
+Only the selected window split on `C-x 2` or `C-x 3`, retaining the extra
+cell on odd dimensions. Nested orientations were allowed. `C-x o` walked
+layout order. `C-x 0` gave space to the preceding sibling when possible,
+otherwise the next. `C-x 1` retained the selected point. Same-direction
+splits shared a parent. Deletion collapsed redundant parents. Recording
+integer dimensions prevented rounding drift. No window operation discarded
+unsaved buffers.
 
-- `C-x 2`：選択中の画面だけを上下に半分ずつ分割する。
-- `C-x 3`：選択中の画面だけを左右に半分ずつ分割する。
-- 上下と左右を混ぜた分割を保持する。奇数セルなら元の画面に余り1セルを割り当てる。
-- `C-x o`：配置の順序で画面を巡回する。
-- `C-x 0`：選択画面の領域を同じ親の直前の隣接画面へ渡す。直前がなければ直後へ渡す。無関係な画面の境界は維持する。
-- `C-x 1`：選択画面とそのカーソル位置を残し、他の画面を閉じる。
+`tests/capture_emacs_windows.el` captured [GNU Emacs 30.1 coordinates](emacs-window-reference-0.2.7.json).
+`tests/test_emacs_windows.py` matched 46 stages across ten fixed-size
+patterns without requiring Emacs at test time. Deletion chose the absorbing
+neighbor rather than reproducing Emacs's recent-use history. Resize policy
+and arbitrary configurations were outside this comparison.
 
-同じ方向の分割を同じ親の下へまとめ、削除後に不要になった親も取り除く。操作時の各領域の整数セル寸法を記録するため、他の画面の境界が丸め誤差で1セルずれることも避ける。画面を閉じてもバッファや未保存内容を破棄しない。
+The tree survived shrink and restoration. One row showed the minibuffer
+only, two added one text row. Rendering handled 1 × 1 through the upper-left
+200 × 500 cells. Normal panes required 12 × 3 with at most eight panes.
+Failed splits kept the layout. A dedicated one-cell separator excluded text,
+clicks and selection while the modeline used full width. Paging and centering
+used pane height. Request dimensions applied before commands even with
+`no_snapshot=true`.
 
-GNU Emacs 30.1の実行結果から、10パターン・46段階の画面座標を取得した。同じ操作をcpymacsに実行して一致を確認する回帰テストを追加した。取得用は `tests/capture_emacs_windows.el`、比較用は `tests/test_emacs_windows.py`、記録は [emacs-window-reference-0.2.7.json](emacs-window-reference-0.2.7.json)。通常のテスト実行にEmacsのインストールは不要。
+Preview, help and diff restored the tree, pane points and scroll positions.
+Scrolling another view of the same buffer left the selected point alone.
+Hook edits updated saved positions. Tiny unsplittable windows rejected
+preview without losing the edit target. Both `M-C-v` and `C-M-v` scrolled it.
 
-削除後の選択先は領域を引き受けた隣接画面になる。Emacsの既定のMRU（最近使った画面）選択履歴まで再現したわけではない。配置の比較は固定サイズでの分割・削除を対象とし、Emacsのすべての設定やリサイズ方針の互換性を意味しない。
+## PTY input
 
-## 端末サイズと描画
+CSI-u Ctrl-x, xterm modifyOtherKeys Ctrl-x and a key-release report between
+ordinary Ctrl-x and its suffix all leaked `o01` in 0.2.6. Each left the
+document empty in 0.2.7. Separate pane positions confirmed actual switching,
+deletion and maximization. Plain rapid Ctrl-x alone did not reproduce the
+problem. The original user's exact bytes were unavailable.
 
-縮小によって分割配置が収まらない場合は、ツリーを保持したまま選択画面だけを表示する。広げると元の分割構成へ戻る。最小表示サイズを1×1まで扱い、画面外への移動命令や負数の描画領域を作らない。1行ではミニバッファだけ、2行では本文1行とミニバッファを表示する。
+The decoder normalized extended controls and ignored releases, standalone
+modifiers and lock reports. It checked numeric overflow, consumed oversized
+sequences to the end, recovered on ESC or C-g and avoided dispatching
+unsupported Super/Hyper combinations as plain keys. It accepted extended
+F8 and C-g and up to 32 associated code points. Bracketed text stayed
+literal. No extended protocol was forced on the terminal.
 
-通常の1画面の最小寸法は幅12セル・高さ3行。半分ずつに分割できなければ現在の配置を維持して通知する。最大8画面と、描画量上限200行・500列は維持する。上限を超える端末は左上の領域へ制限し、過大な描画や範囲外アクセスを避ける。
+[Input bytes and outcomes](terminal-input-0.2.7.json) include 1,000 repeated
+sets, split writes, 256-event boundaries, delayed responses, focus, mouse
+motion and resize. References include the
+[Kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/),
+[XTerm control sequences](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html)
+and [Emacs window deletion](https://www.gnu.org/software/emacs/manual/html_node/elisp/Deleting-Windows.html).
 
-左右の本文境界は専用の1セルに縦線を描画する。本文のカーソル・クリック・選択対象から除外し、画面を削除したときは線を消す。モードラインは画面の全幅を使う。ページ送りと中央寄せは、端末全体ではなく選択画面の本文高さを基準にする。
+## Measurements
 
-プロトコル要求に新しい端末寸法が含まれると、コマンドを実行する前に反映する。`no_snapshot=true` の要求でも以前のサイズで分割可否を判断しない。
+One warm-up per binary, nine paired runs alternating order on the same
+Release/LTO host. Medians follow.
 
-## 高速入力での文字漏れ
-
-実PTYに同じキー列を送り、次の3経路で旧版の文字漏れを再現した。
-
-| 入力経路 | 0.2.6の本文 | 0.2.7の本文 |
-|---|---|---|
-| CSI-u形式のCtrl-xの後にo／0／1 | `o01`が混入 | 空のまま |
-| xterm modifyOtherKeys形式のCtrl-xの後にo／0／1 | `o01`が混入 | 空のまま |
-| 通常のCtrl-xと後半キーの間にキー解放通知 | `o01`が混入 | 空のまま |
-
-拡張形式を通常の制御キーへ正規化し、キーを離した通知、修飾キー単体、Caps／Num／Scroll Lockの通知をコマンド入力として実行しないようにした。キー列の数値はオーバーフローを検査する。長すぎるエスケープ列は末尾まで捨て、残りの数字や`u`が本文に混入しないようにした。不完全な制御列でも新しいESCやC-gから入力を再開できる。未対応のSuper／Hyper修飾を裸のDelete等へ変換しない。
-
-別々のカーソル位置を持つ画面を使い、`o`が切替、`0`が削除、`1`が選択画面だけを残す動作を実行していることも確認した。後半の文字だけを捨てて見かけ上本文を守る方式ではない。
-
-通常の従来形式のCtrl-xを高速送信するだけでは、添付版の不具合は再現しなかった。1000セットの連続送信、分割送信、256イベントのバッチ境界、バックエンド応答の遅延、途中のフォーカス通知・マウス移動・リサイズも検証する。ユーザーの端末が実際に送信したバイト列は取得していないため、元の報告と今回再現した入力経路が同一だとは断定しない。
-
-[terminal-input-0.2.7.json](terminal-input-0.2.7.json)に入力バイト列、旧版・新版の結果、試験条件を記録した。端末に新しい入力方式を強制的に有効化する制御列は送らない。拡張F8による貼り付け捕捉・確定、拡張C-gによる取消、最大32コードポイントの付随テキストにも対応する。bracketed pasteの内側は従来どおり全体をそのまま受け取る。拡張キー仕様全体の完全実装ではない。
-
-仕様の確認元は [Kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/) と [XTerm Control Sequences](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html)。Emacsの配置方針は実物に加えて [GNU Emacs Lisp Reference Manual](https://www.gnu.org/software/emacs/manual/html_node/elisp/Deleting-Windows.html)を参照した。
-
-## 保存確認と分割画面の連携
-
-- ヘルプ・差分・内容プレビューから戻る際に、元の分割ツリー、各画面のカーソル位置、スクロール位置を復元する。
-- 同じバッファを別画面でプレビューしてスクロールしても、選択中の画面のカーソルを動かさない。
-- 保存フックが本文を編集した場合、退避した画面のカーソル位置も本文の変更に追従させる。
-- 分割不可能な極小の単一画面でプレビューを開こうとした場合、編集中のバッファを保持して拒否する。表示先と実際の編集先が食い違わない。
-- 端末が送る `M-C-v` と内部の `C-M-v` のどちらもプレビュー送りとして扱う。
-
-## 性能
-
-同一マシン、同一Release／LTOビルド条件で添付0.2.6と比較した。各1回のウォームアップ後、旧版・新版の順序を交互に反転させて9回測定した中央値。
-
-| 処理 | 0.2.6 | 0.2.7 | 評価 |
+| Workload | 0.2.6 | 0.2.7 | Change |
 |---|---:|---:|---|
-| キャッシュを初期化したPython 10万行の字句状態走査×3 | 49.362 ms | 15.630 ms | 約3.16倍、処理時間68.34%減 |
-| キャッシュ済みPython画面データ4,000回生成、40行×100列 | 981.788 ms | 972.579 ms | 約0.94%差で実質同等 |
+| Three cold scans of 100,000 Python lines | 49.362 ms | 15.630 ms | 68.34% less time |
+| 4,000 warm 40 × 100 Python viewports | 981.788 ms | 972.579 ms | 0.94% difference |
 
-画面外の行については、色を付けるための識別子や数値の分類を省略し、複数行文字列やコメントの状態を求めるために必要な文字を走査する。既存の色分け付き走査と最適化経路を8言語種・全9状態で101,592回比較して一致した。非NUL終端、文字列・コメントの切断位置、ランダム入力、長い行の境界も含む。
+Off-screen scanning skipped identifier and number classification while
+tracking multiline strings and comments. The full-color path agreed in
+101,592 comparisons across eight dialects and nine states, including
+non-NUL-terminated data, truncation, random inputs and long lines. Search
+ratios stayed near 0.99–1.03. Viewport included JSON, excluding startup,
+IPC, drawing and first lexing. See [samples](performance-0.2.7.json),
+`bench/bench_search_syntax.c` and `bench/bench_viewport.c`.
 
-検索系の測定は旧版との比が約0.99～1.03倍で、大きな差はなかった。画面生成はJSON構築を含むが、起動・プロセス間通信・端末描画・初回字句解析を含まない。字句解析の高速化をエディタ全操作の速度として扱わない。全サンプルと条件は [performance-0.2.7.json](performance-0.2.7.json)、同一の測定コードは `bench/bench_search_syntax.c` と `bench/bench_viewport.c`。
+## Verification
 
-## 検証範囲と限界
-
-窓配置の回帰テストは1,200操作のランダム系列、8画面の削除・再分割70回、極小サイズと復帰、奇数寸法、プレビュー取消などを含む。実PTYの試験は通常入力、拡張入力、貼り付け、マウス、リサイズ、区切り線を対象にする。
-
-Windows上の実PuTTYおよび物理IMEは実行していない。Linuxの実PTYへ互換バイト列を送っている。AF_UNIX待受ソケットを禁止する実行環境のため、その条件を必要とする3件はスキップ対象となる。ソケットペア・フレーミング試験は実行する。メモリ検査はAddressSanitizerとUndefinedBehaviorSanitizerを使い、LeakSanitizerは実行環境の制約により無効にする。
-
-最終ソースのReleaseとASan／UBSanの両方で、全21個のCTestグループが成功した。それぞれPythonテスト338件中335件が成功し、ソケット待受を必要とする3件を明示的にスキップした。窓配置18件、実PTY入力38件、保存・終了確認22件を含む。インストール先を移動し、インストール済みPythonモジュール、言語別タブ設定、入れ子分割、貼り付け後の保存バイト列、正常終了も確認した。
-
-全体の最終結果、件数、ログは [verification-0.2.7.json](verification-0.2.7.json) と `test-logs/0.2.7-*` に収録した。これらは実行した範囲の検証であり、あらゆる不具合の不存在を証明するものではない。
+Release and ASan/UBSan each passed 21 groups, 335 of 338 Python tests,
+with three AF_UNIX listener skips. Coverage included 18 layout tests,
+38 PTY cases and 22 save/exit checks. Layout exercised 1,200 random actions,
+70 delete-and-resplit cycles at eight panes, tiny terminals, restoration,
+odd dimensions and preview cancellation. PTYs covered ordinary and extended
+keys, paste, mouse, resize and separators. Socketpair and framing ran.
+Relocation checked Python modules, indentation, nested splits, paste/save
+bytes and exit. Windows PuTTY, physical IME and LeakSanitizer were untested.
+See [verification](verification-0.2.7.json) and `test-logs/0.2.7-*`.

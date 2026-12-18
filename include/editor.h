@@ -81,6 +81,7 @@ typedef struct {
 } PaneRect;
 typedef struct {
     char key[100], command[100], mode[80];
+    size_t previous; /* one-based index in the same first-key bucket */
 } Binding;
 typedef struct Editor {
     Buffer *buffers[CP_MAX_BUFFERS];
@@ -91,7 +92,7 @@ typedef struct Editor {
     WindowLayout layout;
     Binding *bindings;
     size_t binding_count, binding_cap;
-    bool binding_initials[256];
+    size_t binding_heads[256];
     char *kill_ring[CP_KILL_RING];
     int kill_count, yank_index;
     uint64_t kill_generation;
@@ -189,6 +190,8 @@ size_t editor_find(Buffer *b,const char *needle,size_t start,bool backward);
 void editor_lex_invalidate(Buffer *b,size_t at);
 void editor_lex_destroy(Buffer *b);
 json_object *editor_line_spans(Buffer *b,size_t row,const char *line,size_t n);
+/* Visible styles, with a line-relative byte offset and a display-cell width. */
+json_object *editor_visible_spans(Buffer *b,size_t row,size_t n,size_t first,size_t columns);
 
 bool plugins_init(Editor *e,const char *python_dir,bool user_config);
 void plugins_shutdown(Editor *e);

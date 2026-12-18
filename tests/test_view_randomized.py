@@ -207,6 +207,28 @@ class ViewModelTests(unittest.TestCase):
             self.request('snapshot', rows=6, cols=rng.randrange(12, 50))
             self.verify(document, faces)
 
+    def test_long_line_keeps_visible_tokens_and_offscreen_lexical_state(self):
+        # Dense tokens on both sides of a horizontally scrolled viewport.
+        # Include a visible token past the ordinary per-row byte budget.
+        parts = [('1, ' * 5000, None), ('return', 5), (' ', 0),
+                 ('"a' + '\u0301' * 1000 + '"', 4), (' ', 0),
+                 ('len', 11), ('(x), ', 0), ('1, ' * 5000, None),
+                 ('"""\n', 4), ('x' * 15000 + 'visible string\n', 4)]
+        text = ''.join(value for value, _ in parts)
+        faces = []
+        for value, face in parts:
+            faces.extend([7, 0, 0] * 5000 if face is None else [face] * len(value.encode()))
+        self.seed(text, 'python-mode')
+        for point in (0, 15000 + 23 + 2000, 15000 + 30 + 2000, 0):
+            self.request('point', byte=point, no_snapshot=True)
+            self.request('snapshot', rows=6, cols=24)
+            self.verify(text, faces)
+        quote = text.encode().index(b'"""')
+        self.request('replace', start=quote, end=quote+3, text='   ')
+        self.verify(text.replace('"""', '   '), faces[:quote] + [0] * (len(faces)-quote))
+        self.request('command', name='undo')
+        self.verify(text, faces)
+
     def test_lexical_cache_collisions_edits_undo_and_mode_changes(self):
         line, style = annotated([('return', 5), (' ', 0), ('len', 11), ('(', 0),
                                 ('"abc"', 4), (') ', 0), ('# comment', 2), ('\n', 0)])

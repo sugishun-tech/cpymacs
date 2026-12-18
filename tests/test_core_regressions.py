@@ -136,6 +136,21 @@ class CoreRegressions(unittest.TestCase):
         self.assertEqual(session.pane["point"], 0)
         self.assertEqual(session.text(), "q日")
 
+    def test_local_before_global_binding_survives_table_growth_and_prefixes(self):
+        config = self.directory / "binding-order.py"
+        config.write_text(
+            'api.bind_key("C-c z", "beginning-of-line", mode="fundamental-mode")\n'
+            'for n in range(600): api.bind_key(f"C-c z {n}", "end-of-line")\n'
+            'api.bind_key("C-c z", "end-of-line")\n'
+            'api.bind_key("C-c z", "forward-char", mode="python-mode")\n'
+        )
+        session = self.session("--config", config)
+        session.keys("a", "b", "C-c", "z")
+        self.assertEqual(session.pane["point"], 0)
+        session.command("python-mode")
+        session.keys("C-c", "z")
+        self.assertEqual(session.pane["point"], 1)
+
     def test_cold_lexing_preserves_strings_across_mixed_eol_and_chunk_seams(self):
         session = self.session(self.directory / "large.py")
         # Exercise chunks ending before CR, between CR/LF, and inside UTF-8.

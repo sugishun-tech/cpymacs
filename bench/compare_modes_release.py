@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare previous 0.2.9, revised fast mode and revised safety mode.
+"""Compare two cpymacs releases under both fast and safety policies.
 
 Uses immutable copies of existing Release binaries. Native timers exclude
 startup; protocol timers exclude startup/fixtures and include round-trip IPC.
@@ -34,23 +34,23 @@ def summarize(samples):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("before", type=Path, help="Previous 0.2.9 Release build directory")
-    parser.add_argument("after", type=Path, help="Revised 0.2.9 Release build directory")
+    parser.add_argument("before", type=Path, help="Baseline Release build directory")
+    parser.add_argument("after", type=Path, help="Candidate Release build directory")
     parser.add_argument("--runs", type=int, default=7)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if not 3 <= args.runs <= 20:
         parser.error("runs must be between 3 and 20")
-    labels = ("previous_0_2_9", "fast", "safety")
+    labels = ("before_fast", "after_fast", "before_safety", "after_safety")
     report = {
-        "schema": 1, "version": "0.2.9", "benchmark": "Startup policy and performance revision",
+        "schema": 2, "benchmark": "Matched execution modes",
         "environment": {"platform": platform.platform(), "python": platform.python_version(),
                         "cpu_count": os.cpu_count()},
         "runs_per_variant": args.runs,
         "conditions": [
-            "Previous 0.2.9 always enables save guards; revised binary uses CPYMACS_MODE=fast or safety.",
+            "Both releases use CPYMACS_MODE=fast or safety.",
             "Copies of Release/LTO executables are fixed for the duration and identified by SHA-256.",
-            "Order rotates among three variants and reverses on alternating repetitions.",
+            "Rotate all four variants, reversing order after each complete cycle.",
             "Native key dispatch: 100,000 keys, no Python, IPC, display, save or recovery.",
             "Native open: 16 MiB ASCII, internal timer includes read/UTF-8/index and mode-dependent checks.",
             "Protocol: no Python/config/snapshots; startup, file fixtures and result verification excluded.",
@@ -68,8 +68,8 @@ def main():
         binaries = {}
         environments = {}
         for label in labels:
-            tree = args.before.resolve() if label == labels[0] else args.after.resolve()
-            mode = "safety" if label == labels[0] else label
+            tree = args.before.resolve() if label.startswith("before_") else args.after.resolve()
+            mode = label.split("_")[1]
             environments[label] = dict(os.environ, CPYMACS_MODE=mode, CPYMACS_RECOVERY="0",
                                        CPYMACS_RECOVERY_DIR=str(root / "disabled-recovery"),
                                        XDG_STATE_HOME=str(root / "state"), LC_ALL="C.UTF-8")
@@ -79,7 +79,7 @@ def main():
                 shutil.copy2(tree / name, target)
                 binaries[label, name] = target
                 report["executables"][label][name] = {
-                    "source": str(tree / name), "sha256": hashlib.sha256(target.read_bytes()).hexdigest()}
+                    "source": name, "sha256": hashlib.sha256(target.read_bytes()).hexdigest()}
             report["executables"][label]["version"] = subprocess.check_output(
                 [str(binaries[label, "cpymacs"]), "--version"], text=True,
                 env=environments[label]).strip()
@@ -101,8 +101,9 @@ def main():
             for label in labels:
                 workload(label, "warmup")
             for run in range(args.runs):
-                order = list(labels[run % 3:] + labels[:run % 3])
-                if run % 2:
+                pivot = run % len(labels)
+                order = list(labels[pivot:] + labels[:pivot])
+                if (run // len(labels)) % 2:
                     order.reverse()
                 for label in order:
                     samples[label].append(workload(label, run))
@@ -117,7 +118,7 @@ def main():
                 for enabled in ((False, True) if run % 2 == 0 else (True, False)):
                     label = "on" if enabled else "off"
                     samples[label].append(recovery_edit(
-                        binaries["safety", "cpymacs"], environments["safety"], size,
+                        binaries["after_safety", "cpymacs"], environments["after_safety"], size,
                         root / f"{name}-{label}-{run}", enabled))
             report["recovery"][name] = summarize(samples)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")

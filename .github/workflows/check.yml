@@ -20,13 +20,18 @@ jobs:
       ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
       UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+      - name: Check tag before building a tagged push
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        run: /usr/bin/python3 packaging/release.py --check-only -- "$GITHUB_REF_NAME"
       - name: Install build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential cmake ninja-build pkg-config python3-dev libjson-c-dev libssl-dev
+      - name: Test Debian release tag and version checks
+        run: /usr/bin/python3 packaging/test_release.py
       - name: Configure release
         if: matrix.configuration == 'release'
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPython3_EXECUTABLE=/usr/bin/python3

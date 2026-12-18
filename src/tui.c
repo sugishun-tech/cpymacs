@@ -37,7 +37,7 @@ static void resize_terminal(int signo){(void)signo;resized=1;}
 typedef struct {
     Connection *connection;
     json_object *state, *clipboard, *painted_panes;
-    int rows, cols;
+    int rows, cols, failure_errno;
     bool done, failed, changed, menu, selecting, drag_pending, dragging, notice_presented, editor_mouse, paste_active;
     int menu_x, menu_y, menu_hover, start_x, start_y, mouse_x, mouse_y, source_pane;
     int painted_cursor_x, painted_cursor_y, painted_menu_y;
@@ -444,10 +444,17 @@ static bool append_paste(Input *input,const unsigned char *s,size_t n) {
     memcpy(input->paste_text+input->paste_length,s,n);input->paste_length+=n;
     input->paste_text[input->paste_length]=0;return true;
 }
-/* A raw C1 paste terminator must not match the continuation byte of literal
+/* A raw C1 paste or capture marker must not match a continuation byte of literal
  * UTF-8 clipboard text (for example U+009B followed by "201~"). The previous
  * bytes may already be in paste_tail when a read divided the code point. */
 static bool paste_c1_boundary(const Input *input,const unsigned char *s,size_t at) {
+    /* All supported C1 markers continue with ASCII. Keep a trailing 0x9b
+       pending until the next read. A marker following broken UTF-8 must
+       still close the paste so the rejection cannot swallow later keys. */
+    if(at+1==input->length)return true;
+    if(s[at+1]>=0x80)return false;
+    unsigned char scalar[4];
+    scalar[3]=s[at];
     for(size_t back=1;back<=3;back++) {
         unsigned char c;
         if(at>=back)c=s[at-back];
@@ -455,9 +462,10 @@ static bool paste_c1_boundary(const Input *input,const unsigned char *s,size_t a
             if(back-at>input->paste_tail_length)return true;
             c=input->paste_tail[input->paste_tail_length-(back-at)];
         }
+        scalar[3-back]=c;
         if(c>=0x80 && c<0xc0)continue;
-        size_t width=c>=0xc2 && c<=0xdf?2:c>=0xe0 && c<=0xef?3:c>=0xf0 && c<=0xf4?4:1;
-        return back>=width;
+        bool invalid;
+        return character_length(scalar+3-back,back+1,&invalid)!=back+1 || invalid;
     }
     return true;
 }
@@ -477,6 +485,19 @@ static void finish_paste(Input *input,InputEvent *event,bool cancel) {
         free(input->paste_text);input->paste_text=NULL;input->paste_capacity=0;
     }
 }
+static bool sequence_number(const char **cursor,unsigned *value);
+static bool sgr_mouse(const char *seq,InputEvent *event) {
+    const char *at=seq+1;unsigned button,x,y;
+    if(!sequence_number(&at,&button) || *at++!=';' ||
+       !sequence_number(&at,&x) || *at++!=';' ||
+       !sequence_number(&at,&y) || (*at!='M' && *at!='m') || at[1] ||
+       !x || !y || x>INT_MAX || y>INT_MAX)return false;
+    if(event) {
+        event->type=EVENT_MOUSE;event->button=button;
+        event->x=(int)x-1;event->y=(int)y-1;event->release=*at=='m';
+    }
+    return true;
+}
 /* Literal capture is explicit: a fast typist and an unbracketed paste can send
  * identical bytes, so timing heuristics cannot safely distinguish them. F8
  * opens/closes capture and C-g cancels; everything else is collected without
@@ -486,36 +507,33 @@ static void finish_paste(Input *input,InputEvent *event,bool cancel) {
 static bool capture_event(Input *input,InputEvent *event) {
     const unsigned char *s=input->bytes+input->start;size_t n=input->length;
     size_t take=0;
-    while(take<n && s[take]!=27 && s[take]!=7)take++;
+    while(take<n && s[take]!=27 && s[take]!=7 &&
+          (s[take]!=0x9b || !paste_c1_boundary(input,s,take)))take++;
     if(take){if(!append_paste(input,s,take))input->paste_rejected=true;consume(input,take);return false;}
     if(s[0]==7){consume(input,1);finish_paste(input,event,true);return true;}
-    static const char *const markers[]={"\033[19~","\033[200~","\033[201~"};
-    for(size_t i=0;i<sizeof markers/sizeof *markers;i++) {
-        size_t width=strlen(markers[i]),prefix=n<width?n:width;
-        if(memcmp(s,markers[i],prefix))continue;
-        if(n<width)return false;
-        consume(input,width);
-        if(i==0){finish_paste(input,event,false);return true;}
-        if(i==1)input->paste=true;
-        return false;
+    /* Both forms of CSI can start capture. Accept both forms inside it,
+       including a bracketed sub-paste containing literal C-g and F8. */
+    if(n==1)return false;
+    size_t prefix=s[0]==0x9b?1:s[1]=='['?2:0;
+    if(n==prefix)return false;
+    if(prefix && s[prefix]=='M') {
+        /* Never discard a NUL, C-g or a new escape as an X10 coordinate. */
+        size_t i=prefix+1;
+        while(i<n && i<prefix+4 && s[i]>=(i==prefix+1?32:33))i++;
+        if(i==prefix+4){consume(input,i);return false;}
+        if(i==n)return false;
     }
-    if(n>=3 && s[1]=='[' && (s[2]=='<' || s[2]=='M')) {
-        if(s[2]=='M') {
-            if(n<6)return false;
-            consume(input,6);return false;
-        }
-        size_t end=3;
-        while(end<n && end<64 && (s[end]==';' || (s[end]>='0' && s[end]<='9')))end++;
-        if(end==n && end<64)return false;
-        if(end<n && (s[end]=='M' || s[end]=='m')){consume(input,end+1);return false;}
-    }
-    if(n>=3 && s[1]=='[' && s[2]>='0' && s[2]<='9') {
-        size_t end=2;
+    if(prefix && (s[prefix]=='<' || (s[prefix]>='0' && s[prefix]<='9'))) {
+        size_t end=prefix;
         while(end<n && end<CPYMACS_INPUT_SEQUENCE_MAX && s[end]>=0x20 && s[end]<0x40)end++;
         if(end==n && end<CPYMACS_INPUT_SEQUENCE_MAX)return false;
         if(end<CPYMACS_INPUT_SEQUENCE_MAX && s[end]>=0x40 && s[end]<=0x7e) {
-            char seq[CPYMACS_INPUT_SEQUENCE_MAX+1];size_t length=end-1;
-            memcpy(seq,s+2,length);seq[length]=0;
+            char seq[CPYMACS_INPUT_SEQUENCE_MAX+1];size_t length=end-prefix+1;
+            memcpy(seq,s+prefix,length);seq[length]=0;
+            if(!strcmp(seq,"200~") || !strcmp(seq,"201~")) {
+                input->paste=!strcmp(seq,"200~");consume(input,end+1);return false;
+            }
+            if(seq[0]=='<' && sgr_mouse(seq,NULL)){consume(input,end+1);return false;}
             InputEvent decoded={.type=EVENT_KEY};int extended=extended_sequence(seq,&decoded);
             if(!extended)sequence_key(seq,decoded.key);
             bool finish=decoded.type==EVENT_KEY && !strcmp(decoded.key,"<f8>");
@@ -533,7 +551,6 @@ static bool capture_event(Input *input,InputEvent *event) {
     }
     if(!append_paste(input,s,1))input->paste_rejected=true;consume(input,1);return false;
 }
-static bool sequence_number(const char **cursor,unsigned *value);
 /* Reports are asynchronous terminal metadata, never editor key presses. In
  * particular, dispatching an unknown report would cancel C-x and allow its
  * suffix (o, 0, 1, ...) to be inserted as ordinary text. */
@@ -838,15 +855,7 @@ static bool next_event(Input *input,InputEvent *event) {
                     input->paste_length=input->paste_encoded=input->paste_tail_length=0;input->paste_rejected=false;
                     event->type=EVENT_PASTE_START;event->paste_manual=input->capture;return true;
                 }
-                if(csi && seq[0]=='<') {
-                    const char *at=seq+1;unsigned button=0,x=0,y=0;
-                    bool valid=sequence_number(&at,&button) && *at==';';
-                    if(valid){at++;valid=sequence_number(&at,&x) && *at==';';}
-                    if(valid){at++;valid=sequence_number(&at,&y);}
-                    if(valid && (*at=='M'||*at=='m') && !at[1] && x && y && x<=INT_MAX && y<=INT_MAX) {
-                        event->type=EVENT_MOUSE;event->button=button;event->x=(int)x-1;event->y=(int)y-1;event->release=*at=='m';return true;
-                    }
-                }
+                if(csi && seq[0]=='<' && sgr_mouse(seq,event))return true;
                 /* Focus reports and a stray paste closer are not key presses. */
                 if(csi && (!strcmp(seq,"I")||!strcmp(seq,"O")||!strcmp(seq,"201~")||terminal_report(seq)))continue;
                 int extended=csi?extended_sequence(seq,event):0;
@@ -887,7 +896,9 @@ static bool next_event(Input *input,InputEvent *event) {
 }
 static json_object *send_request(Terminal *terminal,json_object *request) {
     json_set_int(request,"rows",terminal->rows);json_set_int(request,"cols",terminal->cols);
-    json_object *response=connection_request(terminal->connection,request);json_object_put(request);
+    json_object *response=connection_request(terminal->connection,request);
+    if(!response)terminal->failure_errno=errno;
+    json_object_put(request);
     if(!response){terminal->failed=!stopping;terminal->done=true;return NULL;}
     json_object *state=json_field(response,"state");
     if(state) {
@@ -1172,6 +1183,7 @@ int tui_run(Connection *connection,const char *color_policy,const char *cursor_p
             if(now>=next_poll) {
                 json_object *request=request_new("poll");json_set_int(request,"since",json_int(terminal.state,"state_id",-1));
                 json_object *r=send_request(&terminal,request);if(r)json_object_put(r);next_poll=now+250;
+                if(terminal.done)break;
                 if(terminal.changed)continue;
             }
             timeout=(int)(next_poll-now);
@@ -1180,11 +1192,17 @@ int tui_run(Connection *connection,const char *color_policy,const char *cursor_p
             int remaining=input.escape_timeout-(int)(now-input.escape_since);if(remaining<0)remaining=0;
             if(timeout<0 || remaining<timeout)timeout=remaining;
         }
-        struct pollfd p={STDIN_FILENO,POLLIN,0};int ready=poll(&p,1,timeout);
+        /* Private backends are never polled for updates. Observe hangup on
+         * their socket while idle, before swallowing another terminal key. */
+        struct pollfd fds[2]={{STDIN_FILENO,POLLIN,0},{connection->fd,0,0}};
+        int ready=poll(fds,2,timeout);
         if(ready<0){if(errno==EINTR)continue;terminal.failed=true;break;}
         if(ready>0) {
-            if(p.revents&POLLIN){if(!read_input(&input))break;}
-            else if(p.revents&(POLLHUP|POLLERR|POLLNVAL))break;
+            if(fds[1].revents&(POLLHUP|POLLERR|POLLNVAL)) {
+                terminal.failed=!stopping;terminal.failure_errno=ECONNRESET;break;
+            }
+            if(fds[0].revents&POLLIN){if(!read_input(&input))break;}
+            else if(fds[0].revents&(POLLHUP|POLLERR|POLLNVAL))break;
         }
     }
     connection->interrupted=NULL;
@@ -1194,6 +1212,7 @@ int tui_run(Connection *connection,const char *color_policy,const char *cursor_p
     if(terminal.clipboard)json_object_put(terminal.clipboard);
     if(have_held && held.request)json_object_put(held.request);
     free(input.bytes);free(input.paste_text);
-    if(terminal.failed)fputs("cpymacs: backend disconnected\n",stderr);
+    if(terminal.failed)fprintf(stderr,"cpymacs: backend disconnected: %s\n",
+                               terminal.failure_errno?strerror(terminal.failure_errno):"terminal poll failed");
     return terminal.failed?1:0;
 }

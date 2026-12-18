@@ -1,5 +1,5 @@
-"""cpydiff: line-oriented comparison and merge for cpymacs 0.2.9."""
-__version__ = "0.1.0"
+"""cpydiff: line-oriented comparison and merge for cpymacs."""
+__version__ = "0.1.1"
 
 _MAX_BYTES = 16 << 20
 _MAX_LINES = 250_000
@@ -978,7 +978,13 @@ class _Session:
         dst = self.docs[-1]
         i, j, k, l = _trim(dst.lines, result, 0, len(dst.lines), 0, len(result))
         if i == j and k == l:
-            return "Merge already matches B"
+            # B can already have unsaved edits. Finish staging and enable
+            # normal saves without replacing text or consuming native undo.
+            self._build(self.docs[-2:])
+            self.target = 1
+            self.undo.clear()
+            self.redo.clear()
+            return "Merge already matches B | A vs B | C-x C-s save B"
         # Reject an unrepresentable post-merge comparison before editing B.
         _diff(self.docs[-2].lines, result)
         self._replace(1, i, j, result, k, l)
@@ -1067,6 +1073,8 @@ class _Session:
             doc.info = saved
         else:
             self._reload()
+        if saved["modified"]:
+            return f"Saved {'AB'[self.target]} | after_save hook edits remain unsaved"
         return f"Saved {'AB'[self.target]} | " + info["path"]
 
     def _open_pair(self):

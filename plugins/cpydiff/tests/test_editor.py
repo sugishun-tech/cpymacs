@@ -136,6 +136,24 @@ class Editor(unittest.TestCase):
         self.assertEqual(other.text(),"x")
         self.assertEqual(self.b.read_bytes(),b"external")
 
+    def test_after_save_edits_are_reported_and_retained(self):
+        self.a.write_bytes(b"left")
+        self.b.write_bytes(b"right")
+        e = self.editor("safety", extra="""
+def annotate(api):
+    if api.buffer['name'] == "B":
+        api.insert("<after>")
+api.on("after_save", annotate)
+""")
+        e.compare(self.a, self.b)
+        state = e.keys("a", "C-x", "C-s")
+        self.assertIn("remain unsaved", state["message"])
+        self.assertEqual(self.b.read_bytes(), b"left")
+        self.assertIn("No cpydiff undo", e.keys("u")["message"])
+        e.keys("q")
+        e.command("switch-to-buffer", "B")
+        self.assertEqual(e.text(), "left<after>")
+
     def test_stale_source_guard_preserves_native_edits(self):
         extra = """
 def independent(api):
@@ -250,6 +268,38 @@ api.add_command('independent', independent)
         self.assertIn("0 unresolved",state["message"])
         e.keys("m","C-x","C-s","q")
         self.assertEqual(self.b.read_bytes(),b"A\nb\nC\n")
+
+    def test_merge_matching_live_b_returns_to_comparison_without_edit(self):
+        (self.dir / "orig").write_bytes(b"base\n")
+        self.a.write_bytes(b"left\n")
+        self.b.write_bytes(b"right")
+        e = self.editor("safety")
+        e.send("open", path=str(self.b))
+        e.send("insert", text="未保存\t")
+        e.compare("orig", self.a, self.b, name="ediff-merge")
+        e.keys("a", "b", "o", "u", "TAB", "t")
+        self.assertIn("matches B", e.keys("m")["message"])
+        self.assertEqual(self.b.read_bytes(), b"right")
+        self.assertIn("No cpydiff undo", e.keys("u")["message"])
+        self.assertIn("No cpydiff redo", e.keys("U")["message"])
+        self.assertIn("Saved B", e.keys("C-x", "C-s")["message"])
+        self.assertEqual(self.b.read_bytes(), "未保存\tright".encode())
+        e.keys("q")
+        e.command("undo")
+        self.assertEqual(e.text(), "right")
+
+    def test_merge_ancestor_without_final_newline_preserves_b_bom(self):
+        base = self.dir / "orig"
+        base.write_bytes(b"common\r\nold")
+        self.a.write_bytes(b"common\r\nleft\r\n")
+        self.b.write_bytes(b"\xef\xbb\xbfcommon\r\nright\n")
+        e = self.editor()
+        state = e.compare(base, self.a, self.b, name="ediff-merge")
+        self.assertIn("1 unresolved", state["message"])
+        self.assertIn("old [EOF]", contents(e.keys("o", "t")))
+        self.assertIn("unsaved", e.keys("m")["message"])
+        e.keys("u", "U", "C-x", "C-s", "q")
+        self.assertEqual(self.b.read_bytes(), b"\xef\xbb\xbf" + base.read_bytes())
 
     def test_large_scroll_and_resize(self):
         e = self.editor()
@@ -403,10 +453,14 @@ api.set_option("line_numbers", True)
 api.set_option("highlight", False)
 api.add_command("custom-n",lambda ed: ed.insert("custom"))
 api.bind_key("n","custom-n")
+api.add_command("custom-save",lambda ed: ed.insert("save"))
+api.bind_key("C-x C-s","custom-save")
 """)
-        e.keys("n")
+        e.keys("n","C-x","C-s")
         e.compare(self.a,self.b)
         self.assertIn("2/2",e.keys("n")["message"])
-        state = e.keys("q","n")
+        self.assertIn("Saved B",e.keys("a","C-x","C-s")["message"])
+        self.assertTrue(self.b.read_bytes().endswith(b"end\r\n"))
+        state = e.keys("q","n","C-x","C-s")
         self.assertGreater(state["panes"][0]["gutter"],0)
-        self.assertEqual(e.text(),"customcustom")
+        self.assertEqual(e.text(),"customsavecustomsave")

@@ -126,17 +126,21 @@ class FrontendTests(unittest.TestCase):
 
     def test_literal_paste_preserves_received_eols(self):
         target = self.directory/"literal.txt"
-        p,master,slave,before,output,stop,reader = self.terminal(target,eol="literal")
+        bom = b"\xef\xbb\xbf"
+        target.write_bytes(bom)
+        p,master,slave,before,output,stop,reader = self.terminal(target,term="putty",eol="literal")
         try:
-            payload = b" \tA\rB\r\nC\nZ   "
+            payload = " \t日本\rB\r\nC\n\nZ   ".encode()
             os.write(master, b"\x1b[200~"+payload+b"\x1b[201~")
             os.write(master, b"\x1b[19~"+payload+b"\x1b[19~")
             os.write(master, b"\x18\x13")
             if os.environ.get("CPYMACS_MODE") == "safety":
                 until(lambda: b"Save blocked:" in output)
-                self.assertFalse(target.exists())
+                self.assertEqual(target.read_bytes(), bom)
                 os.write(master, b"\x1bxsafety-check\r\x1bxsafety-approve\r\x18\x13")
-            until(lambda: target.exists() and target.read_bytes() == payload*2)
+            until(lambda: target.read_bytes() == bom + payload*2)
+            self.assertNotIn(b"\x1b[?1002h", output)
+            self.assertNotIn(b"\x1b[?1006h", output)
             os.write(master,b"\x18\x03")
             self.assertEqual(p.wait(timeout=8),0)
             self.assertEqual(termios.tcgetattr(slave),before)

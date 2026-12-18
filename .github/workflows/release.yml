@@ -1,0 +1,75 @@
+name: Debian stable amd64 release
+
+on:
+  push:
+    tags: ['*.*.*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: debian-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ github.ref_name }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Validate tag and verify package in Debian stable
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 packaging/release.py --github-previous -- "$TAG"
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: debian-${{ github.run_attempt }}
+          path: build-deb/*
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          path: verified
+      - name: Confirm unchanged tag and create a new release
+        working-directory: verified
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          deb="cpymacs_${TAG}-1_amd64.deb"
+          test "$(sha256sum "$deb")" = "$(cat "$deb.sha256")"
+          test "$(dpkg-deb -f "$deb" Version)" = "$TAG-1"
+          object=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq '.object.sha')
+          if [[ "$object" != "$GITHUB_SHA" ]]; then
+            object=$(gh api "repos/$GH_REPO/git/tags/$object" --jq '.object.sha')
+          fi
+          test "$object" = "$GITHUB_SHA"
+          existing=$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[].tag_name')
+          if grep -Fxq "$TAG" <<<"$existing"; then
+            echo "Release or draft already exists for $TAG. Refusing to replace assets." >&2
+            exit 1
+          fi
+          gh release create "$TAG" --verify-tag --title "cpymacs $TAG" \
+            --notes "Debian stable amd64. Verify the SHA-256 file before installation." \
+            "$deb" "$deb.sha256"

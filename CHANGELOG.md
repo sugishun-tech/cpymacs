@@ -1,5 +1,19 @@
-# 0.2.9 — 2026-12-07
+# Changelog
 
+## 0.2.10 - 2026-12-19
+
+- Recognize both CSI encodings of F8 and bracketed paste throughout manual capture. A malformed mouse report can no longer hide NUL or swallow cancellation. Reject truncated UTF-8 before a raw C1 end marker without losing the next key. Keep target-EOL conversion, literal mode and terminal mouse ownership unchanged.
+- In safety mode, check that the verified backup is still reachable before and after replacement. Recheck the destination after readback. If replacement may have happened, leave the draft dirty and state whether the backup location is confirmed. Repair missing or changed recovery copies even without another edit. These checks add metadata lookups.
+- Report edits made by after-save hooks as unsaved in both modes. Preserve undo, redo and retry after a short write.
+- Keep plugin and subprocess I/O out of the JSON stream. On stdio backends their standard input now reads EOF and standard output goes to standard error. Pass explicit input and output streams to tools that require them. Avoid root-owned Python bytecode caches on privileged launches.
+- Notice backend death while the terminal is idle and report child exit status or signal. Restore the terminal on interrupted startup. Allow safety recovery to finish when a pending large reply is blocked and the backend receives a termination signal.
+- Record the key that exits incremental search once in a keyboard macro. Restore the search anchor when reversing a failed search. Index bindings by the first key while retaining mode-local precedence. Generate fewer offscreen syntax spans on long token-dense rows.
+- Update optional cpydiff from 0.1.0 to 0.1.1. Finish a three-way merge even when the result already matches B, preserving B's undo history. Warn about edits made after a save. Reinstall the optional module and restart to update it.
+- Add a numeric-tag Debian stable amd64 release workflow and a checked source manifest. Consolidate the English manual under [docs](docs/README.md). Installed HTML moves into the docs subdirectory with a redirect at the previous index. No config or file-format migration is required. See the [measurements and limits](docs/verification-0.2.10.md).
+
+## 0.2.9 - 2026-12-07
+
+- The 2026-12-15 updates retained this version. They added an independent editing model, terminal stream and audit tests, file-size limit handling, and the separately versioned cpydiff 0.1.0 plugin.
 - Revise 0.2.9 with fast mode as the default, opt-in `--safety`, explicit `--fast`, `CPYMACS_MODE` precedence, visible mode labels, and backend-owned policy on connect.
 - Skip automatic scans, SHA-256/readback, backups and recovery in fast mode while retaining UTF-8 validation, atomic replacement, stat conflict checks, metadata and fsync error handling.
 - Use one json-c decode after strict grammar validation for both ASCII and Unicode; avoid the throwaway parse and unnecessary UTF-8 copies. Reject non-finite decoded numbers before they can corrupt JSON responses.
@@ -15,8 +29,6 @@
 - Fix Python callback reference lifetimes, option conversion reentry, and query-replace coordinates after modifying hooks.
 - Add an independent Git-index text-safety checker, optional non-executing Python syntax checks, a pre-commit example, pinned-data generator and Release/sanitizer CI workflow.
 - Extend regression, property/reference-model, pseudo-terminal, save fault-injection and recovery tests. See `docs/review-0.2.9.md` for measured scope and limits.
-
-# Changelog
 
 ## 0.2.8 - 2026-12-05
 
@@ -45,7 +57,7 @@
 - Reproduce GNU Emacs 30.1 default per-buffer save questions and long-answer exit/kill confirmations, verified with an actual Emacs executable. Implement all listed save choices, preview/help/diff, filename continuation, save-all and save-some-buffers. Failed saves never discard editing buffers. Keep protection for modified unnamed buffers.
 - Prevent help and buffer-list diagnostics from overwriting ordinary editing buffers with matching names. Preserve filename length and UTF-8 boundaries in close prompts.
 - Reduce LF-only file-open scanning and redundant viewport line/column lookups. Keep inactive split-pane points visible after edits and history traversal; reset indentation cycling after explicit pointer moves.
-- Add focused indentation, mode-setting, close-prompt and split-pane regressions, Emacs prompt reference capture and native performance benchmarks. See `docs/configuration-ja.md`, `REVIEW-ja.md` and the 0.2.6 verification records.
+- Add focused indentation, mode-setting, close-prompt and split-pane regressions, Emacs prompt reference capture and native performance benchmarks. See `docs/configuration.md`, `docs/review-0.2.6.md` and the 0.2.6 verification records.
 
 ## 0.2.5 - 2026-11-30
 
@@ -56,7 +68,7 @@
 - Protect ordinary editing buffers and saved diagnostic buffers from same-name Python diagnostic logs overwriting their text and undo history.
 - Retain external runtime library search paths on installation so a non-system embedded Python remains loadable after relocating the installation prefix.
 - Speed up dense newline lookup with bounded vectorizable counting and block skipping; fold CRLF seam handling into the tree traversal. Replace repeated keyword/builtin list scans with an invalidated per-mode lookup table.
-- Add native scalar-oracle, PTY, configuration-file, clipboard, hook and diagnostic regressions, plus reproducible line-map and syntax benchmarks. See `REVIEW-ja.md` and the 0.2.5 verification records for measured scope and limitations.
+- Add native scalar-oracle, PTY, configuration-file, clipboard, hook and diagnostic regressions, plus reproducible line-map and syntax benchmarks. See `docs/review-0.2.5.md` and the 0.2.5 verification records for measured scope and limitations.
 
 ## 0.2.4 - 2026-11-29
 
@@ -92,7 +104,7 @@
 - Accept long IME commits and keypad navigation. Preserve complete UTF-8 in messages, modelines, buffer lists, font/theme names, completion and long key sequences.
 - Reject malformed/NUL-containing protocol frames and key arrays before partial execution; avoid FIFO-open hangs and long-filename save failures.
 - Protect callbacks from buffer/window destruction and nested saves. Fix binding-table pointer lifetime and long binding-list output. Preserve nested Python arguments and original boolean-conversion errors.
-- Correct formatter cursor mapping for CR/CRLF and Unicode separators. Add randomized viewport models, regression tests, sanitizer results and reproducible benchmarks; see REVIEW-ja.md.
+- Correct formatter cursor mapping for CR/CRLF and Unicode separators. Add randomized viewport models, regression tests, sanitizer results and reproducible benchmarks; see docs/review-0.2.2.md.
 
 ## 0.2.1 - 2026-11-29
 
