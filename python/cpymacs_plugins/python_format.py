@@ -121,6 +121,9 @@ def format_buffer(api):
 
 
 def install(api):
+    if getattr(api, "_python_format_installed", False):
+        return
+    api._python_format_installed = True
     api.add_command("my/python-format-buffer", format_buffer)
     api.add_command("python-format-buffer", format_buffer)
     for mode in ("python-mode", "python-ts-mode", "cython-mode"):

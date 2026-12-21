@@ -87,7 +87,7 @@ static void free_buffer(Buffer *b) {
     editor_safety_destroy(b);
     editor_indent_destroy(b);
     editor_lex_destroy(b);
-    text_free(&b->text);free(b->path);free(b->name);
+    text_free(&b->text);free(b->path);free(b->name);free(b->directory);
     free(b->syntax.name);free(b->syntax.keywords);free(b->syntax.builtins);free(b->lex_states);
     editor_clear_history(b);
     free(b->history);free(b);
@@ -106,6 +106,7 @@ void editor_drop_buffer(Editor *e,Buffer *b) {
 void editor_destroy(Editor *e) {
     editor_recovery_destroy(e);
     plugins_shutdown(e);
+    if(e->completions)json_object_put(e->completions);
     for(size_t i=0;i<e->buffer_count;i++)free_buffer(e->buffers[i]);
     for(int i=0;i<e->kill_count;i++)free(e->kill_ring[i]);
     for(size_t i=0;i<e->macro_len;i++)free(e->macro_keys[i]);free(e->macro_keys);
@@ -530,8 +531,19 @@ bool editor_open(Editor *e,const char *path) {
     int fd=open(p,O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC);char *s=NULL;size_t n=0;struct stat st;bool known=false;
     unsigned char digest[32]={0};
     if(fd<0 && errno!=ENOENT) { editor_message(e,"Open failed: %s",strerror(errno)); free(p); return false; }
+    if(fd<0 && path[strlen(path)-1]=='/') {
+        editor_message(e,"Directory does not exist");free(p);return false;
+    }
     if(fd>=0) {
-        if(fstat(fd,&st)!=0 || !S_ISREG(st.st_mode)) { editor_message(e,"Not a regular file"); close(fd); free(p); return false; }
+        if(fstat(fd,&st)!=0) { editor_message(e,"Open failed: %s",strerror(errno)); close(fd);free(p);return false; }
+        if(S_ISDIR(st.st_mode)) {
+            close(fd);
+            bool ok=false;
+            if(e->python_enabled)ok=editor_command(e,"dired",p,1,false);
+            else editor_message(e,"Opening a directory requires Python and Dired");
+            free(p);return ok;
+        }
+        if(!S_ISREG(st.st_mode)) { editor_message(e,"Not a regular file"); close(fd); free(p); return false; }
         if(st.st_size<0 || (uintmax_t)st.st_size>SIZE_MAX-1) { editor_message(e,"File is too large"); close(fd); free(p); return false; }
         FILE *f=fdopen(fd,"rb");if(!f){editor_message(e,"Open failed: %s",strerror(errno));close(fd);free(p);return false;}
         size_t capacity=st.st_size?(size_t)st.st_size:4096;s=malloc(capacity+1);
@@ -578,6 +590,7 @@ bool editor_open(Editor *e,const char *path) {
 bool editor_save(Editor *e,const char *path,bool force) {
     if(plugins_in_hook()){editor_message(e,"Cannot recursively save from an editor hook");return false;}
     Buffer *b=editor_buffer(e);bool safety=e->safety_mode;
+    if(b->directory){editor_message(e,"Cannot save a directory listing");return false;}
     if(b->readonly && !force) { editor_message(e,"Buffer is read-only"); return false; }
     if(!path || !*path) path=b->path;
     if(!path || !*path) { editor_message(e,"Buffer has no file name; use C-x C-w"); return false; }

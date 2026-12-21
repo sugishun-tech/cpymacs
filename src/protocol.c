@@ -100,11 +100,11 @@ json_object *editor_request(Editor *e,json_object *req) {
     e->rows=rows;e->cols=cols;
     /* A separate client must not change the target of an outstanding
        save/kill confirmation. Keep the prompt live for keys or C-g. */
-    if(e->close_mode && (!strcmp(op,"open") || !strcmp(op,"save") ||
+    if((e->close_mode || e->python_prompt) && (!strcmp(op,"open") || !strcmp(op,"save") ||
        !strcmp(op,"replace") || !strcmp(op,"set_text") || !strcmp(op,"point") ||
        (!strcmp(op,"command") && strcmp(json_string(req,"name",""),"keyboard-quit") &&
         strcmp(json_string(req,"name",""),"kill-emacs"))))
-        return failure("Finish or cancel the save/close prompt first");
+        return failure(e->python_prompt?"Finish or cancel the plugin prompt first":"Finish or cancel the save/close prompt first");
     if(!strcmp(op,"open") || !strcmp(op,"replace") || !strcmp(op,"set_text") ||
        !strcmp(op,"point"))e->last_kind=0;
     if(!strcmp(op,"poll")) {

@@ -143,6 +143,12 @@ def verify_installation(binary: Path, prefix: Path, source: Path, report: dict):
         directory = Path(temporary)
         environment.update(HOME=str(directory), XDG_CONFIG_HOME=str(directory / 'config'),
                            XDG_STATE_HOME=str(directory / 'state'))
+        with Backend(binary, environment, directory) as default:
+            default.request('command', name='ediff-files')
+            check('bundled Ediff starts without configuration', default.pane['mode'] == 'cpydiff-input-mode')
+            default.request('command', name='ediff-quit')
+            default.request('command', name='dired', argument=str(directory))
+            check('bundled Dired opens a directory without configuration', default.pane['mode'] == 'dired-mode')
         for example in ('dotemacs.py', 'init.py'):
             path = prefix / 'share' / 'cpymacs' / 'examples' / example
             with Backend(binary, environment, directory, '--config', path) as configured:
@@ -165,7 +171,8 @@ def verify_installation(binary: Path, prefix: Path, source: Path, report: dict):
             '              "base_prefix": sys.base_prefix, "sys_path": list(sys.path),\n'
             '              "modules": {name: str(Path(module.__file__).resolve()) for name, module in\n'
             '                          (("cpymacs", cpymacs), ("modes", modes),\n'
-            '                           ("python_mode", python_mode), ("web_modes", web_modes))}}\n'
+            '                           ("python_mode", python_mode), ("web_modes", web_modes),\n'
+            '                           ("cpydiff", sys.modules["cpydiff"]), ("dired", sys.modules["dired"]))}}\n'
             f'Path({str(probe)!r}).write_text(json.dumps(provenance, indent=2), encoding="utf-8")\n'
             'api.add_command("installed-api-probe", lambda editor: editor.status("installed Python callback executed"))\n',
             encoding='utf-8')

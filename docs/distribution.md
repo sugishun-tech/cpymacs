@@ -7,10 +7,10 @@ Run these commands in the download directory. The same APT command upgrades
 an earlier package and resolves runtime dependencies.
 
 ```sh
-sha256sum --check --strict cpymacs_0.2.12-1_amd64.deb.sha256
-dpkg-deb --info cpymacs_0.2.12-1_amd64.deb
+sha256sum --check --strict cpymacs_0.2.13-1_amd64.deb.sha256
+dpkg-deb --info cpymacs_0.2.13-1_amd64.deb
 sudo apt-get update
-sudo apt-get install ./cpymacs_0.2.12-1_amd64.deb
+sudo apt-get install ./cpymacs_0.2.13-1_amd64.deb
 /usr/bin/cpymacs --version
 /usr/bin/cpymacs --safety
 ```
@@ -24,19 +24,14 @@ documentation and [notices](provenance.md). See `/usr/share/doc/cpymacs/build-in
 for the actual build environment. Minimal containers may filter documentation
 with dpkg's `path-exclude` settings.
 
-The optional cpydiff plugin is independently versioned. From the matching
-source root, copy its package to the user configuration directory and follow
-`plugins/cpydiff/README.md` to load it from your existing `init.py`.
-
-```sh
-install -Dm644 plugins/cpydiff/cpydiff/__init__.py \
-  "${XDG_CONFIG_HOME:-$HOME/.config}/cpymacs/cpydiff/__init__.py"
-install -Dm644 plugins/cpydiff/LICENSE \
-  "${XDG_CONFIG_HOME:-$HOME/.config}/cpymacs/cpydiff/LICENSE"
-```
+CMake and the Debian package install [Dired](dired.md) and cpydiff under
+`share/cpymacs/python/` in the installation prefix. Run `cpymacs -q .`
+to open Dired, then `M-x ediff` to compare files. Both plugins load before
+your configuration. The old `api.load_plugin("cpydiff")` setup is redundant
+and can be removed from `init.py`.
 
 To uninstall, run `sudo apt-get remove cpymacs` or
-`sudo apt-get purge cpymacs`. Both leave user settings, optional plugins,
+`sudo apt-get purge cpymacs`. Both leave user settings, user-installed plugins,
 edited files and recovery snapshots in place.
 
 ## Build and check locally
@@ -48,7 +43,7 @@ It runs without a Git checkout.
 
 ```sh
 python3 packaging/test_release.py
-python3 packaging/release.py 0.2.12
+python3 packaging/release.py 0.2.13
 (cd build-deb && sha256sum --check --strict *.sha256 && dpkg-deb --info ./*.deb)
 ```
 
@@ -56,7 +51,7 @@ To exercise an upgrade, supply a trusted previous package. The scripts under
 `packaging/` that install and purge software run inside disposable images.
 
 ```sh
-python3 packaging/release.py 0.2.12 --output build-upgrade --previous /path/to/previous.deb
+python3 packaging/release.py 0.2.13 --output build-upgrade --previous /path/to/previous.deb
 ```
 
 A fresh `debian:stable-slim` image provides both stages. The build checks the
@@ -90,8 +85,8 @@ sha256sum --check --strict --quiet MANIFEST.sha256
 After the reviewed commit is on the intended branch, tag that commit once.
 
 ```sh
-git tag -a 0.2.12 -m 'cpymacs 0.2.12'
-git push origin refs/tags/0.2.12
+git tag -a 0.2.13 -m 'cpymacs 0.2.13'
+git push origin refs/tags/0.2.13
 ```
 
 The tag workflow accepts only exact numeric `X.Y.Z` names with no leading

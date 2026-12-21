@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.18)
-project(cpymacs VERSION 0.2.12 LANGUAGES C)
+project(cpymacs VERSION 0.2.13 LANGUAGES C)
 include(GNUInstallDirs)
 include(CTest)
 option(CPYMACS_SANITIZERS "Enable address and undefined-behavior sanitizers" OFF)
@@ -46,6 +46,10 @@ target_compile_definitions(cpymacs PRIVATE
 install(TARGETS cpymacs RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(DIRECTORY python/ DESTINATION ${CMAKE_INSTALL_DATADIR}/cpymacs/python
         PATTERN "__pycache__" EXCLUDE)
+install(DIRECTORY plugins/cpydiff/cpydiff plugins/dired/dired
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/cpymacs/python
+        FILES_MATCHING PATTERN "*.py" PATTERN "__pycache__" EXCLUDE)
+install(FILES plugins/cpydiff/LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/cpymacs/python/cpydiff)
 install(DIRECTORY docs/ DESTINATION ${CMAKE_INSTALL_DOCDIR}/docs)
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/index.html"
      "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>cpymacs</title><meta http-equiv=\"refresh\" content=\"0;url=docs/index.html\"><a href=\"docs/index.html\">cpymacs documentation</a></html>\n")
@@ -78,6 +82,8 @@ if(BUILD_TESTING)
   set_tests_properties(emacs_window_reference PROPERTIES TIMEOUT 60)
   add_test(NAME python_api COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_python_api.py $<TARGET_FILE:cpymacs>)
   set_tests_properties(python_api PROPERTIES TIMEOUT 60)
+  add_test(NAME bundled_plugins COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_bundled_plugins.py $<TARGET_FILE:cpymacs>)
+  set_tests_properties(bundled_plugins PROPERTIES TIMEOUT 60)
   add_test(NAME frontends COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_frontends.py $<TARGET_FILE:cpymacs>)
   set_tests_properties(frontends PROPERTIES TIMEOUT 90)
   add_test(NAME execution_modes COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_execution_modes.py $<TARGET_FILE:cpymacs>)
@@ -122,6 +128,9 @@ if(BUILD_TESTING)
   set_tests_properties(exit_prompts PROPERTIES TIMEOUT 90)
   add_test(NAME integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_integration.py $<TARGET_FILE:cpymacs>)
   set_tests_properties(integration PROPERTIES TIMEOUT 120 ENVIRONMENT "CPYMACS_PYTHON_DIR=${CMAKE_CURRENT_SOURCE_DIR}/python")
+  add_test(NAME dired COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_dired.py $<TARGET_FILE:cpymacs>)
+  add_test(NAME dired_operations COMMAND ${Python3_EXECUTABLE} -m unittest discover -s ${CMAKE_CURRENT_SOURCE_DIR}/plugins/dired/tests -p test_operations.py)
+  add_test(NAME file_completion COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_file_completion.py $<TARGET_FILE:cpymacs>)
   add_test(NAME documentation COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_docs.py)
   # Integration fixtures intentionally close many dirty scratch buffers.
   # Recovery-specific tests override this with their own private directory.

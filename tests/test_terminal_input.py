@@ -286,7 +286,8 @@ class TerminalInputTests(unittest.TestCase):
         self.seed("original", point=8)
         self.write(b"\x1b[19~discard\r\tall\x07X")
         until(lambda: self.text() == "originalX")
-        self.assertIn(b"Paste cancelled", self.output)
+        # The Python callback can reply before the PTY reader drains the redraw.
+        until(lambda: b"Paste cancelled" in self.output)
 
     def test_f8_capture_raw_c1_controls_and_utf8_lookalikes(self):
         # A raw C1 CSI starts the same capture as ESC [. U+009B and the
@@ -932,6 +933,25 @@ class TerminalInputTests(unittest.TestCase):
         self.sgr(0, x, y)
         self.sgr(0, x, y, release=True)
         until(lambda: self.point() == len("a\t日本".encode()))
+
+    def test_dired_and_find_file_complete_utf8_paths_over_pty(self):
+        folder = self.directory / "日本 語"
+        folder.mkdir()
+        (folder / "あ 1.txt").write_text("first")
+        (folder / "い 2.txt").write_text("second")
+        # C-x d, a UTF-8 prefix, TAB and RET can arrive in one SSH packet.
+        self.write(b"\x18d" + "日".encode() + b"\t\r")
+        listing = self.request("info")["result"]
+        self.assertEqual(listing["mode"], "dired-mode")
+        self.assertEqual(listing["directory"], str(folder.resolve()))
+        self.write(b"n\r")
+        self.assertEqual(self.text(), "second")
+        # RET on the prefilled directory reuses its listing. From there
+        # C-x C-f should open a completed file in that same directory.
+        self.write(b"\x18\x06\r")
+        self.assertEqual(self.request("info")["result"]["id"], listing["id"])
+        self.write(b"\x18\x06" + "あ".encode() + b"\t\r")
+        self.assertEqual(self.text(), "first")
 
     def test_long_minibuffer_keeps_tail_and_cursor_visible(self):
         saved_arguments = sys.argv[:]

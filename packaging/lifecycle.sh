@@ -34,7 +34,8 @@ doc=/usr/share/doc/cpymacs
 test "$(stat -c '%u:%g:%a' /usr/bin/cpymacs)" = 0:0:755
 test -z "$(find "$data" "$doc" \( ! -user root -o ! -group root -o -perm /6022 -o -type l \) -print)"
 for file in "$doc"/{copyright,LICENSE,build-info.txt,docs/{UNICODE-LICENSE.txt,index.html,README.md}} \
-            "$data"/{python/cpymacs.py,examples/{init,dotemacs}.py,tools/safety_ranges.json}; do
+            "$data"/{python/cpymacs.py,examples/{init,dotemacs}.py,tools/safety_ranges.json} \
+            "$data"/python/{cpydiff/LICENSE,{cpydiff,dired}/__init__.py}; do
     test -s "$file"
 done
 test "$(cpymacs --version)" = "cpymacs ${version%-*}"
@@ -47,11 +48,13 @@ for mode in fast safety; do
     cpymacs --batch --no-user-config --"$mode" --config "$data/examples/init.py" \
         >reply 2>errors <<'JSON'
 {"op":"hello","rows":24,"cols":80}
+{"op":"commands","no_snapshot":true}
 {"op":"command","name":"insert-timestamp"}
 JSON
     test ! -s errors
     python3 -c 'import json, sys
-hello, command = map(json.loads, sys.stdin)
+hello, commands, command = map(json.loads, sys.stdin)
+assert commands["ok"] and {"dired", "ediff-files"} <= set(commands["result"])
 assert hello["ok"] and hello["execution_mode"] == sys.argv[1] and command["ok"]' "$mode" <reply
 done
 # Safety-mode EOF must leave a verifiable user checkpoint through purge.

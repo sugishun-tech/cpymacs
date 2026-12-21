@@ -29,6 +29,10 @@ Fast mode can miss a content change with indistinguishable metadata or a
 same-length write corruption. Existing safety-mode backups and recovery copies
 remain on disk.
 
+These backup and recovery settings cover editor buffers. [Dired](dired.md)
+changes the filesystem directly. Even in safety mode, deleting a file from
+Dired creates no backup and buffer undo cannot restore it.
+
 ## Review before saving
 
 1. Run `M-x safety-check` to inspect the current revision.

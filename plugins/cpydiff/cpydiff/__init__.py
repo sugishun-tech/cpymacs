@@ -1344,8 +1344,12 @@ class _Controller:
 
 def install(api):
     """Only commands are registered at startup. No edit hooks or global keys."""
+    # An existing init.py may still explicitly load the bundled plugin.
+    if getattr(api, "_cpydiff_installed", False):
+        return
     controller = _Controller()
     for name in (*_TITLES, "ediff-quit"):
         action = "quit" if name == "ediff-quit" else name
         api.add_command(name, lambda ed, cmd=action: controller.call(ed, cmd))
+    api._cpydiff_installed = True
 

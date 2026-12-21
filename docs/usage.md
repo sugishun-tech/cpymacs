@@ -5,6 +5,28 @@ as `[FAST]` or `[SAFETY]`. Use `--safety` to add text review, content verificati
 backups and recovery. See [saving and recovery](safety.md) and
 [configuration](configuration.md) for the full controls.
 
+## Find a file or directory
+
+`C-x C-f` starts with the current file's directory, the directory shown in
+Dired, or the working directory for a scratch buffer. Type `/` after a
+trailing slash to start at the root, or `~/` to start at home.
+
+Type part of a name and press `TAB` to extend the common prefix. If several
+names still match, repeat `TAB` or press `?` to see `*Completions*`. More
+presses of `TAB` page through the matches. A directory prompt such as
+`C-x d` lists directories only. For more than 65,536 matches, narrow the
+search by typing a longer prefix.
+
+Press `M-v` to move to the list, `n` or `p` to move between names, and
+`RET` to choose. Selecting a file submits the prompt. Choosing a directory
+leaves its trailing `/` in the prompt. Continue typing a filename or press
+`RET` again to browse the directory in [Dired](dired.md). Use `q` in the
+list to resume typing or `C-g` to cancel the prompt.
+
+To start in the shell's current directory, run `cpymacs .`. In an editing
+buffer, `C-x C-j` opens the parent directory at the current file.
+To compare files, run `M-x ediff` and supply two filenames.
+
 ## Select and paste
 
 By default the terminal handles mouse selection and system clipboard actions.
@@ -84,8 +106,8 @@ Press it again to return to the original position.
   Expect `"ok":true` and the selected execution mode. If only the
   `--no-python` request works, check Python startup and module paths.
   If both work, compare a normal launch and a launch with `-q`. Keep protocol
-  streams separate from diagnostics. A plugin that needs interactive input
-  must arrange its own input stream. See [the protocol](protocol.html).
+  streams separate from diagnostics. Use [`api.prompt`](api.html) for interactive
+  plugin input. See [the protocol](protocol.html).
 - **Missed escape sequences.** A lone Escape waits 250 ms by default.
   Set `CPYMACS_ESC_TIMEOUT_MS` to an integer from 25 to 2000 if a slow
   connection splits key sequences. See [terminal settings](terminal-colors.html).

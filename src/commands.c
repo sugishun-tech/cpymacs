@@ -1,3 +1,4 @@
+#define _DEFAULT_SOURCE
 #define _XOPEN_SOURCE 700
 #include "editor.h"
 #include "indent.h"
@@ -12,6 +13,7 @@
 #include <errno.h>
 #include <limits.h>
 #include <dirent.h>
+#include <unistd.h>
 #include <sys/stat.h>
 
 static const char *builtin_names[]={
@@ -174,6 +176,9 @@ static void push_kill(Editor *e,char *s,bool backwards,bool append) {
     }
     e->yank_index=0;e->kill_generation++;
 }
+void editor_copy(Editor *e,const char *s) {
+    if(*s)push_kill(e,xstrdup(s),false,false);
+}
 static bool kill_range(Editor *e,size_t a,size_t z,bool backward,bool only_copy,bool append) {
     Buffer *b=editor_buffer(e); if(z<a) { size_t t=a;a=z;z=t; }
     if(a==z) return true;
@@ -182,14 +187,33 @@ static bool kill_range(Editor *e,size_t a,size_t z,bool backward,bool only_copy,
     push_kill(e,s,backward,append); b->mark_active=false;
     if(!only_copy){b->point=a;plugins_event(e,"text_changed");} return true;
 }
-static void prompt(Editor *e,const char *label,const char *cmd,const char *initial) {
+static void clear_completions(Editor *e) {
+    if(e->completions)json_object_put(e->completions);
+    e->completions=NULL;e->completion_index=0;e->completion_focus=e->completion_pending=false;
+}
+static bool default_directory_prompt(const char *cmd) {
+    return !strcmp(cmd,"find-file") || !strcmp(cmd,"plugin-file") || !strcmp(cmd,"plugin-directory");
+}
+void editor_prompt(Editor *e,const char *label,const char *cmd,const char *initial) {
+    clear_completions(e);
     snprintf(e->prompt,sizeof e->prompt,"%s",label); snprintf(e->prompt_command,sizeof e->prompt_command,"%s",cmd);
     e->prompt[utf8_complete_prefix(e->prompt,strlen(e->prompt))]=0;
     if(!initial)initial="";size_t n=strlen(initial);if(n>=sizeof e->input)n=sizeof e->input-1;
     while(n && ((unsigned char)initial[n]&0xc0)==0x80)n--;
     memcpy(e->input,initial,n);e->input[n]=0;e->input_point=n;
+    /* Keep the original base if the user clears the visible directory
+       with C-a C-k and types a relative path. */
+    e->prompt_directory[0]=0;
+    if(default_directory_prompt(cmd) && e->input[0]=='/') {
+        size_t base=(size_t)(strrchr(e->input,'/')-e->input)+1;
+        memcpy(e->prompt_directory,e->input,base);e->prompt_directory[base]=0;
+    }
 }
-static void prompt_clear(Editor *e) { e->prompt[0]=e->prompt_command[0]=e->input[0]=0; e->input_point=0; }
+static void prompt_clear(Editor *e) {
+    clear_completions(e);
+    e->prompt_directory[0]=0;
+    e->prompt[0]=e->prompt_command[0]=e->input[0]=0;e->input_point=0;
+}
 static void search_update(Editor *e,bool repeat);
 static char *normalize_eols(const char *s,size_t length,bool crlf,bool cr_only);
 static size_t normalized_point(const char *s,size_t at,size_t newline_width) {
@@ -204,7 +228,7 @@ static size_t normalized_point(const char *s,size_t at,size_t newline_width) {
 }
 static bool set_line_ending(Editor *e,const char *argument) {
     Buffer *b=editor_buffer(e);
-    if(!argument){prompt(e,"Line ending (lf/crlf/cr): ","set-line-ending","");return true;}
+    if(!argument){editor_prompt(e,"Line ending (lf/crlf/cr): ","set-line-ending","");return true;}
     bool crlf=!strcmp(argument,"crlf") || !strcmp(argument,"CRLF");
     bool cr_only=!strcmp(argument,"cr") || !strcmp(argument,"CR");
     if(!crlf && !cr_only && strcmp(argument,"lf") && strcmp(argument,"LF")) {
@@ -307,7 +331,7 @@ static void query_next(Editor *e) {
     e->replace_at=at; b->point=at+strlen(e->replace_from);
     size_t n=strlen(e->replace_to);if(n>24)n=24;n=utf8_complete_prefix(e->replace_to,n);
     char label[100];snprintf(label,sizeof label,"Replace with \"%.*s%s\"? y/n/!/q: ",(int)n,e->replace_to,e->replace_to[n]?"...":"");
-    prompt(e,label,"query-step","");
+    editor_prompt(e,label,"query-step","");
 }
 static int window_text_rows(const Editor *e) {
     PaneRect rects[CP_MAX_PANES];editor_window_rects(e,e->rows,e->cols,rects);
@@ -330,6 +354,7 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
     if(CMD("keyboard-quit")) {
         editor_finish_search(e,true);
         editor_close_cancel(e);
+        plugins_cancel_prompt(e);
         b=editor_buffer(e);
         prompt_clear(e); e->key_prefix[0]=0; e->prefix_set=e->prefix_digits=e->prefix_negative=false; b->mark_active=false; e->macro_recording=false;
         editor_message(e,"Quit"); return true;
@@ -529,42 +554,63 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
         if(ok){b->point=a+used;if(b->history_pos)b->history[b->history_pos-1].after_point=b->point;plugins_event(e,"text_changed");}
         return ok;
     }
-    if(CMD("find-file")) { if(!arg){prompt(e,"Find file: ",cmd,"");return true;}return editor_open(e,arg); }
+    if(CMD("find-file")) {
+        if(arg)return editor_open(e,arg);
+        char dir[CP_PROMPT_MAX];
+        if(b->path){
+            const char *slash=strrchr(b->path,'/');
+            size_t len=slash?(size_t)(slash-b->path+1):0;
+            if(len>=sizeof dir){editor_message(e,"Directory name too long");return false;}
+            memcpy(dir,b->path,len);dir[len]=0;
+        }else if(b->directory){
+            if(strlen(b->directory)>=sizeof dir){editor_message(e,"Directory name too long");return false;}
+            strcpy(dir,b->directory);
+        }else if(!getcwd(dir,sizeof dir) || !utf8_valid(dir,strlen(dir))){
+            editor_message(e,"Cannot read working directory as UTF-8");return false;
+        }
+        size_t len=strlen(dir);
+        if(len && dir[len-1]!='/'){
+            if(len+1>=sizeof dir){editor_message(e,"Directory name too long");return false;}
+            dir[len]='/';dir[len+1]=0;
+        }
+        editor_prompt(e,"Find file: ",cmd,dir);return true;
+    }
     if(CMD("save-buffer") || CMD("force-save-buffer") || CMD("write-file")) {
-        if(CMD("write-file") && !arg) {prompt(e,"Write file: ",cmd,b->path?b->path:"");return true;}
-        if(!arg && !b->path) {prompt(e,"File to save in: ","write-file","");return true;}
+        if(b->directory){editor_message(e,"Cannot save a directory listing");return false;}
+        if(CMD("write-file") && !arg) {editor_prompt(e,"Write file: ",cmd,b->path?b->path:"");return true;}
+        if(!arg && !b->path) {editor_prompt(e,"File to save in: ","write-file","");return true;}
         return editor_save(e,arg,CMD("force-save-buffer"));
     }
     if(CMD("save-buffers-kill-terminal") || CMD("save-buffers-kill-emacs") || CMD("save-some-buffers"))
         return editor_save_query(e,!CMD("save-some-buffers"),explicit_count);
     if(CMD("kill-emacs")) {e->quit=true;return true;}
     if(CMD("detach-client")) {e->detach=true;return true;}
-    if(CMD("execute-extended-command")) {if(!arg){prompt(e,"M-x ",cmd,"");return true;}return editor_command(e,arg,NULL,count,explicit_count);}
+    if(CMD("execute-extended-command")) {if(!arg){editor_prompt(e,"M-x ",cmd,"");return true;}return editor_command(e,arg,NULL,count,explicit_count);}
     if(CMD("goto-line") || CMD("goto-char")) {
-        if(!arg && !explicit_count) {prompt(e,CMD("goto-line")?"Goto line: ":"Goto char: ",cmd,"");return true;}
+        if(!arg && !explicit_count) {editor_prompt(e,CMD("goto-line")?"Goto line: ":"Goto char: ",cmd,"");return true;}
         long value=count; if(arg){char *end;errno=0;value=strtol(arg,&end,10);if(errno || *end || value<1){editor_message(e,"Expected a positive integer");return false;}}
         b->point=CMD("goto-line")?text_line_start(&b->text,(size_t)(value>0?value-1:0)):text_char_to_byte(&b->text,(size_t)(value>0?value-1:0));return true;
     }
     if(CMD("isearch-forward") || CMD("isearch-backward")) {
         e->search_origin=e->search_limit=b->point;e->search_backward=CMD("isearch-backward");e->search_failed=e->search_wrapped=false;e->search_good[0]=0;
         e->search_buffer=b->id;e->search_has_match=false;e->search_revision=b->revision;b->mark_active=false;
-        prompt(e,e->search_backward?"I-search backward: ":"I-search: ",cmd,arg?arg:"");
+        editor_prompt(e,e->search_backward?"I-search backward: ":"I-search: ",cmd,arg?arg:"");
         if(*e->input)search_update(e,false);return true;
     }
     if(CMD("query-replace") || CMD("replace-string")) {
         if(b->readonly){editor_message(e,"Buffer is read-only");return false;}
-        if(!arg){e->replace_count=0;b->mark_active=false;prompt(e,CMD("query-replace")?"Query replace: ":"Replace string: ",CMD("query-replace")?"query-from":"replace-from","");return true;}
+        if(!arg){e->replace_count=0;b->mark_active=false;editor_prompt(e,CMD("query-replace")?"Query replace: ":"Replace string: ",CMD("query-replace")?"query-from":"replace-from","");return true;}
         editor_message(e,"Use interactive M-%% or the replace protocol operation");return false;
     }
     if(CMD("switch-to-buffer")) {
-        if(!arg){prompt(e,"Switch to buffer: ",cmd,"");return true;}
+        if(!arg){editor_prompt(e,"Switch to buffer: ",cmd,"");return true;}
         if(!*arg && e->buffer_count>1){editor_switch(e,e->buffers[(e->current+1)%e->buffer_count]);return true;}
         for(size_t i=0;i<e->buffer_count;i++) if(!strcmp(e->buffers[i]->name,arg)){editor_switch(e,e->buffers[i]);return true;}
         Buffer *newbuf=editor_new_buffer(e,*arg?arg:"*scratch*");if(newbuf){editor_switch(e,newbuf);plugins_event(e,"after_open");}return newbuf!=NULL;
     }
     if(CMD("next-buffer") || CMD("previous-buffer")) {long next=e->current+(CMD("next-buffer")?count:-count);next%=(long)e->buffer_count;if(next<0)next+=(long)e->buffer_count;editor_switch(e,e->buffers[next]);return true;}
     if(CMD("kill-buffer")) {
-        if(!arg){prompt(e,"Kill buffer: ",cmd,b->name);return true;}
+        if(!arg){editor_prompt(e,"Kill buffer: ",cmd,b->name);return true;}
         Buffer *target=NULL;for(size_t i=0;i<e->buffer_count;i++) if(!strcmp(e->buffers[i]->name,arg))target=e->buffers[i];
         if(!target){editor_message(e,"No such buffer");return false;}
         return editor_kill_query(e,target);
@@ -590,7 +636,10 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
     if(CMD("delete-other-windows")){editor_only_window(e);return true;}
     if(CMD("delete-window"))return editor_delete_window(e);
     if(CMD("display-line-numbers-mode")){e->show_line_numbers=!e->show_line_numbers;return true;}
-    if(CMD("toggle-read-only")){b->readonly=!b->readonly;return true;}
+    if(CMD("toggle-read-only")){
+        if(b->directory){editor_message(e,"Directory listings are read-only");return false;}
+        b->readonly=!b->readonly;return true;
+    }
     if(CMD("start-kbd-macro")) {
         if(e->macro_playing){editor_message(e,"Cannot redefine a keyboard macro during playback");return false;}
         for(size_t i=0;i<e->macro_len;i++)free(e->macro_keys[i]);e->macro_len=0;e->macro_recording=true;editor_message(e,"Defining keyboard macro");return true;
@@ -615,17 +664,57 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
 #undef CMD
 }
 bool editor_command(Editor *e,const char *cmd,const char *arg,long count,bool explicit_count) {
+    if(e->python_prompt && strcmp(cmd,"keyboard-quit") && strcmp(cmd,"kill-emacs")){
+        editor_message(e,"Finish or cancel the plugin prompt first");return false;
+    }
     if(e->command_depth>=32){editor_message(e,"Command recursion limit reached");return false;}
     if(count < -100000 || count > 100000){editor_message(e,"Numeric argument exceeds safety limit");return false;}
-    bool outer=e->command_depth++==0;if(outer){e->group++;e->message[0]=0;}
+    bool outer=e->command_depth++==0;if(outer){
+        e->group++;e->message[0]=0;
+        /* Direct API commands can replace the current prompt, including
+           through the separate close/save query state machine. */
+        if(e->completions)clear_completions(e);
+    }
     bool ok=dispatch(e,cmd,arg,count,explicit_count);e->command_depth--;
     if(outer)snprintf(e->last_command,sizeof e->last_command,"%s",cmd);return ok;
 }
 static size_t str_prev(const char *s,size_t i){if(i){do{i--;}while(i && ((unsigned char)s[i]&0xc0)==0x80);}return i;}
 static size_t str_next(const char *s,size_t i){if(s[i]){do{i++;}while(s[i] && ((unsigned char)s[i]&0xc0)==0x80);}return i;}
+static bool directory_prompt(const char *cmd) {
+    return !strcmp(cmd,"plugin-directory") || !strcmp(cmd,"dired") || !strcmp(cmd,"dired-other-window");
+}
+static bool filename_prompt(const char *cmd) {
+    return default_directory_prompt(cmd) || directory_prompt(cmd) ||
+        !strcmp(cmd,"find-file-other-window") || !strcmp(cmd,"write-file") || !strcmp(cmd,"close-save-file");
+}
+static const char *relative_base(const Editor *e) {
+    if(!default_directory_prompt(e->prompt_command) || e->input[0]=='/' ||
+       (e->input[0]=='~' && (!e->input[1] || e->input[1]=='/')))return "";
+    return e->prompt_directory;
+}
+static bool input_replace(Editor *e,size_t from,size_t to,const char *s,size_t n) {
+    size_t len=strlen(e->input);
+    if(n>=sizeof e->input-(len-(to-from))){editor_message(e,"Minibuffer input too long");return false;}
+    memmove(e->input+from+n,e->input+to,len-to+1);
+    memcpy(e->input+from,s,n);e->input_point=from+n;
+    return true;
+}
 static bool input_insert(Editor *e,const char *s) {
-    size_t n=strlen(s),len=strlen(e->input);if(n>=sizeof e->input-len){editor_message(e,"Minibuffer input too long");return false;}
-    memmove(e->input+e->input_point+n,e->input+e->input_point,len-e->input_point+1);memcpy(e->input+e->input_point,s,n);e->input_point+=n;return true;
+    size_t at=e->input_point;
+    clear_completions(e);
+    /* A second slash or ~/ replaces a prefilled directory. Do this at
+       the edit boundary, so a literal pasted path is not rewritten inside. */
+    if(at && filename_prompt(e->prompt_command)) {
+        if(e->input[at-1]=='/' && (s[0]=='/' || !strncmp(s,"~/",2)))
+            return input_replace(e,0,at,s,strlen(s));
+        if(at>=2 && e->input[at-2]=='/' && e->input[at-1]=='~' && s[0]=='/'){
+            size_t n=strlen(s);
+            if(n>=sizeof e->input-1){editor_message(e,"Minibuffer input too long");return false;}
+            char home[CP_PROMPT_MAX]="~";memcpy(home+1,s,n);
+            return input_replace(e,0,at,home,n+1);
+        }
+    }
+    return input_replace(e,at,at,s,strlen(s));
 }
 static void search_label(Editor *e) {
     snprintf(e->prompt,sizeof e->prompt,"%sI-search%s: ",e->search_failed?"Failing ":e->search_wrapped?"Wrapped ":"",e->search_backward?" backward":"");
@@ -675,28 +764,164 @@ static void search_update(Editor *e,bool repeat) {
     /* A failing extension keeps the last successful occurrence in view. */
     search_label(e);
 }
+/* Complete the component containing point. Text beyond the next slash must
+   not affect the directory lookup or be lost when choosing a candidate. */
+static size_t component_start(const Editor *e) {
+    size_t at=e->input_point;
+    while(at && e->input[at-1]!='/')at--;
+    return at;
+}
+static size_t component_end(const Editor *e) {
+    return e->input_point+strcspn(e->input+e->input_point,"/");
+}
+static bool use_candidate(Editor *e,const char *name) {
+    size_t end=component_end(e),n=strlen(name);
+    if(e->input[end]=='/' && n && name[n-1]=='/')n--;
+    return input_replace(e,component_start(e),end,name,n);
+}
+static int compare_candidates(const void *a,const void *b) {
+    return strcmp(json_object_get_string(*(json_object *const *)a),
+                  json_object_get_string(*(json_object *const *)b));
+}
+static bool ignored_candidate(const char *name,size_t n) {
+    /* Like completion-ignored-extensions, these still appear in the list
+       and remain eligible when there is no better match. */
+    static const char *const ignored[]={"~",".o",".a",".so",".bin",".elc",".class",".pyc",".pyo",NULL};
+    if(!strcmp(name,"./") || !strcmp(name,"../") || !strcmp(name,".git/") ||
+       !strcmp(name,".svn/") || !strcmp(name,".hg/"))return true;
+    for(size_t i=0;ignored[i];i++) {
+        size_t k=strlen(ignored[i]);
+        if(n>k && !strcmp(name+n-k,ignored[i]))return true;
+    }
+    return false;
+}
+static json_object *file_candidates(Editor *e) {
+    size_t start=component_start(e),end=component_end(e);
+    size_t prefix=e->input_point-start,suffix=end-e->input_point;
+    bool directories=directory_prompt(e->prompt_command) || e->input[end]=='/';
+    char path[CP_PROMPT_MAX];
+    const char *home=getenv("HOME");
+    int size;
+    if(start>=2 && !strncmp(e->input,"~/",2))
+        size=snprintf(path,sizeof path,"%s%.*s",home?home:".",(int)start-1,e->input+1);
+    else size=snprintf(path,sizeof path,"%s%.*s",relative_base(e),start?(int)start:1,start?e->input:".");
+    if(size<0 || (size_t)size>=sizeof path){editor_message(e,"Directory name too long");return NULL;}
+    DIR *dir=opendir(path);
+    if(!dir){editor_message(e,"Cannot read directory: %s",strerror(errno));return NULL;}
+    json_object *names=json_object_new_array();
+    for(;;) {
+        errno=0;struct dirent *entry=readdir(dir);
+        if(!entry) {
+            if(errno){editor_message(e,"Cannot read directory: %s",strerror(errno));goto fail;}
+            break;
+        }
+        const char *name=entry->d_name;size_t n=strlen(name);
+        if(n<prefix+suffix || memcmp(name,e->input+start,prefix) ||
+           memcmp(name+n-suffix,e->input+e->input_point,suffix) || !utf8_valid(name,n))continue;
+        bool isdir=entry->d_type==DT_DIR;
+        if(entry->d_type==DT_UNKNOWN || entry->d_type==DT_LNK) {
+            struct stat st;
+            isdir=fstatat(dirfd(dir),name,&st,0)==0 && S_ISDIR(st.st_mode);
+        }
+        if(directories && !isdir)continue;
+        /* Do not offer a partial scan as a unique filename. */
+        if(json_object_array_length(names)>=65536) {
+            editor_message(e,"Too many completions; type a longer prefix");goto fail;
+        }
+        /* Some remote filesystems return names longer than NAME_MAX. */
+        char item[CP_PROMPT_MAX];
+        if(n>=sizeof item){editor_message(e,"Filename too long for minibuffer");goto fail;}
+        memcpy(item,name,n);
+        if(isdir)item[n++]='/';
+        json_object_array_add(names,json_object_new_string_len(item,(int)n));
+    }
+    closedir(dir);
+    if(!json_object_array_length(names)){
+        editor_message(e,"No completions");json_object_put(names);return NULL;
+    }
+    json_object_array_sort(names,compare_candidates);
+    return names;
+fail:
+    closedir(dir);json_object_put(names);return NULL;
+}
+static void complete_file(Editor *e,bool list_only) {
+    size_t start=component_start(e),end=component_end(e);
+    if(!list_only && !strcmp(e->input+start,"~") && end==e->input_point){
+        input_replace(e,0,end,"~/",2);return;
+    }
+    json_object *names=file_candidates(e);if(!names)return;
+    size_t count=json_object_array_length(names),prefix=e->input_point-start,suffix=end-e->input_point;
+    size_t matches=0,common=0;const char *first=NULL;
+    bool exact=!prefix && !suffix;
+    if(!list_only) {
+        for(int pass=0;pass<2 && !matches;pass++) {
+            for(size_t i=0;i<count;i++) {
+                const char *name=json_object_get_string(json_object_array_get_idx(names,i));
+                size_t n=strlen(name);
+                if(!pass && ignored_candidate(name,n))continue;
+                if(!strcmp(name,e->input+start))exact=true;
+                n-=suffix+(name[n-1]=='/');
+                if(!matches){first=name;common=n;}
+                else {size_t k=0;while(k<common && k<n && name[k]==first[k])k++;common=k;}
+                matches++;
+            }
+        }
+        if(matches==1) {
+            if(exact && prefix)editor_message(e,"Sole completion");
+            use_candidate(e,first);json_object_put(names);return;
+        }
+        common=utf8_complete_prefix(first,common);
+        if(common>prefix) {
+            input_replace(e,start,e->input_point,first,common);
+            json_object_put(names);return;
+        }
+    }
+    e->completions=names;e->completion_generation++;
+    e->completion_pending=exact && !list_only;
+    if(e->completion_pending)editor_message(e,"Complete, but not unique");
+}
+size_t editor_completion_rows(int rows) {
+    return rows<4?1:(size_t)(rows-2)/2;
+}
+/* A second TAB on an exact match reveals alternatives. Further TABs
+   scroll them until M-v selects the list or editing resumes. */
+static bool completion_key(Editor *e,const char *key) {
+    size_t count=json_object_array_length(e->completions),page=editor_completion_rows(e->rows);
+    size_t i=e->completion_index;
+    bool tab=!strcmp(key,"TAB"),backtab=!strcmp(key,"<backtab>");
+    if(!e->completion_focus && (tab || !strcmp(key,"?"))) {
+        if(!e->completion_pending && tab)i+=page;
+        e->completion_index=i<count?i:0;e->completion_pending=false;return true;
+    }
+    if(!strcmp(key,"M-v") || !strcmp(key,"<prior>")){
+        e->completion_pending=false;e->completion_focus=true;return true;
+    }
+    bool forward=!strcmp(key,"<down>") || !strcmp(key,"C-n");
+    bool backward=!strcmp(key,"<up>") || !strcmp(key,"C-p") || backtab;
+    if(e->completion_focus) {
+        forward|=tab || !strcmp(key,"n") || !strcmp(key,"<right>") || !strcmp(key,"C-f");
+        backward|=!strcmp(key,"p") || !strcmp(key,"<left>") || !strcmp(key,"C-b");
+        if(!strcmp(key,"q") || !strcmp(key,"z")){clear_completions(e);return true;}
+        if(!strcmp(key,"RET")){
+            const char *name=json_object_get_string(json_object_array_get_idx(e->completions,i));
+            bool directory=name[strlen(name)-1]=='/';
+            if(!use_candidate(e,name))return true;
+            clear_completions(e);
+            return directory; /* Files continue through the prompt's usual RET handler. */
+        }
+    }
+    if(forward || backward){
+        if(e->completion_focus || backward)i=forward?(i+1)%count:(i+count-1)%count;
+        e->completion_index=i;e->completion_pending=false;e->completion_focus=true;
+        return true;
+    }
+    clear_completions(e);return false;
+}
 static void complete_input(Editor *e) {
     json_object *names=NULL;
     if(!strcmp(e->prompt_command,"execute-extended-command"))names=editor_command_names(e);
     else if(!strcmp(e->prompt_command,"switch-to-buffer") || !strcmp(e->prompt_command,"kill-buffer")){names=json_object_new_array();for(size_t i=0;i<e->buffer_count;i++)if(*e->buffers[i]->name)json_object_array_add(names,json_object_new_string(e->buffers[i]->name));}
-    else if(!strcmp(e->prompt_command,"find-file") || !strcmp(e->prompt_command,"write-file") || !strcmp(e->prompt_command,"close-save-file")) {
-        char directory[CP_PROMPT_MAX],prefix[CP_PROMPT_MAX],expanded[CP_PROMPT_MAX*2];
-        const char *slash=strrchr(e->input,'/');size_t n=slash?(size_t)(slash-e->input+1):0;
-        memcpy(prefix,e->input,n);prefix[n]=0;snprintf(directory,sizeof directory,"%s",n?prefix:".");
-        if(directory[0]=='~' && (directory[1]=='/' || !directory[1]))
-            snprintf(expanded,sizeof expanded,"%s%s",getenv("HOME")?getenv("HOME"):".",directory+1);
-        else snprintf(expanded,sizeof expanded,"%s",directory);
-        DIR *dir=opendir(expanded);names=json_object_new_array();
-        if(dir){struct dirent *entry;while((entry=readdir(dir))!=NULL){
-            if(!strcmp(entry->d_name,".") || !strcmp(entry->d_name,".."))continue;
-            if(!utf8_valid(entry->d_name,strlen(entry->d_name)) || strncmp(entry->d_name,e->input+n,strlen(e->input+n)))continue;
-            char path[CP_PROMPT_MAX*3],candidate[CP_PROMPT_MAX*2];struct stat st;
-            snprintf(path,sizeof path,"%s/%s",expanded,entry->d_name);
-            bool isdir=stat(path,&st)==0 && S_ISDIR(st.st_mode);
-            snprintf(candidate,sizeof candidate,"%s%s%s",prefix,entry->d_name,isdir?"/":"");
-            json_object_array_add(names,json_object_new_string(candidate));
-        }closedir(dir);}
-    }
+    else if(filename_prompt(e->prompt_command)){complete_file(e,false);return;}
     if(!names){editor_message(e,"No completion source for this prompt");return;}
     size_t len=strlen(e->input),common=0;const char *first=NULL;int matches=0;char choices[1800]="";
     for(size_t i=0;i<json_object_array_length(names);i++) {const char *s=json_object_get_string(json_object_array_get_idx(names,i));if(strncmp(s,e->input,len))continue;
@@ -708,6 +933,8 @@ static void complete_input(Editor *e) {
 static bool buffer_key(Editor *e,const char *key);
 static bool prompt_key(Editor *e,const char *key) {
     e->message[0]=0;
+    if(e->completions && completion_key(e,key))return true;
+    if(!strcmp(key,"?") && filename_prompt(e->prompt_command)){complete_file(e,true);return true;}
     bool search=!strncmp(e->prompt_command,"isearch-",8);
     bool handled=false;bool close_ok=editor_close_key(e,key,&handled);if(handled)return close_ok;
     if(!strcmp(e->prompt_command,"query-step")) {
@@ -761,8 +988,14 @@ static bool prompt_key(Editor *e,const char *key) {
     }
     if(!strcmp(key,"RET")) {
         if(search){editor_finish_search(e,false);editor_message(e,"Search finished; mark saved where search started");return true;}
-        char cmd[100],arg[CP_PROMPT_MAX];strcpy(cmd,e->prompt_command);strcpy(arg,e->input);prompt_clear(e);
-        if(!strcmp(cmd,"query-from")||!strcmp(cmd,"replace-from")){if(!*arg){editor_message(e,"Empty search string");return false;}strcpy(e->replace_from,arg);prompt(e,"Replace with: ",!strcmp(cmd,"query-from")?"query-to":"replace-to","");return true;}
+        char cmd[100],arg[CP_PROMPT_MAX];strcpy(cmd,e->prompt_command);
+        /* Python callbacks receive exactly what the user typed. Dired
+           resolves relative paths against the same directory as TAB. */
+        const char *base=!strcmp(cmd,"find-file") && *e->input?relative_base(e):"";
+        if(strlen(base)+strlen(e->input)>=sizeof arg){editor_message(e,"File name too long");return false;}
+        strcpy(arg,base);strcat(arg,e->input);prompt_clear(e);
+        if(!strncmp(cmd,"plugin-",7))return plugins_reply(e,arg);
+        if(!strcmp(cmd,"query-from")||!strcmp(cmd,"replace-from")){if(!*arg){editor_message(e,"Empty search string");return false;}strcpy(e->replace_from,arg);editor_prompt(e,"Replace with: ",!strcmp(cmd,"query-from")?"query-to":"replace-to","");return true;}
         if(!strcmp(cmd,"query-to")||!strcmp(cmd,"replace-to")){strcpy(e->replace_to,arg);query_next(e);if(!strcmp(cmd,"replace-to") && *e->prompt_command)return prompt_key(e,"!");return true;}
         return editor_command(e,cmd,arg,1,false);
     }
@@ -864,7 +1097,7 @@ static bool buffer_key(Editor *e,const char *key) {
 bool editor_external_yank(Editor *e,const char *s) {
     if(!utf8_valid(s,strlen(s)))return false;
     if(!*s)return true;
-    push_kill(e,xstrdup(s),false,false);
+    editor_copy(e,s);
     return editor_command(e,"yank",NULL,1,false);
 }
 

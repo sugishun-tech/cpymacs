@@ -1064,14 +1064,19 @@ api.bind_key("C-c r", "redefine-macro")
         s.request('save')
         self.assertEqual(target.read_bytes(), original + clipboard)
 
-    def test_invalid_utf8_binary_and_directory_rejected(self):
+    def test_invalid_utf8_and_binary_rejected_directory_uses_dired(self):
         s = self.session()
         for i, data in enumerate((b'\xff\xfea', b'a\x00b', b'\xc0\x80')):
             target = self.directory / str(i)
             target.write_bytes(data)
             s.request('open', path=str(target), expected=False)
-        s.request('open', path=str(self.directory), expected=False)
         self.assertEqual(s.text(), '')
+        s.request('open', path=str(self.directory))
+        self.assertEqual(s.pane['mode'], 'dired-mode')
+        self.assertTrue(s.pane['readonly'])
+        native = self.session('--no-python')
+        native.request('open', path=str(self.directory), expected=False)
+        self.assertEqual(native.text(), '')
 
     def test_symlink_save_keeps_link(self):
         target = self.directory / 'real.txt'

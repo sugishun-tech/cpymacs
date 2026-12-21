@@ -168,9 +168,24 @@ class EditorAPI:
     def save_file(self, path: str | Path | None = None, *, force: bool = False) -> None:
         _native.save_file(str(path) if path is not None else None, force)
 
-    def log(self, name: str, text: str) -> None:
+    def copy(self, text: str) -> None:
+        """Put nonempty text on the kill ring without editing any buffer."""
+        _native.copy(text)
+
+    def buffers(self) -> list[dict[str, Any]]:
+        """Return live buffer IDs, display names, visited paths and dirty flags."""
+        return _native.buffers()
+
+    def prompt(self, label: str, callback: Callable[[str], Any], initial: str = "",
+               *, kind: str = "text") -> None:
+        """Read one minibuffer response. RET calls callback(text), C-g discards it."""
+        if kind not in {"file", "directory", "text", "confirm"}:
+            raise ValueError("Unknown minibuffer kind")
+        _native.prompt(label, callback, initial, "plugin-" + kind)
+
+    def log(self, name: str, text: str, *, directory: str | Path | None = None) -> None:
         """Replace a diagnostic buffer; refuse collisions with editing buffers."""
-        _native.log(name, text)
+        _native.log(name, text, str(directory) if directory is not None else None)
 
     def load_plugin(self, module_name: str) -> None:
         """Import a trusted Python module and call its install(api) function."""

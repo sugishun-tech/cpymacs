@@ -6,13 +6,14 @@ Open the [offline manual](index.html) in a browser or start with the
 | Task | Read |
 |---|---|
 | Edit, search and paste in PuTTY | [Daily use and migration](usage.md), [commands](commands.html), [terminal colors](terminal-colors.html) |
+| Complete filenames, browse directories and manage files | [Dired](dired.md), [bundled plugins](plugins.html#bundled) |
 | Configure indentation, split windows and handle exit prompts | [Configuration and keys](configuration.md) |
 | Inspect invisible characters, save or restore a file | [Save checks and recovery](safety.md) |
 | Diagnose startup or terminal problems | [Troubleshooting](usage.md#troubleshooting), [compatibility limits](compatibility.html) |
 | Customize Python or port Emacs settings | [API](api.html), [plugins](plugins.html), [migration](migration.html) |
 | Understand or extend the editor | [Architecture](architecture.html), [client protocol](protocol.html) |
 | Build, test, install and publish a Debian package | [Distribution](distribution.md), [provenance and notices](provenance.md) |
-| Check TSV editing changes and earlier measurements | [0.2.12 changes](../CHANGELOG.md), [0.2.10 verification](verification-0.2.10.md) |
+| Check Dired and completion changes and earlier measurements | [0.2.13 changes](../CHANGELOG.md), [0.2.10 verification](verification-0.2.10.md) |
 
 ## Development
 
@@ -23,12 +24,12 @@ CPYMACS_MODE=fast ctest --test-dir build --output-on-failure -j 2
 CPYMACS_MODE=safety ctest --test-dir build --output-on-failure -j 2
 python3 tests/check_docs.py
 python3 tools/check_text_safety.py --staged --syntax
-(cd plugins/cpydiff && python3 -m unittest discover -s tests -v)
+(cd plugins/cpydiff && CPYMACS=../../build/cpymacs python3 -m unittest discover -s tests -v)
 ```
 
 The text check reads staged Git blobs. For an extracted source archive,
 verify the shipped files with `sha256sum -c MANIFEST.sha256` before building.
-The optional cpydiff plugin has its own README, tests, version and license in
+The bundled cpydiff plugin has its own README, tests, version and license in
 `plugins/cpydiff/` in the source tree.
 
 ## Earlier results

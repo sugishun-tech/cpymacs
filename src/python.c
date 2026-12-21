@@ -11,13 +11,47 @@ bool plugins_in_hook(void) { return in_hook; }
 static PyObject *error_result(const char *msg) {PyErr_SetString(PyExc_RuntimeError,msg);return NULL;}
 static PyObject *py_info(PyObject *self,PyObject *args) {
     (void)self;(void)args;Buffer *b=editor_buffer(active);
-    return Py_BuildValue("{s:i,s:s,s:s,s:s,s:K,s:K,s:K,s:K,s:K,s:O,s:O,s:i,s:i,s:O,s:O}",
+    return Py_BuildValue("{s:i,s:s,s:s,s:s,s:K,s:K,s:K,s:K,s:K,s:O,s:O,s:i,s:i,s:O,s:O,s:s,s:i}",
         "id",b->id,"name",b->name,"path",b->path?b->path:"","mode",b->mode,
         "point",(unsigned long long)b->point,"character_point",(unsigned long long)text_byte_to_char(&b->text,b->point),
         "mark",(unsigned long long)b->mark,"size",(unsigned long long)text_size(&b->text),"revision",(unsigned long long)b->revision,
         "mark_active",b->mark_active?Py_True:Py_False,"modified",b->state!=b->saved_state?Py_True:Py_False,
         "tab_width",b->tab_width,"indent_width",b->indent_width,"auto_indent",b->auto_indent?Py_True:Py_False,
-        "indent_tabs_mode",b->indent_tabs_mode?Py_True:Py_False);
+        "indent_tabs_mode",b->indent_tabs_mode?Py_True:Py_False,
+        "directory",b->directory?b->directory:"","window_count",active->pane_count);
+}
+static PyObject *py_buffers(PyObject *self,PyObject *args) {
+    (void)self;(void)args;
+    PyObject *list=PyList_New((Py_ssize_t)active->buffer_count);
+    if(!list)return NULL;
+    for(size_t i=0;i<active->buffer_count;i++){
+        Buffer *b=active->buffers[i];
+        PyObject *item=Py_BuildValue("{s:i,s:s,s:s,s:O}","id",b->id,"name",b->name,
+            "path",b->path?b->path:"","modified",b->state!=b->saved_state?Py_True:Py_False);
+        if(!item){Py_DECREF(list);return NULL;}
+        PyList_SET_ITEM(list,(Py_ssize_t)i,item);
+    }
+    return list;
+}
+static PyObject *py_copy(PyObject *self,PyObject *args) {
+    (void)self;const char *text;
+    if(!PyArg_ParseTuple(args,"s",&text))return NULL;
+    editor_copy(active,text);
+    Py_RETURN_NONE;
+}
+static PyObject *py_prompt(PyObject *self,PyObject *args) {
+    (void)self;const char *label,*initial,*kind;PyObject *callback;
+    if(!PyArg_ParseTuple(args,"sOss",&label,&callback,&initial,&kind))return NULL;
+    if(!PyCallable_Check(callback))return error_result("A prompt needs a callback");
+    if(strcmp(kind,"plugin-file") && strcmp(kind,"plugin-directory") &&
+       strcmp(kind,"plugin-text") && strcmp(kind,"plugin-confirm"))return error_result("Invalid prompt kind");
+    if(in_hook || active->close_mode || *active->prompt_command || active->python_prompt)
+        return error_result("Minibuffer is busy");
+    if(strlen(initial)>=sizeof active->input || strlen(label)>=sizeof active->prompt)
+        return error_result("Minibuffer input too long");
+    active->python_prompt=Py_NewRef(callback);
+    editor_prompt(active,label,kind,initial);
+    Py_RETURN_NONE;
 }
 static PyObject *py_text(PyObject *self,PyObject *args) {
     (void)self;Py_ssize_t start=0,end=-1;if(!PyArg_ParseTuple(args,"|nn",&start,&end))return NULL;
@@ -85,6 +119,7 @@ static PyObject *py_option(PyObject *self,PyObject *args) {
         else if(!strcmp(name,"indent_tabs_mode"))b->indent_tabs_mode=enabled!=0;
         else if(!strcmp(name,"line_numbers"))active->show_line_numbers=enabled!=0;
         else if(!strcmp(name,"highlight"))active->show_highlight=enabled!=0;
+        else if(b->directory && !enabled)return error_result("Directory listings are read-only");
         else b->readonly=enabled!=0;
     }
     else return error_result("Unknown option; inspect docs/api.html for supported names");
@@ -134,23 +169,32 @@ static PyObject *py_theme(PyObject *self,PyObject *args) {
     memcpy(active->colors,parsed,sizeof parsed);memcpy(active->theme,name,length);active->theme[length]=0;Py_DECREF(seq);Py_RETURN_NONE;
 }
 static PyObject *py_log(PyObject *self,PyObject *args) {
-    (void)self;const char *name,*s;Py_ssize_t n;if(!PyArg_ParseTuple(args,"ss#",&name,&s,&n))return NULL;
+    (void)self;const char *name,*s,*directory=NULL;Py_ssize_t n;
+    if(!PyArg_ParseTuple(args,"ss#|z",&name,&s,&n,&directory))return NULL;
+    if(directory && directory[0]!='/')return error_result("Listing directory must be absolute");
     if(!utf8_valid(s,(size_t)n))return error_result("Log must be UTF-8");Buffer *b=NULL;
     for(size_t i=0;i<active->buffer_count;i++)if(!strcmp(active->buffers[i]->name,name))b=active->buffers[i];
     if(in_hook && b==editor_buffer(active))return error_result("A hook cannot replace its active buffer with a diagnostic log");
     if(b && (!b->diagnostic || b->path || b->state!=b->saved_state))return error_result("Diagnostic log name is already used by an editing buffer");
     if(!b)b=editor_new_buffer(active,name);if(!b)return error_result(active->message);
     b->diagnostic=true;
+    free(b->directory);b->directory=directory?xstrdup(directory):NULL;
     /* Diagnostic buffers are not editing targets and do not invoke change hooks. */
     text_free(&b->text);text_init(&b->text,s,(size_t)n);b->point=0;b->mark=0;b->mark_active=b->has_mark=false;
     editor_clear_history(b);
     b->column_cache.valid=b->seek_cache.valid=false;
     b->goal_valid=false;
     for(int i=0;i<active->pane_count;i++)if(active->panes[i].buffer==b->id)
-        active->panes[i].point=active->panes[i].top=active->panes[i].left=0;
+    {
+        active->panes[i].point=0;
+        if(!directory)active->panes[i].top=active->panes[i].left=0;
+    }
     b->revision++;b->saved_state=b->state=++active->next_state;b->readonly=true;b->lex_valid=0;Py_RETURN_NONE;
 }
 static PyMethodDef methods[]={
+    {"copy",py_copy,METH_VARARGS,"Copy text to the kill ring."},
+    {"buffers",py_buffers,METH_NOARGS,"List open buffers."},
+    {"prompt",py_prompt,METH_VARARGS,"Read a minibuffer response asynchronously."},
     {"info",py_info,METH_NOARGS,"Return active buffer metadata."},
     {"get_text",py_text,METH_VARARGS,"Read a UTF-8 byte range as str."},
     {"replace",py_replace,METH_VARARGS,"Replace a UTF-8 byte range."},
@@ -172,6 +216,18 @@ static void report_exception(Editor *e,const char *context) {
     PyObject *s=value?PyObject_Str(value):NULL;const char *message=s?PyUnicode_AsUTF8(s):"Unknown Python error";
     editor_message(e,"%s: %s",context,message?message:"Python error");editor_diagnostic(e->message);
     Py_XDECREF(s);Py_XDECREF(type);Py_XDECREF(value);Py_XDECREF(tb);PyErr_Clear();
+}
+void plugins_cancel_prompt(Editor *e) {
+    PyObject *callback=e->python_prompt;e->python_prompt=NULL;
+    Py_XDECREF(callback);
+}
+bool plugins_reply(Editor *e,const char *input) {
+    /* Detach before invoking Python: a response can start a second prompt. */
+    PyObject *callback=e->python_prompt;e->python_prompt=NULL;
+    if(!callback){editor_message(e,"Minibuffer callback expired");return false;}
+    PyObject *result=PyObject_CallFunction(callback,"s",input);Py_DECREF(callback);
+    if(!result){report_exception(e,"Minibuffer");return false;}
+    Py_DECREF(result);return true;
 }
 bool plugins_load(Editor *e,const char *path) {
     if(!e->python_enabled)return false;FILE *f=fopen(path,"rb");if(!f){editor_message(e,"Cannot open configuration: %s",path);editor_diagnostic(e->message);return false;}
@@ -205,7 +261,9 @@ bool plugins_init(Editor *e,const char *python_dir,bool user_config) {
     if(PyDict_SetItemString(globals,"__builtins__",PyEval_GetBuiltins())<0)goto failed;
     /* Plugin stdout must never corrupt the backend's protocol stream. */
     PyRun_SimpleString("import sys\nsys.stdout = sys.stderr\n");
-    PyObject *result=PyRun_String("from cpymacs import api\neditor = api\nfrom cpymacs_plugins import modes\nmodes.install(api)\n",Py_file_input,globals,globals);
+    PyObject *result=PyRun_String("from cpymacs import api\neditor = api\n"
+                                 "from cpymacs_plugins import modes, install_bundled\n"
+                                 "install_bundled(api)\n",Py_file_input,globals,globals);
     if(!result)goto failed;Py_DECREF(result);
     if(user_config) {
         const char *xdg=getenv("XDG_CONFIG_HOME"),*home=getenv("HOME");char path[4096];
@@ -254,5 +312,5 @@ json_object *plugins_commands(Editor *e) {
     while(PyDict_Next((PyObject *)e->python_commands,&pos,&k,&v)){const char *s=PyUnicode_AsUTF8(k);if(s)json_object_array_add(a,json_object_new_string(s));}return a;
 }
 void plugins_shutdown(Editor *e) {
-    if(e->python_enabled){Py_XDECREF((PyObject *)e->python_commands);Py_XDECREF((PyObject *)e->python_hooks);Py_XDECREF((PyObject *)e->python_globals);Py_FinalizeEx();e->python_enabled=false;active=NULL;}
+    if(e->python_enabled){plugins_cancel_prompt(e);Py_XDECREF((PyObject *)e->python_commands);Py_XDECREF((PyObject *)e->python_hooks);Py_XDECREF((PyObject *)e->python_globals);Py_FinalizeEx();e->python_enabled=false;active=NULL;}
 }

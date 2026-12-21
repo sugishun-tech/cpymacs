@@ -34,7 +34,7 @@ typedef enum {
 } SelectionOrigin;
 typedef struct {
     int id;
-    char *path, *name;
+    char *path, *name, *directory; /* Non-file listing's default directory. */
     Text text;
     size_t point, mark, goal;
     bool has_mark, mark_active, goal_valid, readonly, crlf, cr_only, bom;
@@ -100,6 +100,13 @@ typedef struct Editor {
     int last_kind; /* 1=kill, 2=yank, 3=undo */
     char message[2048], last_command[100], key_prefix[100];
     char prompt[CP_PROMPT_MAX+256], prompt_command[100], input[CP_PROMPT_MAX];
+    char prompt_directory[CP_PROMPT_MAX];
+    /* Immutable basenames while *Completions* is visible. This temporary
+       display never splits a real window or changes the active buffer. */
+    json_object *completions;
+    size_t completion_index;
+    bool completion_focus, completion_pending;
+    uint64_t completion_generation;
     /* Resumable save/close query: IDs survive filename prompts; Emacs-style
        previews keep the save question active and restore the window layout. */
     int close_mode, close_origin_buffer, close_origin_pane;
@@ -130,7 +137,7 @@ typedef struct Editor {
     char theme[32];
     bool show_highlight;
     unsigned long colors[CP_COLOR_COUNT];
-    void *python_commands, *python_hooks, *python_globals;
+    void *python_commands, *python_hooks, *python_globals, *python_prompt;
     char *config_paths[32];
     int config_count;
     unsigned command_depth;
@@ -164,8 +171,10 @@ bool editor_command(Editor *e,const char *command,const char *arg,long count,boo
 /* Keys use canonical names for controls; literal text belongs to insert/paste. */
 bool editor_key_valid(const char *key,size_t length);
 bool editor_key(Editor *e,const char *key);
+size_t editor_completion_rows(int rows);
 void editor_finish_search(Editor *e,bool cancel);
 bool editor_insert(Editor *e,const char *s,size_t n);
+void editor_copy(Editor *e,const char *s);
 bool editor_external_yank(Editor *e,const char *s);
 void editor_bind(Editor *e,const char *key,const char *command,const char *mode);
 void editor_default_bindings(Editor *e);
@@ -193,6 +202,9 @@ json_object *editor_line_spans(Buffer *b,size_t row,const char *line,size_t n);
 /* Visible styles, with a line-relative byte offset and a display-cell width. */
 json_object *editor_visible_spans(Buffer *b,size_t row,size_t n,size_t first,size_t columns);
 
+void editor_prompt(Editor *e,const char *label,const char *cmd,const char *initial);
+bool plugins_reply(Editor *e,const char *input);
+void plugins_cancel_prompt(Editor *e);
 bool plugins_init(Editor *e,const char *python_dir,bool user_config);
 void plugins_shutdown(Editor *e);
 bool plugins_load(Editor *e,const char *path);

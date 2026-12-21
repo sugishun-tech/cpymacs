@@ -2,9 +2,15 @@
 
 ## Python setup
 
-cpymacs loads `$XDG_CONFIG_HOME/cpymacs/init.py`, falling back to
-`~/.config/cpymacs/init.py`. Only load trusted code. Use `-q` to skip the
-default file. Try a separate configuration with
+cpymacs loads the built-in language modes, Python formatter commands,
+[Dired](dired.md) and cpydiff before running your configuration. It reads
+`$XDG_CONFIG_HOME/cpymacs/init.py` or, if `XDG_CONFIG_HOME` is unset,
+`~/.config/cpymacs/init.py`. Your settings can override default bindings.
+Installation leaves this file alone.
+
+Only load trusted code. Use `-q` to skip the default user file and keep
+the bundled commands. Use `--no-python` to disable Python configuration
+and plugins. Try a separate configuration with
 `cpymacs -q --config /path/to/init.py file.py`.
 The configuration already has `api` in scope. An explicit
 `from cpymacs import api` works too.
@@ -37,6 +43,7 @@ Use the detected mode name for files selected automatically.
 
 | Common extensions | Detected mode |
 |---|---|
+| `.tsv` | `tsv-mode` |
 | `.py`, `.pyw`, `.pyi` | `python-mode` |
 | `.pyx`, `.pxd`, `.pxi` | `cython-mode` |
 | `.html`, `.htm`, `.jsx`, `.tsx`, `.vue`, `.svelte`, `.twig`, PHP templates | `web-mode` |
@@ -53,6 +60,13 @@ Use the detected mode name for files selected automatically.
 | `.sh`, `.bash` | `sh-mode` |
 | `.yaml`, `.yml` | `yaml-mode` |
 | Unrecognized | `fundamental-mode` |
+
+## Python and Cython formatting
+
+Use `C-c C-r` or `M-x python-format-buffer` to format the current buffer.
+The command runs `isort` followed by `autopep8`, skipping tools unavailable
+on `PATH`. Both tools are optional. Formatting runs only when requested.
+See [formatter dependencies](plugins.html#formatter) for flags and limits.
 
 ## Optional dotemacs profile
 
@@ -71,6 +85,10 @@ binding inserts one step regardless of a numeric argument. For a temporary chang
 to the current buffer only, use `api.set_option("indent_width", 2)`.
 
 ## Tab and Return
+
+In the `C-x C-f` minibuffer, Tab completes file and directory names.
+Return on a directory opens [Dired](dired.md). In a TSV buffer, Tab
+inserts a literal tab by default.
 
 In Python and Cython, Tab adjusts the leading whitespace even when point is
 inside the line. The first press chooses the likely structural level. Repeat

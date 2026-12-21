@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.13 - 2026-12-22
+
+- Add [Dired](docs/dired.md) in Python. Visit a directory from the command line, C-x d or C-x C-f. Jump to the current entry with C-x C-j. Browse, mark, copy, rename, link and flag entries for confirmed deletion.
+- Start Find File in the active file's directory or the current listing. Tab completes a common prefix and adds a slash to directory names. Browse ambiguous matches in *Completions* with Tab, M-v and Return.
+- Install and activate Dired and cpydiff in source builds, CMake installs and Debian packages before user configuration. Register the Python/Cython formatter commands by default. No init.py changes are required. The dotemacs profile remains optional.
+- Extend the Python API with minibuffer callbacks, listing directories, buffer enumeration and copying to the kill ring. Test both command and terminal input, filesystem changes and relocation.
+
 ## 0.2.12 - 2026-12-21
 
 - Open .tsv files in tsv-mode regardless of extension case. TAB inserts a literal tab by default, so consecutive tabs preserve empty fields.

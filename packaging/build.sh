@@ -45,9 +45,10 @@ revision=1
 doc=pkg/usr/share/doc/cpymacs
 cmp /src/LICENSE "$doc/LICENSE"
 cmp /src/docs/UNICODE-LICENSE.txt "$doc/docs/UNICODE-LICENSE.txt"
+cmp /src/plugins/cpydiff/LICENSE pkg/usr/share/cpymacs/python/cpydiff/LICENSE
 {
     cat /src/LICENSE
-    printf '\nOptional cpydiff plugin (distributed in source only)\n\n'
+    printf '\nBundled cpydiff plugin\n\n'
     cat /src/plugins/cpydiff/LICENSE
     printf '\n'
     cat /src/docs/UNICODE-LICENSE.txt

@@ -1,29 +1,18 @@
 # cpydiff 0.1.1
 
-An optional Ediff-style plugin for [cpymacs](https://github.com/sugishun-tech/cpymacs) on Linux. Tested with cpymacs 0.2.9 and 0.2.10. It uses the Python 3.10+ standard library in the editor process and has its own [MIT license](LICENSE).
+An Ediff-style plugin for [cpymacs](https://github.com/sugishun-tech/cpymacs) on Linux.
+It uses the Python 3.10+ standard library in the editor process and has its
+own [MIT license](LICENSE).
 
 ## Install
 
-Run these commands from `plugins/cpydiff/` in the source tree. The editor's CMake install leaves this plugin optional.
+Starting with cpymacs 0.2.13, both CMake and the Debian package install
+cpydiff. The editor loads it before user configuration, including under
+`-q`. Run `M-x ediff` directly. The `--no-python` flag disables all plugins.
 
-```sh
-config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/cpymacs"
-install -Dm644 cpydiff/__init__.py "$config_dir/cpydiff/__init__.py"
-install -Dm644 LICENSE "$config_dir/cpydiff/LICENSE"
-```
-
-Append the following [example](examples/init.py) once to `$config_dir/init.py` and restart cpymacs. Keep your existing settings. To upgrade from 0.1.0, repeat the file installation and restart with the existing configuration.
-
-```python
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-try:
-    api.load_plugin("cpydiff")
-finally:
-    sys.path.pop(0)
-```
+If you used the [old setup](examples/init.py), you can remove the cpydiff
+loading block from `init.py`. Loading it again leaves the existing commands
+and user overrides in place.
 
 ## Compare
 
