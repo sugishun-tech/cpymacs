@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.12 - 2026-12-21
+
+- Open .tsv files in tsv-mode regardless of extension case. TAB inserts a literal tab by default, so consecutive tabs preserve empty fields.
+
 ## 0.2.11 - 2026-12-19
 
 - Fix the CI transport test. Its launcher passed the backend-only option `-q` to `--connect`, so the frontend rejected its arguments before reaching the test server. Pass `-q` only when starting a local backend.

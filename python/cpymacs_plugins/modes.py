@@ -3,6 +3,7 @@ from . import python_mode, web_modes
 
 # Longest suffix wins. A template rule must precede generic PHP or HTML handling.
 SUFFIX_MODES = {
+    ".tsv": "tsv-mode",
     ".py": "python-mode", ".pyw": "python-mode", ".pyi": "python-mode",
     ".pyx": "cython-mode", ".pxd": "cython-mode", ".pxi": "cython-mode",
     ".php": "php-mode", ".phtml": "web-mode", ".tpl.php": "web-mode", ".blade.php": "web-mode",
@@ -40,7 +41,9 @@ def detect(api):
 def install(api):
     python_mode.install(api)
     web_modes.install(api)
+    api._configure_mode_defaults("tsv-mode", indent_tabs_mode=True)
     definitions = {
+        "tsv-mode": ("text", 0, ""),
         "fundamental-mode": ("text", 0, ""),
         "c-mode": ("c", 2, "auto break case char const continue default do double else enum extern float for goto if inline int long register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while _Atomic _Bool _Generic _Noreturn _Static_assert _Thread_local"),
         "json-mode": ("json", 2, "true false null"),

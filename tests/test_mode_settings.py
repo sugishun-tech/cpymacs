@@ -43,7 +43,7 @@ class ModeSettingsTests(unittest.TestCase):
                 api.run_command(mode)
                 assert api.get_option("indent_width") == 4, mode
                 assert api.get_option("tab_width") == 4, mode
-                assert api.get_option("indent_tabs_mode") is False, mode
+                assert api.get_option("indent_tabs_mode") is (mode == "tsv-mode"), mode
                 assert api.get_option("auto_indent") == (mode in {"python-mode", "python-ts-mode", "cython-mode"}), mode
         ''')
 
@@ -61,6 +61,15 @@ class ModeSettingsTests(unittest.TestCase):
             assert api.get_option("indent_width") == 2
             assert api.get_option("tab_width") == 8
         ''')
+
+    def test_tsv_tab_separators(self):
+        session = self.session()
+        for suffix, separator in (("tsv", "\t"), ("TSV", "\t"), ("txt", "    ")):
+            with self.subTest(suffix=suffix):
+                session.request("open", path=str(self.directory / f"data.{suffix}"))
+                session.set("ab", point=1)
+                session.keys("TAB", "TAB")
+                self.assertEqual(session.text(), "a" + separator * 2 + "b")
 
     def test_file_detection_and_normal_mode_use_registered_settings(self):
         session = self.session('''
