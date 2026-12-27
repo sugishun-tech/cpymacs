@@ -59,9 +59,50 @@ static bool geometry(const Editor *e,int rows,int cols,PaneRect *nodes) {
 int editor_window_rects(const Editor *e,int rows,int cols,PaneRect rects[CP_MAX_PANES]) {
     memset(rects,0,CP_MAX_PANES*sizeof(*rects));
     PaneRect nodes[CP_MAX_WINDOW_NODES];
-    if(!geometry(e,rows,cols,nodes)) {
-        rects[e->active_pane]=(PaneRect){.width=cols,.height=rows>0?rows-1:0,.visible=true};
+    /* Like a bottom side window, *Completions* spans the frame even
+       under a mixed split. Leave the editable tree and its weights alone. */
+    int body=e->completion.focused?e->completion.origin:e->active_pane;
+    if(rows<=2){
+        rects[e->active_pane]=(PaneRect){.width=cols,.height=rows>1?1:0,.visible=true};
         return 1;
+    }
+    int extra=0;
+    if(e->completions && rows>1){
+        int last=e->pane_count-1;
+        size_t needed=text_lines(&e->completion.buffer->text)+1;
+        int height=rows-1;
+        if(!e->completion.only){
+            /* Four rows per editing window. Account for the top row
+               occupied by Emacs's menu when capping long listings. */
+            int cap=rows>6?rows-6:1;
+            if((size_t)cap>needed)cap=(int)needed;
+            while(cap>1 && cols>=MIN_WIDTH){
+                if(geometry(e,rows-cap-1,cols,nodes)){
+                    int i=0;
+                    while(i<CP_MAX_WINDOW_NODES && (e->layout.nodes[i].pane<0 ||
+                          nodes[i].height>=4))i++;
+                    if(i==CP_MAX_WINDOW_NODES)break;
+                }
+                cap--;
+            }
+            bool cramped=last>1 && cap<7 && cap<(int)needed;
+            if(cramped)cap=(rows-1)/2;
+            if(cap<3 && rows>=5)cap=3;
+            height=cap;
+            if(cramped){
+                rects[body]=(PaneRect){.width=cols,.height=rows-height-1,.visible=true};
+                rects[last]=(PaneRect){.y=rows-height-1,.width=cols,.height=height,.visible=true};
+                return 2;
+            }
+        }
+        rows-=height;
+        rects[last]=(PaneRect){.y=rows-1,.width=cols,.height=height,.visible=true};
+        if(e->completion.only || rows<2)return 1;
+        extra=1;
+    }
+    if(!geometry(e,rows,cols,nodes)) {
+        rects[body]=(PaneRect){.width=cols,.height=rows>0?rows-1:0,.visible=true};
+        return 1+extra;
     }
     for(int i=0;i<CP_MAX_WINDOW_NODES;i++)if(e->layout.nodes[i].pane>=0)
         rects[e->layout.nodes[i].pane]=nodes[i];
@@ -103,7 +144,7 @@ static bool prepare(Editor *e,PaneRect *nodes) {
     return full;
 }
 int editor_split_window(Editor *e,bool right) {
-    if(e->pane_count>=CP_MAX_PANES){editor_message(e,"Window limit reached");return -1;}
+    if(e->pane_count>=CP_EDIT_PANES){editor_message(e,"Window limit reached");return -1;}
     PaneRect nodes[CP_MAX_WINDOW_NODES];
     if(!geometry(e,e->rows,e->cols,nodes)){editor_message(e,"Window too small to split");return -1;}
     int node=pane_node(&e->layout,e->active_pane);

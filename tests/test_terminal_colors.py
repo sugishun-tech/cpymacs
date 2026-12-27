@@ -481,6 +481,45 @@ class TerminalColourTests(unittest.TestCase):
         self.assertIn('colors.py',model.row_text(22))
         self.assertNotIn('No completions',model.row_text(22))
 
+    def test_completion_window_focus_cursor_and_restoration(self):
+        # Coordinates from GNU Emacs 30.1 -Q -nw, 80x24. The list is its
+        # own window. A live prompt must not steal either kind of cursor.
+        for name in ('qa','qb','qc','qd'):
+            (self.directory/name).touch()
+        s=self.session(('--no-python',),profile=False)
+
+        def check(keys,row,col=None):
+            s.keys(keys)
+            screen=TerminalModel().feed(bytes(s.output))
+            self.assertEqual(screen.row,row)
+            if col is not None:self.assertEqual(screen.col,col)
+            self.assertEqual([pos for pos,cell in screen.cells.items() if cell[2]==CURSOR_256],
+                             [(row,screen.col)])
+            self.assertIn('Find file:',screen.row_text(23))
+            return screen
+
+        screen=check(b'\x18\x06\t',23)
+        hint=' [Complete, but not unique]'
+        if screen.col+len(hint)<=80:
+            self.assertIn('colors.py',screen.row_text(22))
+            self.assertIn(hint,screen.row_text(23))
+        screen=check(b'q\t',23)
+        self.assertIn('colors.py',screen.row_text(15))
+        self.assertIn('Type M-RET',screen.row_text(16))
+        self.assertIn('*Completions*',screen.row_text(22))
+        check(b'\x18o',0,0)
+        check(b'\x18o',16,0)
+        check(b'\t',20,0)
+        check(b'\x1b[B',21,0)
+        check(b'\x1b[A\t',20,39)
+        check(b'\x1b[Z',20,0)
+        check(b'\x18o',23)
+        check(b'\x1b[5~',20,0)
+        screen=check(b'\x07',23)
+        self.assertIn('colors.py',screen.row_text(22))
+        self.assertNotIn('Type M-RET',screen.row_text(16))
+        self.assertTrue(screen.row_text(23).rstrip().endswith('/q'))
+
     def test_terminal_cursor_and_option_precedence(self):
         s=self.session(('--tui-colors','256','--tui-cursor=terminal'),
                        {'CPYMACS_TUI_COLORS':'mono','CPYMACS_TUI_CURSOR':'block'})

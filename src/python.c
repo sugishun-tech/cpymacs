@@ -118,6 +118,7 @@ static PyObject *py_option(PyObject *self,PyObject *args) {
         long n=PyLong_AsLong(value);if(PyErr_Occurred())return NULL;if(n<1 || n>64)return error_result("Option must be between 1 and 64");
         Buffer *b=editor_buffer(active);
         if(b->id!=buffer_id)return error_result("Active buffer changed while converting option value");
+        if(b->completion_list && !strcmp(name,"tab_width"))return error_result("Completion columns have a fixed width");
         if(!strcmp(name,"tab_width")){b->tab_width=(int)n;b->column_cache.valid=b->seek_cache.valid=false;}else b->indent_width=(int)n;
     }else if(!strcmp(name,"auto_indent") || !strcmp(name,"indent_tabs_mode") || !strcmp(name,"line_numbers") || !strcmp(name,"highlight") || !strcmp(name,"read_only")) {
         int enabled=PyObject_IsTrue(value);if(enabled<0)return NULL;
@@ -128,6 +129,7 @@ static PyObject *py_option(PyObject *self,PyObject *args) {
         else if(!strcmp(name,"indent_tabs_mode"))b->indent_tabs_mode=enabled!=0;
         else if(!strcmp(name,"line_numbers"))active->show_line_numbers=enabled!=0;
         else if(!strcmp(name,"highlight"))active->show_highlight=enabled!=0;
+        else if(b->completion_list && !enabled)return error_result("Completion lists are read-only");
         else if(b->directory && !enabled)return error_result("Directory listings are read-only");
         else b->readonly=enabled!=0;
     }
@@ -150,6 +152,7 @@ static PyObject *py_mode(PyObject *self,PyObject *args) {
     (void)self;const char *name,*syntax,*keywords="",*builtins="";int kind;
     if(!PyArg_ParseTuple(args,"ssi|ss",&name,&syntax,&kind,&keywords,&builtins))return NULL;
     if(kind<0 || kind>5 || strlen(name)>=80)return error_result("Invalid mode or syntax kind");Buffer *b=editor_buffer(active);
+    if(b->completion_list)return error_result("Cannot change the completion list mode");
     snprintf(b->mode,sizeof b->mode,"%s",name);free(b->syntax.name);free(b->syntax.keywords);free(b->syntax.builtins);
     b->syntax.name=xstrdup(syntax);b->syntax.keywords=xstrdup(keywords);b->syntax.builtins=xstrdup(builtins);b->syntax.kind=kind;b->lex_valid=0;editor_lex_destroy(b);Py_RETURN_NONE;
 }

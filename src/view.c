@@ -28,10 +28,9 @@ uint64_t editor_state_id(const Editor *e,int rows,int cols) {
     STRING(e->message);STRING(e->prompt);STRING(e->prompt_command);STRING(e->input);STRING(e->key_prefix);STRING(e->theme);
     if(*e->prompt_command)STRING(e->prompt_directory);
     HASH(e->completion_tab);HASH(e->completion_cx);HASH(e->completion_quote);HASH(e->history_index);
-    if(e->completions){
-        HASH(e->completion_generation);HASH(e->completion_index);
-        HASH(e->completion_focus);HASH(e->completion_preview);
-    }
+    HASH(e->completion.body);HASH(e->completion.focused);HASH(e->completion.only);
+    HASH(e->completion.saved_count);HASH(e->completion.origin);HASH(e->completion_generation);
+    if(e->completions){HASH(e->completion_from);HASH(e->completion_to);}
     HASH(e->search_buffer);HASH(e->search_has_match);HASH(e->search_match_start);HASH(e->search_match_end);
     HASH(e->search_revision);HASH(e->search_failed);HASH(e->search_backward);HASH(e->search_wrapped);STRING(e->search_good);
     HASH(e->replace_at);HASH(e->replace_count);STRING(e->replace_from);STRING(e->replace_to);
@@ -136,6 +135,11 @@ static json_object *visible_line(Editor *e,Buffer *b,size_t row,size_t left,int 
     /* Large-file and pathological-line guards bound interactive lexing work. */
     if(e->show_highlight && b->syntax.kind && text_size(&b->text)<=16u*1024u*1024u && end-line_start<=256u*1024u)
         lex=editor_visible_spans(b,row,end-line_start,at-line_start,(size_t)cols);
+    const CompletionRange *highlight=NULL;
+    if(b==e->completion.buffer){
+        size_t selected=editor_completion_at(b);
+        if(selected!=SIZE_MAX)highlight=&b->completion_list[selected];
+    }
     size_t span_count=lex?json_object_array_length(lex):0;
     size_t sel_a=b->mark<point?b->mark:point,sel_z=b->mark>point?b->mark:point;
     bool visible_base=false;size_t right=left+(size_t)cols;
@@ -162,6 +166,10 @@ static json_object *visible_line(Editor *e,Buffer *b,size_t row,size_t left,int 
                 if(a<=rel){style=json_object_get_int(json_object_array_get_idx(s,2));style_end=i+z-rel;}
                 else style_end=i+a-rel;
             }
+        }
+        if(highlight && at+i<highlight->end){
+            if(at+i>=highlight->start){style=CP_FACE_REGION;style_end=highlight->end-at;}
+            else style_end=highlight->start-at;
         }
         if(b->mark_active){
             if(at+i>=sel_a && at+i<sel_z){
@@ -214,21 +222,8 @@ json_object *editor_snapshot(Editor *e,int rows,int cols) {
     json_object *out=json_object_new_object(),*panes=json_object_new_array(),*colors=json_object_new_array();
     json_set_int(out,"protocol",1);json_set_int(out,"kill_generation",(int64_t)e->kill_generation);json_set_int(out,"rows",rows);json_set_int(out,"cols",cols);json_set_string(out,"message",e->message);
     json_set_string(out,"prompt",e->prompt);json_set_string(out,"input",e->input);json_set_int(out,"input_point",(int64_t)e->input_point);
-    if(e->completions) {
-        /* Send one page, even for directories with many thousands of names. */
-        size_t columns=editor_completion_columns(e);
-        size_t total=json_object_array_length(e->completions),limit=editor_completion_rows(rows)*columns;
-        json_set_int(out,"completion_columns",(int64_t)columns);
-        json_object_object_add(out,"completion_focus",json_object_new_boolean(e->completion_focus));
-        size_t first=e->completion_index/limit*limit;
-        json_object *page=json_object_new_array();
-        for(size_t i=first;i<total && i<first+limit;i++)
-            json_object_array_add(page,json_object_get(json_object_array_get_idx(e->completions,i)));
-        json_object_object_add(out,"completions",page);
-        json_set_int(out,"completion_start",(int64_t)first);
-        json_set_int(out,"completion_total",(int64_t)total);
-        json_set_int(out,"completion_index",(e->completion_focus || e->completion_preview)?(int64_t)(e->completion_index-first):-1);
-    }
+    json_object_object_add(out,"minibuffer_active",json_object_new_boolean(
+        *e->prompt_command && !e->completion.focused && !e->completion.body));
     bool isearch=!strncmp(e->prompt_command,"isearch-",8),replacing=!strcmp(e->prompt_command,"query-step");
     json_set_int(out,"prompt_face",isearch && e->search_failed?CP_FACE_ERROR:CP_FACE_PROMPT);
     json_set_int(out,"input_face",isearch && e->search_failed?CP_FACE_ERROR:CP_FACE_DEFAULT);
@@ -257,14 +252,15 @@ json_object *editor_snapshot(Editor *e,int rows,int cols) {
         size_t point=index==e->active_pane?b->point:p->point;if(point>text_size(&b->text))point=text_size(&b->text);
         int x=rects[index].x,y=rects[index].y,width=rects[index].width,height=rects[index].height;
         bool modeline_visible=height>1;
-        int gutter=e->show_line_numbers?8:0;if(gutter>width/2)gutter=0;
+        int gutter=e->show_line_numbers && !b->completion_list?8:0;if(gutter>width/2)gutter=0;
         int separator_width=x+width<cols?1:0;
         int textcols=width-gutter-separator_width,textrows=height-(modeline_visible?1:0);
         size_t row=text_line_of(&b->text,point),column=editor_column(b,point);
         /* Each pane owns a relocated point. An edit in another pane can move
            that point before its old top/left, including beyond a now-shorter
            document. Keep inactive panes usable after those edits as well. */
-        if(textrows>0){if(row<p->top)p->top=row;if(row-p->top>=(size_t)textrows)p->top=row-(size_t)textrows+1;}
+        if(b->completion_list && textrows>0)editor_completion_reveal(p,row,(size_t)textrows);
+        else if(textrows>0){if(row<p->top)p->top=row;if(row-p->top>=(size_t)textrows)p->top=row-(size_t)textrows+1;}
         if(textcols>0){if(column<p->left)p->left=column;if(column-p->left>=(size_t)textcols)p->left=column-(size_t)textcols+1;}
         json_object *pane=json_object_new_object(),*lines=json_object_new_array_ext(textrows);
         json_set_int(pane,"index",index);json_set_int(pane,"id",b->id);json_set_int(pane,"x",x);json_set_int(pane,"y",y);json_set_int(pane,"width",width);json_set_int(pane,"height",height);json_set_int(pane,"gutter",gutter);
@@ -305,5 +301,6 @@ json_object *editor_snapshot(Editor *e,int rows,int cols) {
         char mode[512];snprintf(mode,sizeof mode,"%s %s [%s] %.*s  %zu:%zu  %s  %s",b->readonly?"%%-":b->state!=b->saved_state?"**":"--",index==e->active_pane?">":" ",e->safety_mode?"SAFETY":"FAST",(int)name_len,b->name,row+1,column,b->mode,b->crlf?"CRLF":b->cr_only?"CR":"LF");json_set_string(pane,"modeline",mode);
         json_object_object_add(pane,"lines",lines);json_object_array_add(panes,pane);
     }
+    if(e->completions)editor_completion_snapshot(e,out);
     json_object_object_add(out,"panes",panes);json_set_int(out,"state_id",(int64_t)editor_state_id(e,rows,cols));return out;
 }

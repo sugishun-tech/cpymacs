@@ -59,6 +59,7 @@ class DiredTests(unittest.TestCase):
     def test_interactive_mixed_tab_and_jump(self):
         (self.root / "子 file").touch()
         s = self.start(self.second)
+        s.request("snapshot", rows=24, cols=80)
         s.keys("C-x", "d", "子", "TAB")
         self.assertEqual(s.state["input"], str(self.root / "子 "))
         s.keys("TAB")

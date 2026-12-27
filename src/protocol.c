@@ -98,6 +98,12 @@ json_object *editor_request(Editor *e,json_object *req) {
     /* Layout commands use the dimensions of this request, including commands
        without snapshots and the first input after a terminal resize. */
     e->rows=rows;e->cols=cols;
+    if((e->completions || e->completion.body || e->completion.saved_count) && (!strcmp(op,"open") || !strcmp(op,"save") ||
+       !strcmp(op,"replace") || !strcmp(op,"set_text") || !strcmp(op,"point")))
+        return failure("Finish or cancel the completion prompt first");
+    if((e->completion.focused || e->completion.body || e->completion.only) && !strcmp(op,"command") &&
+       strcmp(json_string(req,"name",""),"keyboard-quit") && strcmp(json_string(req,"name",""),"kill-emacs"))
+        return failure("Return to the minibuffer before running another command");
     /* A separate client must not change the target of an outstanding
        save/kill confirmation. Keep the prompt live for keys or C-g. */
     if((e->close_mode || e->python_prompt) && (!strcmp(op,"open") || !strcmp(op,"save") ||

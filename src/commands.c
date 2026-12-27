@@ -652,6 +652,7 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
     if(CMD("delete-window"))return editor_delete_window(e);
     if(CMD("display-line-numbers-mode")){e->show_line_numbers=!e->show_line_numbers;return true;}
     if(CMD("toggle-read-only")){
+        if(b->completion_list){editor_message(e,"Completion lists are read-only");return false;}
         if(b->directory){editor_message(e,"Directory listings are read-only");return false;}
         b->readonly=!b->readonly;return true;
     }
@@ -677,6 +678,37 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
     if(plugins_command(e,cmd,arg,count))return true;
     if(!*e->message)editor_message(e,"Unknown command: %s",cmd);return false;
 #undef CMD
+}
+/* While a prompt is suspended, allow buffer-local motion and editing.
+   Do not dispatch a second interactive command that could steal the
+   callback, replace the pane tree, or confirm a pending save. */
+bool editor_prompt_buffer_key(Editor *e,const char *key) {
+    static const char *const motions[]={
+        "backward-char","forward-char","backward-word","forward-word",
+        "previous-line","next-line","beginning-of-line","end-of-line",
+        "beginning-of-buffer","end-of-buffer","recenter-top-bottom",
+        "scroll-down-command","scroll-up-command",NULL
+    };
+    static const char *const edits[]={
+        "delete-char","backward-delete-char-untabify","newline","newline-and-indent",
+        "kill-line","yank","undo","undo-redo","indent-for-tab-command",NULL
+    };
+    bool editable=e->completion.body && !e->close_mode && !e->python_prompt && !editor_buffer(e)->readonly;
+    if(!strcmp(key,"C-g")){editor_message(e,"Quit");return true;}
+    for(size_t i=e->binding_heads[binding_bucket(key)];i;i=e->bindings[i-1].previous){
+        Binding *k=&e->bindings[i-1];
+        if(strcmp(key,k->key) || *k->mode)continue;
+        for(size_t j=0;motions[j];j++)if(!strcmp(k->command,motions[j]))
+            return dispatch(e,motions[j],NULL,1,false);
+        if(editable)for(size_t j=0;edits[j];j++)if(!strcmp(k->command,edits[j])){
+            e->group++;return dispatch(e,edits[j],NULL,1,false);
+        }
+        break;
+    }
+    if(editable && (strlen(key)==1 || (unsigned char)*key>=128)){
+        e->group++;return editor_insert(e,key,strlen(key));
+    }
+    editor_message(e,"%s is undefined",key);return true;
 }
 bool editor_command(Editor *e,const char *cmd,const char *arg,long count,bool explicit_count) {
     return command_with_prefix(e,cmd,arg,count,explicit_count?CP_NUMERIC_PREFIX:CP_NO_PREFIX);
@@ -717,11 +749,12 @@ bool editor_input_replace(Editor *e,size_t from,size_t to,const char *s,size_t n
     if(from>to || to>len || n>=sizeof e->input-(len-(to-from))){editor_message(e,"Minibuffer input too long");return false;}
     memmove(e->input+from+n,e->input+to,len-to+1);
     memcpy(e->input+from,s,n);e->input_point=from+n;
+    if(e->completions)editor_completion_edited(e);
     return true;
 }
 static bool input_insert(Editor *e,const char *s) {
     size_t at=e->input_point;
-    editor_clear_completions(e);
+    e->completion_tab=e->completion_cx=e->completion_quote=false;
     /* A second slash or ~/ replaces a prefilled directory. Do this at
        the edit boundary, so a literal pasted path is not rewritten inside. */
     if(at && editor_filename_prompt(e->prompt_command)) {
@@ -895,8 +928,8 @@ static bool prompt_key(Editor *e,const char *key) {
     else if(!strcmp(key,"C-e") || !strcmp(key,"<end>")){e->input_point=strlen(e->input);changed=false;}
     else if(!strcmp(key,"C-b")||!strcmp(key,"<left>")){e->input_point=str_prev(e->input,e->input_point);changed=false;}
     else if(!strcmp(key,"C-f")||!strcmp(key,"<right>")){e->input_point=str_next(e->input,e->input_point);changed=false;}
-    else if(!strcmp(key,"DEL")){size_t at=str_prev(e->input,e->input_point);memmove(e->input+at,e->input+e->input_point,strlen(e->input)-e->input_point+1);e->input_point=at;}
-    else if(!strcmp(key,"C-d")||!strcmp(key,"<delete>")){size_t z=str_next(e->input,e->input_point);memmove(e->input+e->input_point,e->input+z,strlen(e->input)-z+1);}
+    else if(!strcmp(key,"DEL"))editor_input_replace(e,str_prev(e->input,e->input_point),e->input_point,"",0);
+    else if(!strcmp(key,"C-d")||!strcmp(key,"<delete>"))editor_input_replace(e,e->input_point,str_next(e->input,e->input_point),"",0);
     else if(!strcmp(key,"C-k"))e->input[e->input_point]=0;
     else if(!strcmp(key,"C-y")){if(e->kill_count && !input_insert(e,e->kill_ring[0]))return false;}
     else if(key[0] && (strlen(key)==1 || (unsigned char)key[0]>=128)){if(!input_insert(e,key))return false;}
@@ -926,6 +959,7 @@ bool editor_key(Editor *e,const char *key) {
         if(e->macro_len==e->macro_cap){e->macro_cap=e->macro_cap?e->macro_cap*2:64;e->macro_keys=xrealloc(e->macro_keys,e->macro_cap*sizeof(char*));}e->macro_keys[e->macro_len++]=xstrdup(key);
     }
     if(*e->prompt_command)return prompt_key(e,key);
+    if(!*e->key_prefix && editor_buffer(e)->completion_list && editor_buried_completion_key(e,key))return true;
     return buffer_key(e,key);
 }
 static bool buffer_key(Editor *e,const char *key) {
@@ -1001,7 +1035,11 @@ bool editor_paste(Editor *e,const char *s) {
     size_t length=strlen(s);
     if(!utf8_valid(s,length)){editor_message(e,"Paste requires UTF-8 text without NUL bytes");return false;}
     if(!length)return true;
-    if(*e->prompt_command) {
+    if(e->completion.focused){editor_message(e,"Buffer is read-only");return false;}
+    if(e->completion.body && (e->close_mode || e->python_prompt)){
+        editor_message(e,"Finish the pending prompt before editing");return false;
+    }
+    if(*e->prompt_command && !e->completion.body) {
         e->message[0]=0;
         if(editor_close_blocks_paste(e) || strstr(e->prompt_command,"confirm") || !strcmp(e->prompt_command,"query-step")){
             editor_message(e,"Answer confirmation prompts with individual keys");return false;

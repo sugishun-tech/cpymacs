@@ -54,7 +54,9 @@ Buffer *editor_other_buffer(Editor *e,const Buffer *skip) {
         Buffer *candidate=e->buffers[i];if(candidate==skip)continue;
         bool shown=false;
         for(int j=0;j<e->pane_count;j++)if(e->panes[j].buffer==candidate->id){shown=true;break;}
-        if(!best || (visible && !shown) || (visible==shown && candidate->last_selected>best->last_selected)) {
+        if(best && !best->completion_list && candidate->completion_list)continue;
+        if(!best || (best->completion_list && !candidate->completion_list) ||
+           (visible && !shown) || (visible==shown && candidate->last_selected>best->last_selected)) {
             best=candidate;visible=shown;
         }
     }
@@ -106,7 +108,7 @@ static void free_buffer(Buffer *b) {
     text_free(&b->text);free(b->path);free(b->name);free(b->directory);
     free(b->syntax.name);free(b->syntax.keywords);free(b->syntax.builtins);free(b->lex_states);
     editor_clear_history(b);
-    free(b->history);free(b);
+    free(b->completion_list);free(b->history);free(b);
 }
 void editor_drop_buffer(Editor *e,Buffer *b) {
     if(plugins_in_hook()){editor_message(e,"Cannot close buffers from an editor hook");return;}
@@ -143,6 +145,10 @@ void editor_relocate_panes(Editor *e,Buffer *b,size_t at,size_t removed,size_t a
        later window switch inside a newly inserted UTF-8 code point. */
     for(int i=0;i<e->pane_count;i++)if(e->panes[i].buffer==b->id)
         e->panes[i].point=relocate(e->panes[i].point,at,removed,added,true);
+    for(int i=0;i<e->completion.saved_count;i++){
+        Pane *saved=&e->completion.original[i];
+        if(saved->buffer==b->id)saved->point=relocate(saved->point,at,removed,added,true);
+    }
     /* Save hooks may edit while the original layout is parked behind a
        confirmation or diff preview. Its points remain text markers too. */
     if(e->close_mode)for(int i=0;i<e->close_origin_count;i++)
@@ -611,6 +617,7 @@ bool editor_save(Editor *e,const char *path,bool force) {
     if(plugins_in_hook()){editor_message(e,"Cannot recursively save from an editor hook");return false;}
     Buffer *b=editor_buffer(e);bool safety=e->safety_mode;
     if(b->directory){editor_message(e,"Cannot save a directory listing");return false;}
+    if(b->completion_list){editor_message(e,"Completion lists are read-only");return false;}
     if(b->readonly && !force) { editor_message(e,"Buffer is read-only"); return false; }
     if(!path || !*path) path=b->path;
     if(!path || !*path) { editor_message(e,"Buffer has no file name; use C-x C-w"); return false; }

@@ -6,17 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-#include <wchar.h>
 
-/* A completion list is a transient view owned by this prompt. Never replace a
-   pane or create a file buffer just to browse candidates. */
-void editor_clear_completions(Editor *e) {
-    if(e->completions)json_object_put(e->completions);
-    e->completions=NULL;
-    e->completion_index=e->completion_width=0;
-    e->completion_focus=e->completion_preview=e->completion_tab=false;
-    e->completion_cx=e->completion_quote=false;
-}
 static size_t component_start(const Editor *e) {
     size_t at=e->input_point;
     while(at && e->input[at-1]!='/')at--;
@@ -191,7 +181,7 @@ static json_object *file_candidates(Editor *e,bool allow_expansion) {
     }
     closedir(dir);
     if(!json_object_array_length(names)){
-        editor_message(e,"No completions");json_object_put(names);return NULL;
+        editor_message(e,allow_expansion?"No match":"No completions");json_object_put(names);return NULL;
     }
     json_object_array_sort(names,compare_candidates);
     return names;
@@ -201,30 +191,12 @@ fail:
 /* Keep the replacement range stable across M-down previews. In particular,
    previewing a directory must not move the next replacement inside it. */
 static bool use_candidate(Editor *e,const char *name) {
-    size_t n=strlen(name);
+    size_t n=strlen(name),from=e->completion_from;
     if(e->input[e->completion_to]=='/' && n && name[n-1]=='/')n--;
     if(!editor_input_replace(e,e->completion_from,e->completion_to,name,n))return false;
-    e->completion_to=e->input_point;
+    e->completion_from=from;e->completion_to=e->input_point;
     return true;
 }
-static size_t display_width(const char *s) {
-    size_t n=strlen(s),width=0;
-    for(size_t i=0;i<n;){
-        size_t bytes;uint32_t c=utf8_decode(s+i,n-i,&bytes);i+=bytes;
-        int w=wcwidth((wchar_t)c);
-        width+=w>=0?(size_t)w:(c<32 || c==127?2:1);
-    }
-    return width;
-}
-static void show_list(Editor *e,json_object *names) {
-    size_t count=json_object_array_length(names);
-    for(size_t i=0;i<count;i++){
-        size_t width=display_width(candidate(names,i));
-        if(width>e->completion_width)e->completion_width=width;
-    }
-    e->completions=names;e->completion_generation++;
-}
-
 /* Commands retain the quick modeline hint. Repeating TAB, requesting help
    or using M-v opens the same selectable grid as the filename prompt. */
 static void complete_names(Editor *e,bool list_only) {
@@ -266,7 +238,7 @@ static void complete_names(Editor *e,bool list_only) {
     }
     e->completion_from=0;e->completion_to=len;
     json_object_array_sort(matches,compare_candidates);
-    show_list(e,matches);
+    editor_show_completions(e,matches);
 }
 static void complete_file(Editor *e,bool list_only) {
     bool repeated=e->completion_tab;
@@ -310,19 +282,8 @@ static void complete_file(Editor *e,bool list_only) {
             if(!repeated){json_object_put(names);return;}
         }
     }
-    show_list(e,names);
+    editor_show_completions(e,names);
 }
-size_t editor_completion_rows(int rows) {
-    return rows<4?1:(size_t)(rows-2)/2;
-}
-size_t editor_completion_columns(const Editor *e) {
-    size_t count=json_object_array_length(e->completions);
-    size_t fit=(size_t)e->cols/(e->completion_width+3);
-    /* Prefer at least two rows, even for a short list. */
-    if(fit>count/2)fit=count/2;
-    return fit?fit:1;
-}
-
 void editor_remember_file(Editor *e) {
     const char *base=editor_relative_base(e);
     if(!*e->input || strlen(base)+strlen(e->input)>=CP_PROMPT_MAX)return;
@@ -346,16 +307,48 @@ static void recall_file(Editor *e,bool older) {
     }else{
         strcpy(e->input,e->history_draft);e->input_point=e->history_point;
     }
+    if(e->completions)editor_completion_edited(e);
 }
-/* Return false to continue normal minibuffer editing or submit the completed
-   file through the same callback as a typed name. */
+
+/* Track replacement boundaries at edit time. Pure motion such as C-a
+   must not retarget an existing preview to the first path component. */
+void editor_completion_edited(Editor *e) {
+    bool file=editor_filename_prompt(e->prompt_command);
+    e->completion_from=file?component_start(e):0;
+    e->completion_to=file?component_end(e):strlen(e->input);
+}
+
+static bool insert_choice(Editor *e) {
+    size_t i=editor_completion_at(e->completion.buffer);
+    if(i==SIZE_MAX){editor_message(e,"No completion here");return false;}
+    return use_candidate(e,candidate(e->completions,i));
+}
+
+static void window_key(Editor *e,const char *key) {
+    CompletionWindow *w=&e->completion;
+    int last=e->pane_count-1;
+    if(!strcmp(key,"o")){
+        PaneRect rects[CP_MAX_PANES];
+        editor_window_rects(e,e->rows,e->cols,rects);
+        int next=w->focused || w->body?e->active_pane+1:0;
+        while(next<=last && !rects[next].visible)next++;
+        editor_completion_select(e,next>last?-1:next);
+    }else if(strlen(key)==1 && *key>='0' && *key<='3'){
+        editor_completion_arrange(e,*key);
+    }else if(strcmp(key,"C-g"))editor_message(e,"C-x %s is undefined",key);
+}
+
+/* Return false for ordinary minibuffer editing and for a completed file
+   handed to the original callback. Directory selection resumes input. */
 bool editor_completion_key(Editor *e,const char **key,bool file) {
     const char *k=*key;
-    bool tab=!strcmp(k,"TAB"),enter=!strcmp(k,"RET") || !strcmp(k,"C-j");
+    CompletionWindow *w=&e->completion;
+    bool backward=!strcmp(k,"<backtab>"),tab=backward || !strcmp(k,"TAB");
+    bool enter=!strcmp(k,"RET") || !strcmp(k,"C-j"),accept=!strcmp(k,"M-RET");
     bool focus=!strcmp(k,"M-v") || !strcmp(k,"<prior>");
-    bool next=!strcmp(k,"M-<down>"),prev=!strcmp(k,"M-<up>");
+    bool preview=!strcmp(k,"M-<down>") || !strcmp(k,"M-<up>");
     if(e->completion_quote){
-        editor_clear_completions(e);
+        e->completion_quote=false;
         if(!strcmp(k,"C-g"))return false;
         if(tab)k="\t";
         else if(enter)k="\n";
@@ -365,80 +358,79 @@ bool editor_completion_key(Editor *e,const char **key,bool file) {
         editor_input_replace(e,e->input_point,e->input_point,k,strlen(k));return true;
     }
     if(e->completion_cx){
-        e->completion_cx=false;
-        if(!strcmp(k,"o")){
-            e->completion_focus=!e->completion_focus;
-            e->completion_preview=false;return true;
-        }
-        if(!strcmp(k,"1") || !strcmp(k,"0")){editor_clear_completions(e);return true;}
-        if(!strcmp(k,"C-g"))return true;
-        editor_message(e,"Use C-x o to switch or C-x 1 to dismiss completions");return true;
+        e->completion_cx=false;window_key(e,k);return true;
     }
-    if(!strcmp(k,"C-q")){
-        editor_clear_completions(e);e->completion_quote=true;editor_message(e,"Quoted insert");return true;
+    if(!strcmp(k,"C-x")){
+        e->completion_tab=false;e->completion_cx=true;editor_message(e,"C-x-");return true;
     }
-    if(!strcmp(k,"M-RET") && !e->completion_focus && !e->completion_preview){
-        editor_message(e,"No completion here");return true;
+    if(w->body){
+        editor_prompt_buffer_key(e,k);return true;
     }
-    if(!e->completions && (focus || next || prev)){
+    if(!tab)e->completion_tab=false;
+    if(!e->completions && (focus || preview || accept)){
         if(file)complete_file(e,true);else complete_names(e,true);
         if(!e->completions)return true;
     }
     if(e->completions){
-        if(!strcmp(k,"C-x")){
-            e->completion_cx=true;editor_message(e,"C-x-");return true;
+        Buffer *b=w->buffer;
+        Pane *p=&e->panes[e->pane_count-1];
+        if(focus && !w->focused){
+            if(!b->point)b->point=b->completion_list[0].start;
+            p->point=b->point;editor_completion_select(e,e->pane_count-1);return true;
         }
-        size_t count=json_object_array_length(e->completions);
-        size_t columns=editor_completion_columns(e),page=editor_completion_rows(e->rows)*columns;
-        size_t i=e->completion_index;
-        if(focus && !e->completion_focus){e->completion_focus=true;return true;}
-        if(next || prev){
-            if(e->completion_preview || e->completion_focus)i=next?(i+1)%count:(i+count-1)%count;
-            else if(prev)i=(i/page*page+count-1)%count;
-            if(!e->completion_focus && !use_candidate(e,candidate(e->completions,i)))return true;
-            e->completion_index=i;e->completion_preview=!e->completion_focus;return true;
+        if(preview){
+            editor_completion_move(b,k);p->point=b->point;
+            insert_choice(e);return true;
         }
-        if((enter && e->completion_focus) || !strcmp(k,"M-RET")){
-            const char *name=candidate(e->completions,i);
+        if((enter && w->focused) || accept){
+            if(!insert_choice(e))return true;
+            const char *name=candidate(e->completions,editor_completion_at(b));
             bool directory=file && name[strlen(name)-1]=='/';
-            if(!use_candidate(e,name))return true;
             editor_clear_completions(e);
             if(directory)return true;
             *key="RET";return false;
         }
-        if(e->completion_focus){
+        if(w->focused){
             if(!strcmp(k,"q") || !strcmp(k,"z") || !strcmp(k,"C-g")){
-                editor_clear_completions(e);return true;
+                editor_clear_completions(e);
+                if(*k=='z'){
+                    editor_drop_buffer(e,b);editor_completion_select(e,e->active_pane);
+                }
+            }else if(focus || !strcmp(k,"C-v") || !strcmp(k,"<next>") || !strcmp(k," ") || !strcmp(k,"DEL")){
+                editor_completion_scroll(e,focus || !strcmp(k,"DEL"),false);
+            }else if(!editor_completion_move(b,k)){
+                editor_prompt_buffer_key(e,k);
+                if(!strcmp(k,"M->")){
+                    PaneRect rects[CP_MAX_PANES];
+                    editor_window_rects(e,e->rows,e->cols,rects);
+                    int rows=rects[e->active_pane].height-1;
+                    size_t lines=text_lines(&b->text);
+                    if(rows>2 && lines>p->top+(size_t)rows)p->top=lines-(size_t)rows+2;
+                }
             }
-            if(tab || !strcmp(k,"n") || !strcmp(k,"<right>") || !strcmp(k,"C-f"))i=(i+1)%count;
-            else if(!strcmp(k,"<backtab>") || !strcmp(k,"p") || !strcmp(k,"<left>") || !strcmp(k,"C-b"))i=(i+count-1)%count;
-            else if(!strcmp(k,"C-n") || !strcmp(k,"<down>"))i=i+columns<count?i+columns:count-1;
-            else if(!strcmp(k,"C-p") || !strcmp(k,"<up>"))i=i>=columns?i-columns:0;
-            else if(!strcmp(k,"M-<") || !strcmp(k,"<home>"))i=0;
-            else if(!strcmp(k,"M->") || !strcmp(k,"<end>"))i=count-1;
-            else if(!strcmp(k,"C-v") || !strcmp(k,"<next>"))i=i+page<count?i+page:count-1;
-            else if(focus)i=i>=page?i-page:0;
-            else{editor_clear_completions(e);return false;}
-            e->completion_index=i;return true;
+            return true;
         }
-        if((tab && e->completion_tab && !e->completion_preview) || !strcmp(k,"C-v") || !strcmp(k,"<next>")){
-            size_t start=i/page*page;
-            e->completion_index=start+page<count?start+page:0;
-            e->completion_preview=false;return true;
+        if(tab && e->completion_tab){
+            editor_completion_scroll(e,backward,true);return true;
         }
-        if(!strcmp(k,"<backtab>")){
-            e->completion_focus=true;e->completion_index=(i+count-1)%count;return true;
+        if(!strcmp(k,"C-M-v") || !strcmp(k,"M-C-v") || !strcmp(k,"C-M-S-v")){
+            editor_completion_scroll(e,!strcmp(k,"C-M-S-v"),false);return true;
         }
-        editor_clear_completions(e);
+        if(!strcmp(k,"C-v")){editor_message(e,"End of buffer");return true;}
     }
+    if(enter || !strcmp(k,"C-g"))editor_clear_completions(e);
     if(tab || !strcmp(k,"?")){
         if(file)complete_file(e,!tab);else complete_names(e,!tab);
         return true;
     }
-    e->completion_tab=false;
+    if(!strcmp(k,"C-q")){
+        e->completion_quote=true;editor_message(e,"Quoted insert");return true;
+    }
+    if(!strcmp(k,"M-<")){e->input_point=0;return true;}
+    if(!strcmp(k,"M->")){e->input_point=strlen(e->input);return true;}
     if(!file)return false;
     if(!strcmp(k,"M-p") || !strcmp(k,"<up>")){recall_file(e,true);return true;}
-    if(!strcmp(k,"M-n") || !strcmp(k,"<down>")){recall_file(e,false);return true;}
+    if(!strcmp(k,"M-n") || !strcmp(k,"<down>") || !strcmp(k,"<next>")){recall_file(e,false);return true;}
     if(enter)*key="RET";
     return false;
 }

@@ -17,7 +17,7 @@ cmake --install build --prefix "$HOME/.local"
 ## First keys
 
 `C-` means Ctrl and `M-` means Alt. Use `C-x C-f` to open, `TAB` to complete,
-`C-x C-s` to save, `C-g` to cancel and `C-x C-c` to exit.
+`M-v` to enter the candidate list, `RET` to choose, `C-x C-s` to save, `C-g` to cancel and `C-x C-c` to exit.
 
 - `C-x d RET` opens [Dired](docs/dired.md). Use `RET` to visit, `^` to go up and `q` to return.
 - `M-x ediff RET` [compares two files](docs/usage.md#compare-files). Both plugins load by default.

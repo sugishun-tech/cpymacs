@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.15 - 2026-12-27
+
+- Show `*Completions*` as a read-only buffer in a bottom window. Keep the minibuffer live while moving between editing windows and the list. Revisit a dismissed list with `C-x b`.
+- Match the horizontal grid, help lines, paging and separate cursor positions observed in GNU Emacs 30.1 in a terminal. Preserve the list when editing the input. Restore the initiating pane before accepting a file, a directory or a plugin reply.
+- Test split layouts, narrow terminals, literal filenames, repeated completion, cancelled saves, Dired and cpydiff prompts. Add an [optional live comparison](docs/README.md#development).
+
 ## 0.2.14 - 2026-12-27
 
 - Match more GNU Emacs 30.1 terminal completion sequences. Repeating TAB after completing a directory or an exact prefix can now show alternatives immediately. Add a horizontal list, M-v, Alt+arrow previews, path history, word editing and partial completion. Keep the current window layout and the rest of the path intact.

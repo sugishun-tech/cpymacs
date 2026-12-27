@@ -175,7 +175,8 @@ one. `C-x 1` keeps only the selected pane. Buffers and unsaved edits survive
 window deletion. Focus after deletion can differ from Emacs's recent-use order.
 
 Vertical separators belong to the UI. Paging and `C-l` use the pane's text
-height. At most eight panes fit, each normally at least 12 columns by three rows.
+height. Up to eight editing panes fit, each normally at least 12 columns by three rows.
+The [completion window](usage.md#the-completions-window) has a separate slot.
 An impossible split leaves the layout intact. Shrinking the terminal can show
 only the selected pane until the layout fits again. One terminal row shows the
 minibuffer alone and two rows add one text row. The renderer uses the upper-left

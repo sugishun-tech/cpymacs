@@ -27,18 +27,54 @@ common prefix, that second `TAB` already shows the list.
 | `C-q ?` | Insert a literal question mark. |
 | `RET`, `C-g` | Submit the input or cancel the prompt. |
 
-The temporary `*Completions*` list uses horizontal rows. With focus still
-in the minibuffer, repeat `TAB` to page through the list. With focus in
-the list, `TAB` / Shift+Tab and `n` / `p` move by candidate, `C-n` / `C-p`
-move by row, and `M-<` / `M->` jump to the ends. Use `C-x o` to switch
-between list and prompt. `q` or `C-g` in the list returns to the prompt.
-A second `C-g` cancels. The editor keeps existing window splits intact.
+### The completions window
 
-Press `RET` on a file in the list to submit it. Selecting a directory
-leaves the prompt open with a trailing `/`. Continue completing inside it,
-or press `RET` again to browse it in [Dired](dired.md). Run `C-x d` to list
-a directory, a single file or a pattern like `*.py`. Use `C-x C-j` to jump
-to the current file in its parent directory.
+Try this in a directory containing `apple`, `apricot`, `archive/` and
+`azalea/`. At `Find file:`, type `a TAB`. The four matches appear in a
+read-only `*Completions*` buffer below the editing windows. The cursor
+stays in the minibuffer. Further typing keeps the current list visible.
+Press `TAB` to complete the edited input or `?` to refresh the list.
+
+- `M-v n RET` opens `apricot`. `M-v` jumps to the first candidate on a new
+  list or resumes at the saved position.
+- `C-x o` visits each editing window in display order, then the completion
+  window, then the minibuffer. Starting with one editing window, press
+  `C-x o C-x o` to land on the help text. Press `TAB` for the first match.
+- With the minibuffer selected, consecutive `TAB` commands page forward
+  through a long list. Shift+Tab pages backward. The pages overlap by two
+  lines on normal-sized terminals and wrap around.
+- `M-Down` and `M-Up` replace the current input with successive matches.
+  `M-RET` accepts the candidate at point. Plain `RET` in the minibuffer
+  submits the actual input.
+
+| In the completion window | Action |
+|---|---|
+| `n`, `TAB`, Right / `p`, Shift+Tab, Left | Next / previous candidate, wrapping at the ends |
+| Down / Up | Move within a column, skipping missing cells |
+| `C-f`, `C-b`, `C-n`, `C-p` | Move by character or text line, including the help text |
+| `M-<`, `M->`, `C-v`, `M-v` | Go to the beginning or end of the buffer, or page forward or back |
+| `RET`, `M-RET` | Choose the candidate under the cursor |
+| `q`, `C-g` | Close the window and return to the input. Another `C-g` cancels the prompt. |
+| `z` | Kill the list buffer and return to the editing area with the prompt still pending |
+| `C-x 0`, `C-x 1` | Close the list window or temporarily expand it to fill the editing area |
+
+Choosing `archive/` in the list leaves the prompt open with the trailing
+slash. Continue completing inside it, or press `RET` again to browse it in
+[Dired](dired.md). `C-x d` accepts a directory, a single file or a pattern
+like `*.py`. `C-x C-j` jumps to the current file in its parent directory.
+
+After dismissal, `C-x b *Completions* RET` revisits the buffer and its
+saved position. Browse with `n` and `p` and return with `q`. There is no
+live recipient for a choice once the prompt ends. If a user file already
+has the same name, cpymacs gives the generated buffer a numbered suffix.
+
+The completion window spans existing splits. A very short terminal may
+temporarily show just one editing window above the list. The minibuffer
+scrolls horizontally on one row. Long lines in the list use horizontal
+scrolling as in other cpymacs buffers. Refresh with `?` to recalculate the
+columns at a new width. While a prompt is suspended, editing windows
+support motion and basic editing. Pending plugin and save queries restrict
+editing. The list window itself cannot be subdivided.
 
 Literal prefixes have priority. If none match, try `f-b` for `foo-bar`,
 `p_n` for `project_name`, `m.c` for `main.c` or `*.txt`. A missing parent

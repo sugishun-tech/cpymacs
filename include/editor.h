@@ -7,8 +7,9 @@
 
 #define CP_MAX_BUFFERS 256
 #define CP_KILL_RING 60
-#define CP_MAX_PANES 8
-#define CP_MAX_WINDOW_NODES (2 * CP_MAX_PANES - 1)
+#define CP_EDIT_PANES 8
+#define CP_MAX_PANES (CP_EDIT_PANES + 1) /* reserve one bottom window */
+#define CP_MAX_WINDOW_NODES (2 * CP_EDIT_PANES - 1)
 #define CP_PROMPT_MAX 4096
 
 typedef struct {
@@ -33,6 +34,9 @@ typedef enum {
     CP_SELECTION_MOUSE = 1
 } SelectionOrigin;
 typedef struct {
+    size_t start, end; /* UTF-8 byte interval in the rendered buffer */
+} CompletionRange;
+typedef struct {
     int id;
     uint64_t last_selected;
     char *path, *name, *directory; /* Non-file listing's default directory. */
@@ -40,6 +44,8 @@ typedef struct {
     size_t point, mark, goal;
     bool has_mark, mark_active, goal_valid, readonly, crlf, cr_only, bom;
     bool diagnostic;
+    CompletionRange *completion_list;
+    size_t completion_count, completion_columns;
     SelectionOrigin selection_origin;
     uint64_t revision, state, saved_state;
     Edit *history;
@@ -86,6 +92,15 @@ typedef struct {
     size_t previous; /* one-based index in the same first-key bucket */
 } Binding;
 typedef enum { CP_NO_PREFIX, CP_NUMERIC_PREFIX, CP_UNIVERSAL_PREFIX } CommandPrefix;
+typedef struct {
+    Buffer *buffer;
+    int origin;
+    bool body, focused, only;
+    int saved_count, saved_origin;
+    WindowLayout saved_layout;
+    Pane original[CP_EDIT_PANES];
+} CompletionWindow;
+enum { CP_COMPLETION_HEADER = 4 };
 typedef struct Editor {
     Buffer *buffers[CP_MAX_BUFFERS];
     size_t buffer_count;
@@ -105,11 +120,12 @@ typedef struct Editor {
     char message[2048], last_command[100], key_prefix[100];
     char prompt[CP_PROMPT_MAX+256], prompt_command[100], input[CP_PROMPT_MAX];
     char prompt_directory[CP_PROMPT_MAX];
-    /* Immutable basenames while *Completions* is visible. This temporary
-       display never splits a real window or changes the active buffer. */
+    /* Candidates retain their literal names even if the display escapes
+       control characters. The side window follows the ordinary pane tree. */
     json_object *completions;
-    size_t completion_index, completion_width, completion_from, completion_to;
-    bool completion_focus, completion_preview, completion_tab, completion_cx, completion_quote;
+    CompletionWindow completion;
+    size_t completion_from, completion_to;
+    bool completion_tab, completion_cx, completion_quote;
     /* File history stays local to the live session. Index 0 is the draft. */
     char *file_history[64];
     size_t history_count, history_index;
@@ -183,8 +199,17 @@ bool editor_command(Editor *e,const char *command,const char *arg,long count,boo
 /* Keys use canonical names for controls; literal text belongs to insert/paste. */
 bool editor_key_valid(const char *key,size_t length);
 bool editor_key(Editor *e,const char *key);
-size_t editor_completion_rows(int rows);
-size_t editor_completion_columns(const Editor *e);
+void editor_show_completions(Editor *e,json_object *names);
+void editor_completion_arrange(Editor *e,char key);
+void editor_completion_select(Editor *e,int pane);
+void editor_completion_edited(Editor *e);
+void editor_completion_reveal(Pane *p,size_t row,size_t rows);
+void editor_completion_scroll(Editor *e,bool backward,bool wrap);
+bool editor_completion_move(Buffer *b,const char *key);
+bool editor_buried_completion_key(Editor *e,const char *key);
+void editor_completion_snapshot(Editor *e,json_object *out);
+size_t editor_completion_at(const Buffer *b);
+bool editor_prompt_buffer_key(Editor *e,const char *key);
 void editor_clear_completions(Editor *e);
 bool editor_completion_key(Editor *e,const char **key,bool file);
 void editor_remember_file(Editor *e);
