@@ -711,10 +711,18 @@ api.bind_key("C-c r", "redefine-macro")
     def test_long_prompt_and_input_limit_preserve_utf8(self):
         s = self.session('--no-python')
         name = 'x' * 4094 + '日本'
+        # The old editable default was truncated to the shorter buffer's exact
+        # name. RET must kill the original target, even with a clipped label.
+        s.command('switch-to-buffer', 'x' * 4094)
+        first = s.pane['id']
         s.command('switch-to-buffer', name)
         s.command('kill-buffer')
-        self.assertEqual(s.state['input'], 'x' * 4094)
-        s.keys('C-g', 'M-x')
+        self.assertEqual(s.state['input'], '')
+        self.assertIn('...', s.state['prompt'])
+        s.keys('RET')
+        self.assertEqual(s.pane['id'], first)
+        s.command('kill-buffer', name, expected=False)
+        s.keys('M-x')
         s.request('insert', text='x' * 4095)
         s.keys('y', expected=False)
         self.assertEqual(s.state['input'], 'x' * 4095)

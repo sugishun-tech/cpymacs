@@ -1,14 +1,16 @@
 """Local, keyboard-driven directory editing for cpymacs."""
 from __future__ import annotations
 
+from copy import copy
 from functools import partial
+import json
 import os
 from pathlib import Path
 import re
 import stat
 
 from . import operations
-from .listing import Listing, display
+from .listing import Listing, NameFilter, display
 
 
 def _default(api) -> Path:
@@ -61,26 +63,34 @@ class Dired:
         self.views: dict[int, Listing] = {}
         self.previews: dict[int, str] = {}
 
-    def visit(self, path, *, focus=None, other=False):
+    def visit(self, path, *, focus=None, other=False, stay=False, scope=None):
         api = self.api
         root = path.resolve(strict=True)
         origin = api.buffer["id"]
         live = {b["id"]: b["name"] for b in api.buffers()}
         self.views = {i: v for i, v in self.views.items() if i in live}
-        view = next((v for v in self.views.values() if v.directory == root), None)
+        view = next((v for v in self.views.values() if v.directory == root and v.scope == scope), None)
         if view is None:
-            base = f"*Dired: {display(str(root))}*"
+            suffix = scope.label() if scope else ""
+            base = f"*Dired: {display(str(root))}{suffix}*"
             name = base
-            suffix = 2
+            number = 2
             while name in live.values():
-                name = f"{base}<{suffix}>"
-                suffix += 1
-            view = Listing(root, name)
-        row = 2 if len(view.entries) != 2 else 1
+                name = f"{base}<{number}>"
+                number += 1
+            view = Listing(root, name, scope)
+        else:
+            # Don't change the live model until the new listing is visible.
+            # A failed split must leave its old rows and identities intact.
+            view = copy(view)
+            view.history = []
+        row = 2
         if api.buffer["name"] == view.name:
             row = view.index(api.point)
             if focus is None and row >= 0:
                 focus = view.entries[row].name
+        elif focus is None:
+            focus = view.focus
         view.read()
 
         def show(split):
@@ -88,49 +98,85 @@ class Dired:
             current = api.buffer["id"]
             if origin != current:
                 view.previous, view.close_window = origin, split
+            elif split:
+                view.close_window = True
             self.views[current] = view
             api.status(f"{len(view.entries) - 2} entries   (Type ? for help)")
 
         if other:
-            _other(api, show)
+            _other(api, show, stay=stay)
         else:
             show(False)
+
+    def up(self, view, *, other):
+        if view.scope:
+            row = view.index(self.api.point)
+            focus = view.entries[row].name if row >= 2 else None
+            return self.visit(view.directory, focus=focus, other=other)
+        return self.visit(view.directory.parent, focus=view.directory.name, other=other)
 
     def start(self, command, api):
         root = _default(api)
         other = command.endswith("-other-window")
         if command.startswith("dired-jump"):
-            path = _path(root, api.argument) if api.argument else (api.path or root)
-            if api.path is None and not api.buffer["directory"] and not api.argument:
+            def jump(value):
+                path = _path(root, value)
+                self.visit(path.parent, focus=path.name, other=other)
+            if api.argument:
+                return jump(api.argument)
+            if api.argument_explicit:
+                return _ask(api, "Jump to Dired file: ", jump, _initial(root), "file")
+            if api.buffer["mode"] == "dired-mode" and api.buffer["id"] in self.views:
+                return self.up(self.views[api.buffer["id"]], other=other)
+            if not api.path:
                 return self.visit(root, other=other)
-            return self.visit(path.parent, focus=path.name, other=other)
+            return jump(str(api.path))
 
         def accept(value):
             path = _path(root, value)
             if command == "find-file-other-window":
-                _other(api, lambda split: api.open_file(path))
-            else:
+                if path.is_dir():
+                    return self.visit(path, other=True)
+                # Path removes trailing slashes. Preserve the request for a
+                # directory so a typo cannot create a new regular file buffer.
+                _other(api, lambda split: api.open_file(_initial(path) if value.endswith("/") else path))
+            elif path.is_dir():
                 self.visit(path, other=other)
+            else:
+                if value.endswith("/") or path.name in {"", ".."}:
+                    raise ValueError("Not a directory")
+                # Resolve only the parent. A symlink (even a broken one)
+                # is itself a valid selection, and '*' can be a literal name.
+                try:
+                    path.lstat()
+                    wildcard = False
+                except FileNotFoundError:
+                    if not any(c in path.name for c in "*?["):
+                        raise
+                    wildcard = True
+                self.visit(path.parent, scope=NameFilter(path.name, wildcard), other=other)
 
         if api.argument is not None:
             return accept(api.argument)
-        label = "Find file other window: " if command == "find-file-other-window" else "Dired (directory): "
-        _ask(api, label, accept, _initial(root), "file" if command.startswith("find") else "directory")
+        if command == "find-file-other-window":
+            label = "Find file other window: "
+        else:
+            label = "Dired other window (directory): " if other else "Dired (directory): "
+        _ask(api, label, accept, _initial(root), "file")
 
     def quit(self, view):
         api = self.api
         if view.close_window and api.buffer["window_count"] > 1:
+            view.close_window = False
             return api.run_command("delete-window")
         buffers = {b["id"]: b["name"] for b in api.buffers()}
         name = buffers.get(view.previous)
-        if not name:
-            name = next((n for n in buffers.values() if n != view.name), "*scratch*")
+        if not name or name == view.name:
+            name = ""
         api.run_command("switch-to-buffer", name)
 
     def preview(self, view, path):
         api = self.api
-        if path.is_dir():
-            return self.visit(path)
         resolved = path.resolve(strict=True)
         live = api.buffers()
         existing = next((b for b in live if b["path"] == str(resolved)), None)
@@ -180,21 +226,20 @@ class Dired:
         api = self.api
         row = v.index(info["point"])
         count = api.argument_count
+        prefix = api.argument_explicit
         here = v.entries[row] if row >= 0 else None
         if command == "quit-window":
             return self.quit(v)
         if command == "dired-summary":
             return api.status("n/p move  RET open  ^ up  m/u mark  d/x delete  C copy  R rename  + mkdir  g refresh  q quit")
         if command == "dired-up-directory":
-            return self.visit(v.directory.parent, focus=v.directory.name)
+            return self.up(v, other=prefix)
         if command in {"dired-next-line", "dired-previous-line"}:
             return v.move(api, row + (count if command == "dired-next-line" else -count))
-        if command in {"dired-next-marked-file", "dired-prev-marked-file"}:
-            step = 1 if command == "dired-next-marked-file" else -1
-            for i in range(row + step, len(v.entries) if step > 0 else -1, step):
-                if v.entries[i].name in v.marks:
-                    return v.move(api, i)
-            return api.status("No more marked files")
+        if command in {"dired-next-marked-file", "dired-prev-marked-file",
+                       "dired-next-dirline", "dired-prev-dirline"}:
+            delta = -count if command.startswith("dired-prev-") else count
+            return v.seek(api, row, delta, marked=command.endswith("-marked-file"))
         if command in {"dired-revert", "dired-sort-toggle-or-edit", "dired-hide-details-mode"}:
             if command == "dired-hide-details-mode":
                 v.hide_details = not v.hide_details
@@ -215,29 +260,49 @@ class Dired:
         if command == "dired-undo":
             return v.undo(api)
         if command in MARKS:
-            mark = MARKS[command]
-            if info["mark_active"]:
-                start, end = sorted((info["mark"], info["point"]))
-                first, last = v.index(start), v.index(max(start, end - 1))
-                indices = range(max(first, 2), last + 1)
-                target = row
+            if info["mark_active"] and info["mark"] != info["point"]:
+                entries, target = _region(v, info), row
             else:
                 if command == "dired-unmark-backward":
                     count = -count
                 target = row + count
-                first, last = sorted((row, target))
-                indices = range(max(2, first), min(len(v.entries), last))
-            return v.mark(api, ((v.entries[i], mark) for i in indices), target)
+                entries = _nearby(v, row, count)
+            return v.mark(api, ((entry, MARKS[command]) for entry in entries), target)
+        if command == "dired-number-of-marked-files":
+            marked = [entry for entry in v.entries if v.marks.get(entry.name) == "*"]
+            if not marked:
+                return api.status("No marked files")
+            size = sum(e.stamp[3] for e in marked)
+            return api.status(f"{len(marked)} marked file{'s' if len(marked) != 1 else ''} ({size} bytes)")
+        if command == "dired-unmark-all-files":
+            def remove(marker):
+                if len(marker) > 1:
+                    raise ValueError("Enter a single mark or RET")
+                v.mark(api, ((e, None) for e in v.entries
+                             if not marker or v.marks.get(e.name) == marker), row)
+            return _ask(api, "Remove marks (RET means all): ", remove)
+        if command == "dired-unmark-all-marks":
+            return v.mark(api, ((e, None) for e in v.entries), row)
+        if command == "dired-toggle-marks":
+            return v.mark(api, ((e, None if v.marks.get(e.name) == "*" else "*")
+                                for e in _region(v, info) if v.marks.get(e.name) in (None, "*")), row)
         if command in FILTERS:
-            selector = FILTERS[command]
-            return v.mark(api, ((e, selector(e, v.marks.get(e.name))) for e in v.entries), row)
-        if command == "dired-mark-files-regexp":
+            predicate, marker = FILTERS[command]
+            if prefix and command != "dired-mark-all-files":
+                marker = None
+            return v.mark(api, ((e, marker) for e in _region(v, info) if predicate(e)), row)
+        if command in {"dired-mark-files-regexp", "dired-flag-files-regexp"}:
+            deleting = command == "dired-flag-files-regexp"
+            marker = None if prefix else ("D" if deleting else "*")
             def mark(pattern):
+                if not pattern:
+                    raise ValueError("Empty regexp")
                 matches = re.compile(pattern).search
-                v.mark(api, ((e, "*") for e in v.entries if matches(e.name)), row)
+                v.mark(api, ((e, marker) for e in _region(v, info) if matches(e.name)), row)
             if api.argument is not None:
                 return mark(api.argument)
-            return _ask(api, "Mark files (regexp): ", mark)
+            verb = "Unmark" if prefix else ("Flag for deletion" if deleting else "Mark")
+            return _ask(api, f"{verb} files (regexp): ", mark)
         if command == "dired-create-directory":
             def create(answer):
                 path = _path(v.directory, answer)
@@ -251,31 +316,47 @@ class Dired:
             path = v.directory / here.name
             if here.ordinary:
                 self.check([here], v)
-            if command == "dired-view-file":
+            alternate = command == "dired-find-alternate-file"
+            if path.is_dir():
+                other = command in {"dired-find-file-other-window", "dired-display-file"}
+                self.visit(path, focus=v.directory.name if here.name == ".." else None,
+                           other=other, stay=command == "dired-display-file")
+            elif command == "dired-view-file":
                 return self.preview(v, path)
-            if command in {"dired-find-file-other-window", "dired-display-file"}:
-                def visit(split):
-                    api.open_file(path)
-                    if split and api.buffer["id"] in self.views:
-                        self.views[api.buffer["id"]].close_window = True
-                return _other(api, visit, stay=command == "dired-display-file")
-            api.open_file(path)
-            if command == "dired-find-alternate-file" and api.buffer["id"] != info["id"]:
+            elif command in {"dired-find-file-other-window", "dired-display-file"}:
+                return _other(api, lambda split: api.open_file(path), stay=command == "dired-display-file")
+            else:
+                api.open_file(path)
+            if alternate and api.buffer["id"] != info["id"]:
+                replacement = self.views.get(api.buffer["id"])
+                if replacement:
+                    if v.previous != api.buffer["id"]:
+                        replacement.previous = v.previous
+                    replacement.close_window = v.close_window
                 api.run_command("kill-buffer", v.name)
+                self.views.pop(info["id"], None)
             return
+        full_names = command == "dired-copy-filename-as-kill" and (count == 0 or api.argument_universal)
         if command == "dired-do-flagged-delete":
             selected = [item for item in v.entries if v.marks.get(item.name) == "D"]
             if not selected:
                 return api.status("No deletions requested")
+        elif prefix and not full_names:
+            # A numeric prefix overrides '*' marks. A plain C-u selects only point.
+            selected = _nearby(v, row, 1 if api.argument_universal else count)
         else:
             selected = [item for item in v.entries if v.marks.get(item.name) == "*"]
-            if not selected:
-                if not here or not here.ordinary:
-                    return api.status("No operable file on this line")
+            if not selected and command != "dired-do-kill-lines" and here and here.ordinary:
                 selected = [here]
+        if not selected:
+            return api.status("No operable file on this line" if command != "dired-do-kill-lines"
+                              else "No marked files")
+        if command == "dired-do-kill-lines":
+            return v.hide(api, selected, row)
+        if command == "dired-do-redisplay":
+            v.read({e.name for e in selected})
+            return v.render(api, row, here.name if here else None)
         if command == "dired-diff":
-            import json
-
             def compare(answer=None):
                 paths = self.check(selected, v)
                 if answer is not None:
@@ -288,7 +369,10 @@ class Dired:
                 return self.read_path("Diff with: ", v, compare)
             return compare()
         if command == "dired-copy-filename-as-kill":
-            names = " ".join(str(v.directory / e.name) if count != 1 else e.name for e in selected)
+            values = [str(v.directory / e.name) if full_names else e.name for e in selected]
+            names = values[0] if len(values) == 1 else " ".join(
+                json.dumps(value, ensure_ascii=False) if re.search(r"""[\s"'\\]""", value) else value
+                for value in values)
             api.copy(names)
             return api.status(display(names))
         self.action(v, row, command, selected)
@@ -321,7 +405,7 @@ class Dired:
         if target and target.parent.resolve() == view.directory:
             focus = target.name
         if marks:
-            view.marks.update(marks)
+            view.marks.update((e.name, marks[e.name]) for e in view.entries if e.name in marks)
         view.render(self.api, row, focus)
 
     def action(self, v, row, command, selected):
@@ -329,6 +413,10 @@ class Dired:
         single = len(selected) == 1
         what = display(selected[0].name) if single else f"[{len(selected)} files]"
         if command in {"dired-do-delete", "dired-do-flagged-delete"}:
+            if not single:
+                example = ", ".join(display(e.name) for e in selected[:3])
+                what += " " + example[:48] + ("…" if len(example) > 48 or len(selected) > 3 else "")
+
             def confirm(answer, recursive=False):
                 if answer != "yes":
                     return api.status("Deletion cancelled")
@@ -356,11 +444,9 @@ class Dired:
             paths = self.check(selected, v, destructive=move)
             marks, focus = {}, None
             try:
-                if verb in ("Hardlink", "Symlink"):
-                    if not single:
-                        raise ValueError("Link one file at a time")
-                    focus = target / paths[0].name if target.is_dir() else target
-                    operations.link(paths[0], target, symbolic=verb == "Symlink")
+                if verb in ("Hardlink", "Symlink", "Relative symlink"):
+                    focus = operations.links(paths, target, symbolic=verb != "Hardlink",
+                                             relative=verb == "Relative symlink")[0]
                 else:
                     destinations = operations.transfer(paths, target, move=move)
                     focus = destinations[0]
@@ -377,21 +463,34 @@ class Dired:
         self.read_path(f"{verb} {what} to: ", v, transfer, directory=not single)
 
 
+def _nearby(view, row, count):
+    start, end = sorted((row, row + count))
+    return view.entries[max(2, start):max(2, end)]
+
+
+def _region(view, info):
+    if not info["mark_active"] or info["mark"] == info["point"]:
+        return view.entries
+    start, end = sorted((info["mark"], info["point"]))
+    return view.entries[max(2, view.index(start)):view.index(end - 1) + 1]
+
+
 MARKS = {"dired-mark": "*", "dired-unmark": None, "dired-unmark-backward": None,
          "dired-flag-file-deletion": "D"}
 FILTERS = {
-    "dired-unmark-all-marks": lambda e, old: None,
-    "dired-toggle-marks": lambda e, old: None if old == "*" else old or "*",
-    "dired-mark-directories": lambda e, old: "*" if stat.S_ISDIR(e.mode) else old,
-    "dired-mark-symlinks": lambda e, old: "*" if stat.S_ISLNK(e.mode) else old,
-    "dired-mark-executables": lambda e, old: "*" if stat.S_ISREG(e.mode) and e.mode & 0o111 else old,
-    "dired-mark-all-files": lambda e, old: "*",
-    "dired-flag-backup-files": lambda e, old: "D" if e.name.endswith("~") else old,
+    "dired-mark-directories": (lambda e: stat.S_ISDIR(e.mode), "*"),
+    "dired-mark-symlinks": (lambda e: stat.S_ISLNK(e.mode), "*"),
+    "dired-mark-executables": (lambda e: stat.S_ISREG(e.mode) and e.mode & 0o111, "*"),
+    "dired-mark-all-files": (lambda e: True, "*"),
+    "dired-flag-backup-files": (lambda e: not stat.S_ISDIR(e.mode) and e.name.endswith("~"), "D"),
+    "dired-flag-auto-save-files": (lambda e: not stat.S_ISDIR(e.mode) and
+                                  len(e.name) > 2 and e.name.startswith("#") and e.name.endswith("#"), "D"),
 }
 OPEN = {"dired-find-file", "dired-find-file-other-window", "dired-display-file",
         "dired-find-alternate-file", "dired-view-file"}
 TRANSFERS = {"dired-do-copy": "Copy", "dired-do-rename": "Rename",
-             "dired-do-hardlink": "Hardlink", "dired-do-symlink": "Symlink"}
+             "dired-do-hardlink": "Hardlink", "dired-do-symlink": "Symlink",
+             "dired-do-relsymlink": "Relative symlink"}
 GLOBAL = {
     "dired": ("C-x d",), "dired-other-window": ("C-x 4 d",),
     "dired-jump": ("C-x C-j",), "dired-jump-other-window": ("C-x 4 C-j",),
@@ -400,8 +499,9 @@ GLOBAL = {
 LOCAL = {
     "dired-next-line": ("n", " ", "C-n", "<down>"),
     "dired-previous-line": ("p", "C-p", "<up>"),
-    "dired-next-marked-file": ("M-}",), "dired-prev-marked-file": ("M-{",),
-    "dired-find-file": ("RET", "f"), "dired-find-file-other-window": ("o",),
+    "dired-next-marked-file": ("M-}", "* C-n"), "dired-prev-marked-file": ("M-{", "* C-p"),
+    "dired-next-dirline": (">",), "dired-prev-dirline": ("<",),
+    "dired-find-file": ("RET", "f", "e"), "dired-find-file-other-window": ("o",),
     "dired-view-file": ("v",), "dired-copy-filename-as-kill": ("w",), "dired-diff": ("=",),
     "dired-display-file": ("C-o",), "dired-find-alternate-file": ("a",),
     "dired-up-directory": ("^",), "dired-goto-file": ("j",),
@@ -409,14 +509,17 @@ LOCAL = {
     "dired-hide-details-mode": ("(",), "dired-summary": ("?",),
     "quit-window": ("q",), "dired-undo": ("C-/", "C-_", "C-x u"),
     "dired-mark": ("m", "* m"), "dired-unmark": ("u", "* u"),
-    "dired-unmark-backward": ("DEL",), "dired-unmark-all-marks": ("U", "* !"),
+    "dired-do-kill-lines": ("k",), "dired-do-redisplay": ("l",),
+    "dired-unmark-all-files": ("M-DEL", "* ?"), "dired-number-of-marked-files": ("* N",),
+    "dired-unmark-backward": ("DEL", "* DEL"), "dired-unmark-all-marks": ("U", "* !"),
     "dired-toggle-marks": ("t", "* t"), "dired-mark-files-regexp": ("% m", "* %"),
     "dired-mark-directories": ("* /",), "dired-mark-symlinks": ("* @",),
     "dired-mark-executables": ("* *",), "dired-mark-all-files": ("* s",),
+    "dired-flag-files-regexp": ("% d",), "dired-flag-auto-save-files": ("#",),
     "dired-flag-file-deletion": ("d",), "dired-flag-backup-files": ("~",),
     "dired-do-flagged-delete": ("x",), "dired-do-delete": ("D",),
     "dired-do-copy": ("C",), "dired-do-rename": ("R",), "dired-create-directory": ("+",),
-    "dired-do-hardlink": ("H",), "dired-do-symlink": ("S",),
+    "dired-do-hardlink": ("H",), "dired-do-symlink": ("S",), "dired-do-relsymlink": ("Y",),
 }
 
 

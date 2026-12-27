@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.18)
-project(cpymacs VERSION 0.2.13 LANGUAGES C)
+project(cpymacs VERSION 0.2.14 LANGUAGES C)
 include(GNUInstallDirs)
 include(CTest)
 option(CPYMACS_SANITIZERS "Enable address and undefined-behavior sanitizers" OFF)
@@ -27,7 +27,7 @@ target_include_directories(cpymacs_text PUBLIC include)
 add_library(cpymacs_transport STATIC src/transport.c)
 target_include_directories(cpymacs_transport PUBLIC include)
 target_link_libraries(cpymacs_transport PUBLIC PkgConfig::JSONC)
-add_library(cpymacs_core STATIC src/buffer.c src/commands.c src/indent.c src/close.c src/syntax.c src/python.c src/view.c src/window.c src/protocol.c src/safety.c src/recovery.c)
+add_library(cpymacs_core STATIC src/buffer.c src/commands.c src/completion.c src/indent.c src/close.c src/syntax.c src/python.c src/view.c src/window.c src/protocol.c src/safety.c src/recovery.c)
 target_include_directories(cpymacs_core PUBLIC include)
 target_compile_definitions(cpymacs_core PRIVATE CPYMACS_INTERPRETER="${Python3_EXECUTABLE}")
 target_link_libraries(cpymacs_core PUBLIC cpymacs_text cpymacs_transport PRIVATE Python3::Python OpenSSL::Crypto)
@@ -131,6 +131,11 @@ if(BUILD_TESTING)
   add_test(NAME dired COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_dired.py $<TARGET_FILE:cpymacs>)
   add_test(NAME dired_operations COMMAND ${Python3_EXECUTABLE} -m unittest discover -s ${CMAKE_CURRENT_SOURCE_DIR}/plugins/dired/tests -p test_operations.py)
   add_test(NAME file_completion COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_file_completion.py $<TARGET_FILE:cpymacs>)
+  add_test(NAME cpydiff
+    COMMAND ${CMAKE_COMMAND} -E env "CPYMACS=$<TARGET_FILE:cpymacs>"
+      ${Python3_EXECUTABLE} -m unittest discover -s tests -v
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/plugins/cpydiff)
+  set_tests_properties(cpydiff PROPERTIES TIMEOUT 120)
   add_test(NAME documentation COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_docs.py)
   # Integration fixtures intentionally close many dirty scratch buffers.
   # Recovery-specific tests override this with their own private directory.

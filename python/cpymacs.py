@@ -14,6 +14,16 @@ class EditorAPI:
     argument_count: int = 1
     argument: str | None = None
 
+    @property
+    def argument_explicit(self) -> bool:
+        """True for a supplied prefix, including M-1 and bare C-u."""
+        return _native.argument_explicit()
+
+    @property
+    def argument_universal(self) -> bool:
+        """True for one or more bare C-u keys with no numeric argument."""
+        return _native.argument_universal()
+
     def __init__(self) -> None:
         self._mode_options: dict[str, dict[str, Any]] = {}
         self._mode_defaults: dict[str, dict[str, Any]] = {}
@@ -125,8 +135,11 @@ class EditorAPI:
     def add_command(self, name: str, callback: Callable[[EditorAPI], Any]) -> None:
         _native.register(name, callback)
 
-    def run_command(self, name: str, argument: str | None = None, count: int = 1) -> None:
-        _native.command(name, argument, count)
+    def run_command(self, name: str, argument: str | None = None, count: int | None = None) -> None:
+        if count is None:
+            _native.command(name, argument)
+        else:
+            _native.command(name, argument, count)
 
     def bind_key(self, sequence: str, command: str, *, mode: str | None = None) -> None:
         """Bind canonical tokens, for example 'C-c C-r', 'M-x', or '<f5>'."""
@@ -173,19 +186,20 @@ class EditorAPI:
         _native.copy(text)
 
     def buffers(self) -> list[dict[str, Any]]:
-        """Return live buffer IDs, display names, visited paths and dirty flags."""
+        """Return IDs, display names, visited paths, dirty flags, modes and revisions."""
         return _native.buffers()
 
     def prompt(self, label: str, callback: Callable[[str], Any], initial: str = "",
                *, kind: str = "text") -> None:
         """Read one minibuffer response. RET calls callback(text), C-g discards it."""
-        if kind not in {"file", "directory", "text", "confirm"}:
+        if kind not in {"file", "directory", "buffer", "text", "confirm"}:
             raise ValueError("Unknown minibuffer kind")
         _native.prompt(label, callback, initial, "plugin-" + kind)
 
-    def log(self, name: str, text: str, *, directory: str | Path | None = None) -> None:
-        """Replace a diagnostic buffer; refuse collisions with editing buffers."""
-        _native.log(name, text, str(directory) if directory is not None else None)
+    def log(self, name: str, text: str, *, directory: str | Path | None = None,
+            line_points: tuple[int, ...] | None = None) -> None:
+        """Refresh a listing, optionally mapping old rows to new byte positions."""
+        _native.log(name, text, str(directory) if directory is not None else None, line_points)
 
     def load_plugin(self, module_name: str) -> None:
         """Import a trusted Python module and call its install(api) function."""

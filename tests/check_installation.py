@@ -145,8 +145,8 @@ def verify_installation(binary: Path, prefix: Path, source: Path, report: dict):
                            XDG_STATE_HOME=str(directory / 'state'))
         with Backend(binary, environment, directory) as default:
             default.request('command', name='ediff-files')
-            check('bundled Ediff starts without configuration', default.pane['mode'] == 'cpydiff-input-mode')
-            default.request('command', name='ediff-quit')
+            check('bundled Ediff starts without configuration', default.state['prompt'].startswith('File A'))
+            default.request('key', key='C-g')
             default.request('command', name='dired', argument=str(directory))
             check('bundled Dired opens a directory without configuration', default.pane['mode'] == 'dired-mode')
         for example in ('dotemacs.py', 'init.py'):

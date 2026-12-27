@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.14 - 2026-12-27
+
+- Match more GNU Emacs 30.1 terminal completion sequences. Repeating TAB after completing a directory or an exact prefix can now show alternatives immediately. Add a horizontal list, M-v, Alt+arrow previews, path history, word editing and partial completion. Keep the current window layout and the rest of the path intact.
+- Complete files and directories in C-x d. Browse one file or a basename pattern, refresh selected lines, hide rows, navigate marks, flag by regexp and make relative symlinks. Honor explicit counts even for M-1. Recheck sources during batch operations.
+- Bundle cpydiff 0.2.0 with native minibuffer prompts. In two-way comparisons a/b keep the selected difference in place. Use r a/r b to restore, w a/w b to save, ! to recompute and # # for whitespace. See the [migration notes](docs/usage.md#compare-files).
+- Restore the previous buffer when closing a file, preserve separate Dired cursor positions and identify default buffers by ID even when their names are clipped. Resolve relative Write File names against the displayed directory.
+- Extend the [Python API](docs/api.html) with buffer prompts, prefix information, buffer metadata and per-line cursor mapping. Run the cpydiff suite from CTest alongside Dired, protocol and terminal regressions.
+
 ## 0.2.13 - 2026-12-22
 
 - Add [Dired](docs/dired.md) in Python. Visit a directory from the command line, C-x d or C-x C-f. Jump to the current entry with C-x C-j. Browse, mark, copy, rename, link and flag entries for confirmed deletion.

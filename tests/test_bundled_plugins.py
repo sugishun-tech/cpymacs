@@ -58,7 +58,7 @@ api.load_plugin("dired")
         self.assertFalse(COMMANDS - commands)
         self.assertEqual(replies[-1]["result"], "custom")
         _, replies = self.run_editor("-q", requests=({"op": "command", "name": "ediff-files"},))
-        self.assertEqual(replies[0]["state"]["panes"][0]["mode"], "cpydiff-input-mode")
+        self.assertTrue(replies[0]["state"]["prompt"].startswith("File A"))
         self.assertEqual(self.config.read_text(), source)
 
 

@@ -26,8 +26,9 @@ static PyObject *py_buffers(PyObject *self,PyObject *args) {
     if(!list)return NULL;
     for(size_t i=0;i<active->buffer_count;i++){
         Buffer *b=active->buffers[i];
-        PyObject *item=Py_BuildValue("{s:i,s:s,s:s,s:O}","id",b->id,"name",b->name,
-            "path",b->path?b->path:"","modified",b->state!=b->saved_state?Py_True:Py_False);
+        PyObject *item=Py_BuildValue("{s:i,s:s,s:s,s:O,s:s,s:K}","id",b->id,"name",b->name,
+            "path",b->path?b->path:"","modified",b->state!=b->saved_state?Py_True:Py_False,
+            "mode",b->mode,"revision",(unsigned long long)b->revision);
         if(!item){Py_DECREF(list);return NULL;}
         PyList_SET_ITEM(list,(Py_ssize_t)i,item);
     }
@@ -44,7 +45,7 @@ static PyObject *py_prompt(PyObject *self,PyObject *args) {
     if(!PyArg_ParseTuple(args,"sOss",&label,&callback,&initial,&kind))return NULL;
     if(!PyCallable_Check(callback))return error_result("A prompt needs a callback");
     if(strcmp(kind,"plugin-file") && strcmp(kind,"plugin-directory") &&
-       strcmp(kind,"plugin-text") && strcmp(kind,"plugin-confirm"))return error_result("Invalid prompt kind");
+       strcmp(kind,"plugin-buffer") && strcmp(kind,"plugin-text") && strcmp(kind,"plugin-confirm"))return error_result("Invalid prompt kind");
     if(in_hook || active->close_mode || *active->prompt_command || active->python_prompt)
         return error_result("Minibuffer is busy");
     if(strlen(initial)>=sizeof active->input || strlen(label)>=sizeof active->prompt)
@@ -79,7 +80,15 @@ static PyObject *py_point(PyObject *self,PyObject *args) {
 }
 static PyObject *py_command(PyObject *self,PyObject *args) {
     (void)self;const char *name,*arg=NULL;long count=1;if(!PyArg_ParseTuple(args,"s|zl",&name,&arg,&count))return NULL;
-    if(!editor_command(active,name,arg,count,count!=1))return error_result(active->message);Py_RETURN_NONE;
+    if(!editor_command(active,name,arg,count,PyTuple_GET_SIZE(args)>=3))return error_result(active->message);Py_RETURN_NONE;
+}
+static PyObject *py_prefix(PyObject *self,PyObject *args) {
+    (void)self;(void)args;
+    return PyBool_FromLong(active->argument_prefix!=CP_NO_PREFIX);
+}
+static PyObject *py_universal(PyObject *self,PyObject *args) {
+    (void)self;(void)args;
+    return PyBool_FromLong(active->argument_prefix==CP_UNIVERSAL_PREFIX);
 }
 static PyObject *py_register(PyObject *self,PyObject *args) {
     (void)self;const char *name;PyObject *func;if(!PyArg_ParseTuple(args,"sO",&name,&func))return NULL;
@@ -170,13 +179,29 @@ static PyObject *py_theme(PyObject *self,PyObject *args) {
 }
 static PyObject *py_log(PyObject *self,PyObject *args) {
     (void)self;const char *name,*s,*directory=NULL;Py_ssize_t n;
-    if(!PyArg_ParseTuple(args,"ss#|z",&name,&s,&n,&directory))return NULL;
+    PyObject *points=Py_None;
+    if(!PyArg_ParseTuple(args,"ss#|zO",&name,&s,&n,&directory,&points))return NULL;
+    if(points!=Py_None && !PyTuple_Check(points))return error_result("Line points must be a tuple");
     if(directory && directory[0]!='/')return error_result("Listing directory must be absolute");
     if(!utf8_valid(s,(size_t)n))return error_result("Log must be UTF-8");Buffer *b=NULL;
     for(size_t i=0;i<active->buffer_count;i++)if(!strcmp(active->buffers[i]->name,name))b=active->buffers[i];
     if(in_hook && b==editor_buffer(active))return error_result("A hook cannot replace its active buffer with a diagnostic log");
     if(b && (!b->diagnostic || b->path || b->state!=b->saved_state))return error_result("Diagnostic log name is already used by an editing buffer");
     if(!b)b=editor_new_buffer(active,name);if(!b)return error_result(active->message);
+    /* A listing can be visible in multiple windows. Let its owner map
+       old lines to new filename offsets without parsing rendered text. */
+    size_t positions[CP_MAX_PANES]={0};
+    if(points!=Py_None && directory && b->directory && !strcmp(directory,b->directory)) {
+        for(int i=0;i<active->pane_count;i++)if(i!=active->active_pane && active->panes[i].buffer==b->id) {
+            size_t row=text_line_of(&b->text,active->panes[i].point);
+            if(row>=(size_t)PyTuple_GET_SIZE(points))continue;
+            PyObject *value=PyTuple_GET_ITEM(points,(Py_ssize_t)row);
+            if(!PyLong_CheckExact(value))continue;
+            Py_ssize_t at=PyLong_AsSsize_t(value);
+            if(at==-1 && PyErr_Occurred()){PyErr_Clear();continue;}
+            if(at>=0 && at<=n && (at==n || ((unsigned char)s[at]&0xc0)!=0x80))positions[i]=(size_t)at;
+        }
+    }
     b->diagnostic=true;
     free(b->directory);b->directory=directory?xstrdup(directory):NULL;
     /* Diagnostic buffers are not editing targets and do not invoke change hooks. */
@@ -186,7 +211,7 @@ static PyObject *py_log(PyObject *self,PyObject *args) {
     b->goal_valid=false;
     for(int i=0;i<active->pane_count;i++)if(active->panes[i].buffer==b->id)
     {
-        active->panes[i].point=0;
+        active->panes[i].point=positions[i];
         if(!directory)active->panes[i].top=active->panes[i].left=0;
     }
     b->revision++;b->saved_state=b->state=++active->next_state;b->readonly=true;b->lex_valid=0;Py_RETURN_NONE;
@@ -201,6 +226,8 @@ static PyMethodDef methods[]={
     {"insert",py_insert,METH_VARARGS,"Insert at point."},{"set_text",py_set_text,METH_VARARGS,"Replace changed content only."},
     {"set_point",py_point,METH_VARARGS,"Set a zero-based byte or character position."},
     {"command",py_command,METH_VARARGS,"Invoke a native or Python command."},
+    {"argument_explicit",py_prefix,METH_NOARGS,"Whether a command has a prefix argument."},
+    {"argument_universal",py_universal,METH_NOARGS,"Whether the prefix is a bare C-u sequence."},
     {"register",py_register,METH_VARARGS,"Register a Python callable."},{"bind",py_bind,METH_VARARGS,"Bind an Emacs key sequence."},
     {"on",py_on,METH_VARARGS,"Register an event hook."},{"set_option",py_option,METH_VARARGS,"Set a supported option."},
     {"get_option",py_get_option,METH_VARARGS,"Read a supported buffer-local or global option."},

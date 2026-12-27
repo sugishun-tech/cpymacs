@@ -12,7 +12,6 @@
 #include <wchar.h>
 #include <errno.h>
 #include <limits.h>
-#include <dirent.h>
 #include <unistd.h>
 #include <sys/stat.h>
 
@@ -187,15 +186,13 @@ static bool kill_range(Editor *e,size_t a,size_t z,bool backward,bool only_copy,
     push_kill(e,s,backward,append); b->mark_active=false;
     if(!only_copy){b->point=a;plugins_event(e,"text_changed");} return true;
 }
-static void clear_completions(Editor *e) {
-    if(e->completions)json_object_put(e->completions);
-    e->completions=NULL;e->completion_index=0;e->completion_focus=e->completion_pending=false;
-}
 static bool default_directory_prompt(const char *cmd) {
-    return !strcmp(cmd,"find-file") || !strcmp(cmd,"plugin-file") || !strcmp(cmd,"plugin-directory");
+    return !strcmp(cmd,"find-file") || !strcmp(cmd,"write-file") || !strcmp(cmd,"plugin-file") || !strcmp(cmd,"plugin-directory");
 }
 void editor_prompt(Editor *e,const char *label,const char *cmd,const char *initial) {
-    clear_completions(e);
+    editor_clear_completions(e);
+    e->pending_buffer=0;
+    e->history_index=0;
     snprintf(e->prompt,sizeof e->prompt,"%s",label); snprintf(e->prompt_command,sizeof e->prompt_command,"%s",cmd);
     e->prompt[utf8_complete_prefix(e->prompt,strlen(e->prompt))]=0;
     if(!initial)initial="";size_t n=strlen(initial);if(n>=sizeof e->input)n=sizeof e->input-1;
@@ -210,9 +207,21 @@ void editor_prompt(Editor *e,const char *label,const char *cmd,const char *initi
     }
 }
 static void prompt_clear(Editor *e) {
-    clear_completions(e);
+    editor_clear_completions(e);
+    e->pending_buffer=0;
+    e->extended_prefix=CP_NO_PREFIX;
     e->prompt_directory[0]=0;
     e->prompt[0]=e->prompt_command[0]=e->input[0]=0;e->input_point=0;
+}
+/* A clipped name can identify a completely different buffer. Display
+   defaults in the prompt, and resolve an empty RET by stable buffer ID. */
+static void buffer_prompt(Editor *e,const char *label,const char *cmd,Buffer *target) {
+    const char *name=target?target->name:"*scratch*";
+    size_t n=strlen(name);if(n>48)n=utf8_complete_prefix(name,48);
+    char prompt[128];
+    snprintf(prompt,sizeof prompt,"%s (default %.*s%s): ",label,(int)n,name,name[n]?"...":"");
+    editor_prompt(e,prompt,cmd,"");
+    if(target)e->pending_buffer=target->id;
 }
 static void search_update(Editor *e,bool repeat);
 static char *normalize_eols(const char *s,size_t length,bool crlf,bool cr_only);
@@ -338,6 +347,7 @@ static int window_text_rows(const Editor *e) {
     int height=rects[e->active_pane].height;
     return height>1?height-1:height;
 }
+static bool command_with_prefix(Editor *e,const char *cmd,const char *arg,long count,CommandPrefix prefix);
 static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool explicit_count) {
     Buffer *b=editor_buffer(e); size_t size=text_size(&b->text); int previous_kind=e->last_kind;
     e->last_kind=0; bool line_motion=!strcmp(cmd,"next-line") || !strcmp(cmd,"previous-line");
@@ -585,7 +595,11 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
         return editor_save_query(e,!CMD("save-some-buffers"),explicit_count);
     if(CMD("kill-emacs")) {e->quit=true;return true;}
     if(CMD("detach-client")) {e->detach=true;return true;}
-    if(CMD("execute-extended-command")) {if(!arg){editor_prompt(e,"M-x ",cmd,"");return true;}return editor_command(e,arg,NULL,count,explicit_count);}
+    if(CMD("execute-extended-command")) {
+        if(arg)return command_with_prefix(e,arg,NULL,count,e->argument_prefix);
+        editor_prompt(e,"M-x ",cmd,"");
+        e->extended_prefix=e->argument_prefix;e->extended_count=count;return true;
+    }
     if(CMD("goto-line") || CMD("goto-char")) {
         if(!arg && !explicit_count) {editor_prompt(e,CMD("goto-line")?"Goto line: ":"Goto char: ",cmd,"");return true;}
         long value=count; if(arg){char *end;errno=0;value=strtol(arg,&end,10);if(errno || *end || value<1){editor_message(e,"Expected a positive integer");return false;}}
@@ -603,14 +617,15 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
         editor_message(e,"Use interactive M-%% or the replace protocol operation");return false;
     }
     if(CMD("switch-to-buffer")) {
-        if(!arg){editor_prompt(e,"Switch to buffer: ",cmd,"");return true;}
-        if(!*arg && e->buffer_count>1){editor_switch(e,e->buffers[(e->current+1)%e->buffer_count]);return true;}
+        if(!arg){buffer_prompt(e,"Switch to buffer",cmd,editor_other_buffer(e,b));return true;}
+        if(!*arg && e->buffer_count>1){editor_switch(e,editor_other_buffer(e,b));return true;}
+        if(!*arg)arg="*scratch*";
         for(size_t i=0;i<e->buffer_count;i++) if(!strcmp(e->buffers[i]->name,arg)){editor_switch(e,e->buffers[i]);return true;}
         Buffer *newbuf=editor_new_buffer(e,*arg?arg:"*scratch*");if(newbuf){editor_switch(e,newbuf);plugins_event(e,"after_open");}return newbuf!=NULL;
     }
     if(CMD("next-buffer") || CMD("previous-buffer")) {long next=e->current+(CMD("next-buffer")?count:-count);next%=(long)e->buffer_count;if(next<0)next+=(long)e->buffer_count;editor_switch(e,e->buffers[next]);return true;}
     if(CMD("kill-buffer")) {
-        if(!arg){editor_prompt(e,"Kill buffer: ",cmd,b->name);return true;}
+        if(!arg){buffer_prompt(e,"Kill buffer",cmd,b);return true;}
         Buffer *target=NULL;for(size_t i=0;i<e->buffer_count;i++) if(!strcmp(e->buffers[i]->name,arg))target=e->buffers[i];
         if(!target){editor_message(e,"No such buffer");return false;}
         return editor_kill_query(e,target);
@@ -664,6 +679,9 @@ static bool dispatch(Editor *e,const char *cmd,const char *arg,long count,bool e
 #undef CMD
 }
 bool editor_command(Editor *e,const char *cmd,const char *arg,long count,bool explicit_count) {
+    return command_with_prefix(e,cmd,arg,count,explicit_count?CP_NUMERIC_PREFIX:CP_NO_PREFIX);
+}
+static bool command_with_prefix(Editor *e,const char *cmd,const char *arg,long count,CommandPrefix prefix) {
     if(e->python_prompt && strcmp(cmd,"keyboard-quit") && strcmp(cmd,"kill-emacs")){
         editor_message(e,"Finish or cancel the plugin prompt first");return false;
     }
@@ -673,48 +691,50 @@ bool editor_command(Editor *e,const char *cmd,const char *arg,long count,bool ex
         e->group++;e->message[0]=0;
         /* Direct API commands can replace the current prompt, including
            through the separate close/save query state machine. */
-        if(e->completions)clear_completions(e);
+        editor_clear_completions(e);
     }
-    bool ok=dispatch(e,cmd,arg,count,explicit_count);e->command_depth--;
+    CommandPrefix previous=e->argument_prefix;e->argument_prefix=prefix;
+    bool ok=dispatch(e,cmd,arg,count,prefix!=CP_NO_PREFIX);
+    e->argument_prefix=previous;e->command_depth--;
     if(outer)snprintf(e->last_command,sizeof e->last_command,"%s",cmd);return ok;
 }
 static size_t str_prev(const char *s,size_t i){if(i){do{i--;}while(i && ((unsigned char)s[i]&0xc0)==0x80);}return i;}
 static size_t str_next(const char *s,size_t i){if(s[i]){do{i++;}while(s[i] && ((unsigned char)s[i]&0xc0)==0x80);}return i;}
-static bool directory_prompt(const char *cmd) {
+bool editor_directory_prompt(const char *cmd) {
     return !strcmp(cmd,"plugin-directory") || !strcmp(cmd,"dired") || !strcmp(cmd,"dired-other-window");
 }
-static bool filename_prompt(const char *cmd) {
-    return default_directory_prompt(cmd) || directory_prompt(cmd) ||
-        !strcmp(cmd,"find-file-other-window") || !strcmp(cmd,"write-file") || !strcmp(cmd,"close-save-file");
+bool editor_filename_prompt(const char *cmd) {
+    return default_directory_prompt(cmd) || editor_directory_prompt(cmd) ||
+        !strcmp(cmd,"find-file-other-window") || !strcmp(cmd,"close-save-file");
 }
-static const char *relative_base(const Editor *e) {
+const char *editor_relative_base(const Editor *e) {
     if(!default_directory_prompt(e->prompt_command) || e->input[0]=='/' ||
        (e->input[0]=='~' && (!e->input[1] || e->input[1]=='/')))return "";
     return e->prompt_directory;
 }
-static bool input_replace(Editor *e,size_t from,size_t to,const char *s,size_t n) {
+bool editor_input_replace(Editor *e,size_t from,size_t to,const char *s,size_t n) {
     size_t len=strlen(e->input);
-    if(n>=sizeof e->input-(len-(to-from))){editor_message(e,"Minibuffer input too long");return false;}
+    if(from>to || to>len || n>=sizeof e->input-(len-(to-from))){editor_message(e,"Minibuffer input too long");return false;}
     memmove(e->input+from+n,e->input+to,len-to+1);
     memcpy(e->input+from,s,n);e->input_point=from+n;
     return true;
 }
 static bool input_insert(Editor *e,const char *s) {
     size_t at=e->input_point;
-    clear_completions(e);
+    editor_clear_completions(e);
     /* A second slash or ~/ replaces a prefilled directory. Do this at
        the edit boundary, so a literal pasted path is not rewritten inside. */
-    if(at && filename_prompt(e->prompt_command)) {
+    if(at && editor_filename_prompt(e->prompt_command)) {
         if(e->input[at-1]=='/' && (s[0]=='/' || !strncmp(s,"~/",2)))
-            return input_replace(e,0,at,s,strlen(s));
+            return editor_input_replace(e,0,at,s,strlen(s));
         if(at>=2 && e->input[at-2]=='/' && e->input[at-1]=='~' && s[0]=='/'){
             size_t n=strlen(s);
             if(n>=sizeof e->input-1){editor_message(e,"Minibuffer input too long");return false;}
             char home[CP_PROMPT_MAX]="~";memcpy(home+1,s,n);
-            return input_replace(e,0,at,home,n+1);
+            return editor_input_replace(e,0,at,home,n+1);
         }
     }
-    return input_replace(e,at,at,s,strlen(s));
+    return editor_input_replace(e,at,at,s,strlen(s));
 }
 static void search_label(Editor *e) {
     snprintf(e->prompt,sizeof e->prompt,"%sI-search%s: ",e->search_failed?"Failing ":e->search_wrapped?"Wrapped ":"",e->search_backward?" backward":"");
@@ -764,177 +784,32 @@ static void search_update(Editor *e,bool repeat) {
     /* A failing extension keeps the last successful occurrence in view. */
     search_label(e);
 }
-/* Complete the component containing point. Text beyond the next slash must
-   not affect the directory lookup or be lost when choosing a candidate. */
-static size_t component_start(const Editor *e) {
-    size_t at=e->input_point;
-    while(at && e->input[at-1]!='/')at--;
-    return at;
+static bool name_prompt(const char *cmd) {
+    return !strcmp(cmd,"execute-extended-command") || !strcmp(cmd,"plugin-buffer") ||
+        !strcmp(cmd,"switch-to-buffer") || !strcmp(cmd,"kill-buffer");
 }
-static size_t component_end(const Editor *e) {
-    return e->input_point+strcspn(e->input+e->input_point,"/");
+static size_t input_word(const char *s,size_t point,bool back) {
+    size_t size=strlen(s);bool started=false;
+    while(back?point>0:point<size){
+        size_t at=back?str_prev(s,point):point,width;
+        bool word=iswalnum((wint_t)utf8_decode(s+at,size-at,&width))!=0;
+        if(started && !word)break;
+        if(word)started=true;
+        point=back?at:at+width;
+    }
+    return point;
 }
-static bool use_candidate(Editor *e,const char *name) {
-    size_t end=component_end(e),n=strlen(name);
-    if(e->input[end]=='/' && n && name[n-1]=='/')n--;
-    return input_replace(e,component_start(e),end,name,n);
-}
-static int compare_candidates(const void *a,const void *b) {
-    return strcmp(json_object_get_string(*(json_object *const *)a),
-                  json_object_get_string(*(json_object *const *)b));
-}
-static bool ignored_candidate(const char *name,size_t n) {
-    /* Like completion-ignored-extensions, these still appear in the list
-       and remain eligible when there is no better match. */
-    static const char *const ignored[]={"~",".o",".a",".so",".bin",".elc",".class",".pyc",".pyo",NULL};
-    if(!strcmp(name,"./") || !strcmp(name,"../") || !strcmp(name,".git/") ||
-       !strcmp(name,".svn/") || !strcmp(name,".hg/"))return true;
-    for(size_t i=0;ignored[i];i++) {
-        size_t k=strlen(ignored[i]);
-        if(n>k && !strcmp(name+n-k,ignored[i]))return true;
-    }
-    return false;
-}
-static json_object *file_candidates(Editor *e) {
-    size_t start=component_start(e),end=component_end(e);
-    size_t prefix=e->input_point-start,suffix=end-e->input_point;
-    bool directories=directory_prompt(e->prompt_command) || e->input[end]=='/';
-    char path[CP_PROMPT_MAX];
-    const char *home=getenv("HOME");
-    int size;
-    if(start>=2 && !strncmp(e->input,"~/",2))
-        size=snprintf(path,sizeof path,"%s%.*s",home?home:".",(int)start-1,e->input+1);
-    else size=snprintf(path,sizeof path,"%s%.*s",relative_base(e),start?(int)start:1,start?e->input:".");
-    if(size<0 || (size_t)size>=sizeof path){editor_message(e,"Directory name too long");return NULL;}
-    DIR *dir=opendir(path);
-    if(!dir){editor_message(e,"Cannot read directory: %s",strerror(errno));return NULL;}
-    json_object *names=json_object_new_array();
-    for(;;) {
-        errno=0;struct dirent *entry=readdir(dir);
-        if(!entry) {
-            if(errno){editor_message(e,"Cannot read directory: %s",strerror(errno));goto fail;}
-            break;
-        }
-        const char *name=entry->d_name;size_t n=strlen(name);
-        if(n<prefix+suffix || memcmp(name,e->input+start,prefix) ||
-           memcmp(name+n-suffix,e->input+e->input_point,suffix) || !utf8_valid(name,n))continue;
-        bool isdir=entry->d_type==DT_DIR;
-        if(entry->d_type==DT_UNKNOWN || entry->d_type==DT_LNK) {
-            struct stat st;
-            isdir=fstatat(dirfd(dir),name,&st,0)==0 && S_ISDIR(st.st_mode);
-        }
-        if(directories && !isdir)continue;
-        /* Do not offer a partial scan as a unique filename. */
-        if(json_object_array_length(names)>=65536) {
-            editor_message(e,"Too many completions; type a longer prefix");goto fail;
-        }
-        /* Some remote filesystems return names longer than NAME_MAX. */
-        char item[CP_PROMPT_MAX];
-        if(n>=sizeof item){editor_message(e,"Filename too long for minibuffer");goto fail;}
-        memcpy(item,name,n);
-        if(isdir)item[n++]='/';
-        json_object_array_add(names,json_object_new_string_len(item,(int)n));
-    }
-    closedir(dir);
-    if(!json_object_array_length(names)){
-        editor_message(e,"No completions");json_object_put(names);return NULL;
-    }
-    json_object_array_sort(names,compare_candidates);
-    return names;
-fail:
-    closedir(dir);json_object_put(names);return NULL;
-}
-static void complete_file(Editor *e,bool list_only) {
-    size_t start=component_start(e),end=component_end(e);
-    if(!list_only && !strcmp(e->input+start,"~") && end==e->input_point){
-        input_replace(e,0,end,"~/",2);return;
-    }
-    json_object *names=file_candidates(e);if(!names)return;
-    size_t count=json_object_array_length(names),prefix=e->input_point-start,suffix=end-e->input_point;
-    size_t matches=0,common=0;const char *first=NULL;
-    bool exact=!prefix && !suffix;
-    if(!list_only) {
-        for(int pass=0;pass<2 && !matches;pass++) {
-            for(size_t i=0;i<count;i++) {
-                const char *name=json_object_get_string(json_object_array_get_idx(names,i));
-                size_t n=strlen(name);
-                if(!pass && ignored_candidate(name,n))continue;
-                if(!strcmp(name,e->input+start))exact=true;
-                n-=suffix+(name[n-1]=='/');
-                if(!matches){first=name;common=n;}
-                else {size_t k=0;while(k<common && k<n && name[k]==first[k])k++;common=k;}
-                matches++;
-            }
-        }
-        if(matches==1) {
-            if(exact && prefix)editor_message(e,"Sole completion");
-            use_candidate(e,first);json_object_put(names);return;
-        }
-        common=utf8_complete_prefix(first,common);
-        if(common>prefix) {
-            input_replace(e,start,e->input_point,first,common);
-            json_object_put(names);return;
-        }
-    }
-    e->completions=names;e->completion_generation++;
-    e->completion_pending=exact && !list_only;
-    if(e->completion_pending)editor_message(e,"Complete, but not unique");
-}
-size_t editor_completion_rows(int rows) {
-    return rows<4?1:(size_t)(rows-2)/2;
-}
-/* A second TAB on an exact match reveals alternatives. Further TABs
-   scroll them until M-v selects the list or editing resumes. */
-static bool completion_key(Editor *e,const char *key) {
-    size_t count=json_object_array_length(e->completions),page=editor_completion_rows(e->rows);
-    size_t i=e->completion_index;
-    bool tab=!strcmp(key,"TAB"),backtab=!strcmp(key,"<backtab>");
-    if(!e->completion_focus && (tab || !strcmp(key,"?"))) {
-        if(!e->completion_pending && tab)i+=page;
-        e->completion_index=i<count?i:0;e->completion_pending=false;return true;
-    }
-    if(!strcmp(key,"M-v") || !strcmp(key,"<prior>")){
-        e->completion_pending=false;e->completion_focus=true;return true;
-    }
-    bool forward=!strcmp(key,"<down>") || !strcmp(key,"C-n");
-    bool backward=!strcmp(key,"<up>") || !strcmp(key,"C-p") || backtab;
-    if(e->completion_focus) {
-        forward|=tab || !strcmp(key,"n") || !strcmp(key,"<right>") || !strcmp(key,"C-f");
-        backward|=!strcmp(key,"p") || !strcmp(key,"<left>") || !strcmp(key,"C-b");
-        if(!strcmp(key,"q") || !strcmp(key,"z")){clear_completions(e);return true;}
-        if(!strcmp(key,"RET")){
-            const char *name=json_object_get_string(json_object_array_get_idx(e->completions,i));
-            bool directory=name[strlen(name)-1]=='/';
-            if(!use_candidate(e,name))return true;
-            clear_completions(e);
-            return directory; /* Files continue through the prompt's usual RET handler. */
-        }
-    }
-    if(forward || backward){
-        if(e->completion_focus || backward)i=forward?(i+1)%count:(i+count-1)%count;
-        e->completion_index=i;e->completion_pending=false;e->completion_focus=true;
-        return true;
-    }
-    clear_completions(e);return false;
-}
-static void complete_input(Editor *e) {
-    json_object *names=NULL;
-    if(!strcmp(e->prompt_command,"execute-extended-command"))names=editor_command_names(e);
-    else if(!strcmp(e->prompt_command,"switch-to-buffer") || !strcmp(e->prompt_command,"kill-buffer")){names=json_object_new_array();for(size_t i=0;i<e->buffer_count;i++)if(*e->buffers[i]->name)json_object_array_add(names,json_object_new_string(e->buffers[i]->name));}
-    else if(filename_prompt(e->prompt_command)){complete_file(e,false);return;}
-    if(!names){editor_message(e,"No completion source for this prompt");return;}
-    size_t len=strlen(e->input),common=0;const char *first=NULL;int matches=0;char choices[1800]="";
-    for(size_t i=0;i<json_object_array_length(names);i++) {const char *s=json_object_get_string(json_object_array_get_idx(names,i));if(strncmp(s,e->input,len))continue;
-        if(!first){first=s;common=strlen(s);}else{size_t k=0;while(k<common && first[k]==s[k])k++;common=k;}matches++;
-        if(strlen(choices)+strlen(s)+3<sizeof choices){strcat(choices,s);strcat(choices,"  ");}}
-    if(first){if(common>=sizeof e->input)common=sizeof e->input-1;while(common && ((unsigned char)first[common]&0xc0)==0x80)common--;memcpy(e->input,first,common);e->input[common]=0;e->input_point=common;}
-    editor_message(e,matches?"%s":"No completions",choices);json_object_put(names);
+static void kill_input(Editor *e,size_t start,size_t end) {
+    if(start>=end)return;
+    char *s=xmalloc(end-start+1);memcpy(s,e->input+start,end-start);s[end-start]=0;
+    push_kill(e,s,false,false);
+    editor_input_replace(e,start,end,"",0);
 }
 static bool buffer_key(Editor *e,const char *key);
 static bool prompt_key(Editor *e,const char *key) {
     e->message[0]=0;
-    if(e->completions && completion_key(e,key))return true;
-    if(!strcmp(key,"?") && filename_prompt(e->prompt_command)){complete_file(e,true);return true;}
+    bool file=editor_filename_prompt(e->prompt_command),names=name_prompt(e->prompt_command);
+    if((file || names) && editor_completion_key(e,&key,file))return true;
     bool search=!strncmp(e->prompt_command,"isearch-",8);
     bool handled=false;bool close_ok=editor_close_key(e,key,&handled);if(handled)return close_ok;
     if(!strcmp(e->prompt_command,"query-step")) {
@@ -991,18 +866,33 @@ static bool prompt_key(Editor *e,const char *key) {
         char cmd[100],arg[CP_PROMPT_MAX];strcpy(cmd,e->prompt_command);
         /* Python callbacks receive exactly what the user typed. Dired
            resolves relative paths against the same directory as TAB. */
-        const char *base=!strcmp(cmd,"find-file") && *e->input?relative_base(e):"";
+        const char *base=(!strcmp(cmd,"find-file") || !strcmp(cmd,"write-file")) &&
+            *e->input?editor_relative_base(e):"";
         if(strlen(base)+strlen(e->input)>=sizeof arg){editor_message(e,"File name too long");return false;}
+        if(editor_filename_prompt(cmd))editor_remember_file(e);
+        CommandPrefix prefix=e->extended_prefix;int pending=e->pending_buffer;
         strcpy(arg,base);strcat(arg,e->input);prompt_clear(e);
+        if(!*arg && pending && (!strcmp(cmd,"switch-to-buffer") || !strcmp(cmd,"kill-buffer"))) {
+            Buffer *target=editor_by_id(e,pending);
+            if(!target){editor_message(e,"Default buffer no longer exists");return false;}
+            return editor_command(e,cmd,target->name,1,false);
+        }
+        if(!strcmp(cmd,"execute-extended-command"))return command_with_prefix(e,cmd,arg,e->extended_count,prefix);
         if(!strncmp(cmd,"plugin-",7))return plugins_reply(e,arg);
         if(!strcmp(cmd,"query-from")||!strcmp(cmd,"replace-from")){if(!*arg){editor_message(e,"Empty search string");return false;}strcpy(e->replace_from,arg);editor_prompt(e,"Replace with: ",!strcmp(cmd,"query-from")?"query-to":"replace-to","");return true;}
         if(!strcmp(cmd,"query-to")||!strcmp(cmd,"replace-to")){strcpy(e->replace_to,arg);query_next(e);if(!strcmp(cmd,"replace-to") && *e->prompt_command)return prompt_key(e,"!");return true;}
         return editor_command(e,cmd,arg,1,false);
     }
-    if(!strcmp(key,"TAB")){if(search){if(!input_insert(e,"\t"))return false;search_update(e,false);}else complete_input(e);return true;}
+    if(!strcmp(key,"TAB")){if(search){if(!input_insert(e,"\t"))return false;search_update(e,false);}else editor_message(e,"No completion source for this prompt");return true;}
     bool changed=true;
-    if(!strcmp(key,"C-a")){e->input_point=0;changed=false;}
-    else if(!strcmp(key,"C-e")){e->input_point=strlen(e->input);changed=false;}
+    if((file || names) && (!strcmp(key,"M-b") || !strcmp(key,"M-f"))){
+        e->input_point=input_word(e->input,e->input_point,!strcmp(key,"M-b"));changed=false;
+    }
+    else if((file || names) && !strcmp(key,"M-DEL"))kill_input(e,input_word(e->input,e->input_point,true),e->input_point);
+    else if((file || names) && !strcmp(key,"M-d"))kill_input(e,e->input_point,input_word(e->input,e->input_point,false));
+    else if((file || names) && !strcmp(key,"C-k"))kill_input(e,e->input_point,strlen(e->input));
+    else if(!strcmp(key,"C-a") || !strcmp(key,"<home>")){e->input_point=0;changed=false;}
+    else if(!strcmp(key,"C-e") || !strcmp(key,"<end>")){e->input_point=strlen(e->input);changed=false;}
     else if(!strcmp(key,"C-b")||!strcmp(key,"<left>")){e->input_point=str_prev(e->input,e->input_point);changed=false;}
     else if(!strcmp(key,"C-f")||!strcmp(key,"<right>")){e->input_point=str_next(e->input,e->input_point);changed=false;}
     else if(!strcmp(key,"DEL")){size_t at=str_prev(e->input,e->input_point);memmove(e->input+at,e->input+e->input_point,strlen(e->input)-e->input_point+1);e->input_point=at;}
@@ -1078,7 +968,12 @@ static bool buffer_key(Editor *e,const char *key) {
         /* A Python command may add/rebind keys and reallocate bindings while
            editor_command still needs its name after dispatch returns. */
         char name[100];strcpy(name,command);
-        e->key_prefix[0]=0;long count=e->prefix_set?e->prefix_value:1;if(e->prefix_set && e->prefix_negative)count=-count;bool explicit_count=e->prefix_set;e->prefix_set=e->prefix_digits=e->prefix_negative=false;return editor_command(e,name,NULL,count,explicit_count);
+        e->key_prefix[0]=0;long count=e->prefix_set?e->prefix_value:1;
+        if(e->prefix_set && e->prefix_negative)count=-count;
+        CommandPrefix prefix=!e->prefix_set?CP_NO_PREFIX:
+            e->prefix_digits || e->prefix_negative?CP_NUMERIC_PREFIX:CP_UNIVERSAL_PREFIX;
+        e->prefix_set=e->prefix_digits=e->prefix_negative=false;
+        return command_with_prefix(e,name,NULL,count,prefix);
     }
     if(is_prefix){strcpy(e->key_prefix,full);editor_message(e,"%s-",full);return true;}
     bool printable=!*e->key_prefix && (key_len==1 || (unsigned char)key[0]>=128);

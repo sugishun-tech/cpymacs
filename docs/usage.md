@@ -7,25 +7,79 @@ backups and recovery. See [saving and recovery](safety.md) and
 
 ## Find a file or directory
 
-`C-x C-f` starts with the current file's directory, the directory shown in
-Dired, or the working directory for a scratch buffer. Type `/` after a
-trailing slash to start at the root, or `~/` to start at home.
+`C-x C-f` starts in the current file's directory, the listing's directory
+or the working directory for a scratch buffer. Type another `/` after a
+trailing slash to start at the root, or type `~/` for home. Use `C-a C-k`
+to clear the initial text. Relative names still use the original directory.
 
-Type part of a name and press `TAB` to extend the common prefix. If several
-names still match, repeat `TAB` or press `?` to see `*Completions*`. More
-presses of `TAB` page through the matches. A directory prompt such as
-`C-x d` lists directories only. For more than 65,536 matches, narrow the
-search by typing a longer prefix.
+For example, with `src/main.c` and `src/model.c`, type `sr TAB` to get
+`src/` when it is the only match. The next `TAB` extends the common prefix
+to `src/m`. Press `TAB` again to list both names. If the names have no
+common prefix, that second `TAB` already shows the list.
 
-Press `M-v` to move to the list, `n` or `p` to move between names, and
-`RET` to choose. Selecting a file submits the prompt. Choosing a directory
-leaves its trailing `/` in the prompt. Continue typing a filename or press
-`RET` again to browse the directory in [Dired](dired.md). Use `q` in the
-list to resume typing or `C-g` to cancel the prompt.
+| In the minibuffer | Result |
+|---|---|
+| `TAB` | Extend the common prefix or add `/` for a directory. If the input is already a valid but ambiguous name, repeat `TAB` to see the alternatives. |
+| `?`, `M-v` | Show matches immediately, or show them and move into the list. |
+| `M-Down`, `M-Up` | Preview successive candidates in the input. `M-RET` accepts the preview. Use `M-v` if the terminal intercepts Alt+arrow. |
+| `M-p`, `M-n` or Up, Down | Browse the last 64 submitted paths in this session. Moving forward past the newest restores the draft and its cursor position. |
+| `M-b`, `M-f`, `M-DEL`, `M-d` | Move or kill a word backward or forward. `C-y` yanks the last kill. |
+| `C-q ?` | Insert a literal question mark. |
+| `RET`, `C-g` | Submit the input or cancel the prompt. |
 
-To start in the shell's current directory, run `cpymacs .`. In an editing
-buffer, `C-x C-j` opens the parent directory at the current file.
-To compare files, run `M-x ediff` and supply two filenames.
+The temporary `*Completions*` list uses horizontal rows. With focus still
+in the minibuffer, repeat `TAB` to page through the list. With focus in
+the list, `TAB` / Shift+Tab and `n` / `p` move by candidate, `C-n` / `C-p`
+move by row, and `M-<` / `M->` jump to the ends. Use `C-x o` to switch
+between list and prompt. `q` or `C-g` in the list returns to the prompt.
+A second `C-g` cancels. The editor keeps existing window splits intact.
+
+Press `RET` on a file in the list to submit it. Selecting a directory
+leaves the prompt open with a trailing `/`. Continue completing inside it,
+or press `RET` again to browse it in [Dired](dired.md). Run `C-x d` to list
+a directory, a single file or a pattern like `*.py`. Use `C-x C-j` to jump
+to the current file in its parent directory.
+
+Literal prefixes have priority. If none match, try `f-b` for `foo-bar`,
+`p_n` for `project_name`, `m.c` for `main.c` or `*.txt`. A missing parent
+component can expand when it matches exactly one directory. Build products
+and backups such as `.pyc` and `~` have lower priority but still appear with
+`?`. Matching is case-sensitive. Narrow the prefix for more than 65,536
+matches. Completion works on local UTF-8 paths. The editor supports a subset
+of Emacs completion styles and has no remote filename handlers.
+
+Buffer prompts support substring matching when no prefix matches. In
+`M-x`, the first ambiguous `TAB` can show a short hint. Repeat it or use
+`M-v` for the selectable list. `C-x b RET` prefers a recent buffer outside
+the visible windows. `C-x k RET` defaults to the current buffer.
+
+## Compare files
+
+Use `M-x ediff RET` and complete files A and B in the minibuffer, or mark
+two files with `m` in Dired and press `=`. The comparison reads open buffers,
+including unsaved changes. To compare named drafts use `M-x ediff-buffers`.
+`M-x ediff-directories` compares directory trees.
+
+| Keys | Effect in a two-file comparison |
+|---|---|
+| `SPC` or `n`, `DEL` or `p`, `j` number `RET` | Visit the next, previous or numbered difference. |
+| `a`, `b` | Copy A to B or B to A. The region stays selected. Advance with `n`. |
+| `r a`, `r b` | Restore this region on A or B from the last comparison. |
+| `u`, `U` | Undo or redo a session edit. |
+| `w a`, `w b` | Save the entire chosen buffer, including any earlier changes. |
+| `!`, `# #` | Recompute from live buffers, or toggle ignoring spaces and tabs. Both reset the restore baseline. |
+| `~`, `\|`, `C-l` | Swap sides, change split direction, recenter. |
+| `?`, `q` | Help or quit. Unsaved edits remain in their buffers. |
+
+**Migration from 0.2.13.** The single keys `r` and `w` now start two-key
+commands. Use `!` to refresh and `# #` to change whitespace handling.
+For consecutive copies use `a n a`.
+
+Only one comparison can run at a time. Use `M-x ediff-quit` if the layout
+changed. In `M-x ediff-merge`, enter ancestor, A and B in that order.
+Choose `a`, `b` or `o` for each conflict. **The merge target is B.**
+Press `m` to apply the result to B in memory, review it and save explicitly.
+The source tree includes a longer guide in `plugins/cpydiff/README.md`.
 
 ## Select and paste
 

@@ -108,6 +108,43 @@ class PythonAPITests(unittest.TestCase):
                 raise AssertionError("unknown option must fail")
         ''')
 
+    def test_buffer_metadata_tracks_edits_without_visiting_buffers(self):
+        self.check_config('''
+            api.run_command("python-mode")
+            original = api.buffer
+            api.insert("変更")
+            edited = api.buffer
+            assert edited["revision"] > original["revision"]
+            api.run_command("switch-to-buffer", "other")
+            current = api.buffer
+            by_id = {item["id"]: item for item in api.buffers()}
+            for info in (edited, current):
+                for key in ("name", "path", "modified", "mode", "revision"):
+                    assert by_id[info["id"]][key] == info[key]
+            assert api.buffer == current
+        ''')
+
+    def test_prefix_defaults_and_nested_callback_failure(self):
+        self.check_config('''
+            def inner(editor):
+                assert not editor.argument_explicit and not editor.argument_universal
+                raise ValueError("nested failure")
+            def outer(editor):
+                assert editor.argument_count == 1 and editor.argument_explicit
+                assert not editor.argument_universal
+                try:
+                    editor.run_command("probe-inner")
+                except RuntimeError as err:
+                    assert "nested failure" in str(err)
+                else:
+                    raise AssertionError("missing nested error")
+                assert editor.argument_explicit
+            api.add_command("probe-inner", inner)
+            api.add_command("probe-outer", outer)
+            api.run_command("probe-outer", count=1)
+            assert not api.argument_explicit
+        ''')
+
     def test_replacing_diagnostic_log_resets_all_visible_positions(self):
         self.check_config('''
             api.log("*diagnostic*", "abcdef")
@@ -121,6 +158,19 @@ class PythonAPITests(unittest.TestCase):
             api.set_option("read_only", False)
             api.insert("x")
             assert api.get_text() == "x日本"
+        ''')
+
+    def test_listing_ignores_invalid_inactive_window_offsets(self):
+        self.check_config('''
+            for offset in (-1, 1, 7, 1 << 100, None):
+                api.log("*listing*", "ascii", directory="/tmp")
+                api.run_command("switch-to-buffer", "*listing*")
+                api.point = 1
+                api.run_command("split-window-below")
+                api.log("*listing*", "日本", directory="/tmp", line_points=(offset,))
+                api.run_command("other-window")
+                assert api.point == 0
+                api.run_command("delete-other-windows")
         ''')
 
     def test_nested_commands_restore_outer_arguments_even_on_failure(self):

@@ -34,6 +34,7 @@ typedef enum {
 } SelectionOrigin;
 typedef struct {
     int id;
+    uint64_t last_selected;
     char *path, *name, *directory; /* Non-file listing's default directory. */
     Text text;
     size_t point, mark, goal;
@@ -63,6 +64,7 @@ typedef struct {
 typedef struct {
     int buffer;
     size_t top, left, point;
+    int previous_buffer;
 } Pane;
 /* Internal combination nodes have pane=-1; unused slots have pane=-2.
  * Children are in display/cyclic order. Weight is the child's cell extent
@@ -83,10 +85,12 @@ typedef struct {
     char key[100], command[100], mode[80];
     size_t previous; /* one-based index in the same first-key bucket */
 } Binding;
+typedef enum { CP_NO_PREFIX, CP_NUMERIC_PREFIX, CP_UNIVERSAL_PREFIX } CommandPrefix;
 typedef struct Editor {
     Buffer *buffers[CP_MAX_BUFFERS];
     size_t buffer_count;
     int current, next_id, pending_buffer;
+    uint64_t selection_serial;
     Pane panes[CP_MAX_PANES];
     int pane_count, active_pane;
     WindowLayout layout;
@@ -104,8 +108,13 @@ typedef struct Editor {
     /* Immutable basenames while *Completions* is visible. This temporary
        display never splits a real window or changes the active buffer. */
     json_object *completions;
-    size_t completion_index;
-    bool completion_focus, completion_pending;
+    size_t completion_index, completion_width, completion_from, completion_to;
+    bool completion_focus, completion_preview, completion_tab, completion_cx, completion_quote;
+    /* File history stays local to the live session. Index 0 is the draft. */
+    char *file_history[64];
+    size_t history_count, history_index;
+    char history_draft[CP_PROMPT_MAX];
+    size_t history_point;
     uint64_t completion_generation;
     /* Resumable save/close query: IDs survive filename prompts; Emacs-style
        previews keep the save question active and restore the window layout. */
@@ -127,6 +136,8 @@ typedef struct Editor {
     size_t replace_at, replace_count;
     bool prefix_set, prefix_digits, prefix_negative;
     long prefix_value;
+    CommandPrefix argument_prefix, extended_prefix;
+    long extended_count;
     uint64_t group, next_state;
     bool quit, detach, python_enabled, show_line_numbers;
     /* Startup policy; fast is the zero-initialized default. Correctness
@@ -155,6 +166,7 @@ void editor_destroy(Editor *e);
 void editor_diagnostic(const char *message);
 void editor_message(Editor *e,const char *fmt,...);
 void editor_switch(Editor *e,Buffer *b);
+Buffer *editor_other_buffer(Editor *e,const Buffer *skip);
 bool editor_open(Editor *e,const char *path);
 bool editor_save(Editor *e,const char *path,bool force);
 void editor_clear_history(Buffer *b);
@@ -172,6 +184,14 @@ bool editor_command(Editor *e,const char *command,const char *arg,long count,boo
 bool editor_key_valid(const char *key,size_t length);
 bool editor_key(Editor *e,const char *key);
 size_t editor_completion_rows(int rows);
+size_t editor_completion_columns(const Editor *e);
+void editor_clear_completions(Editor *e);
+bool editor_completion_key(Editor *e,const char **key,bool file);
+void editor_remember_file(Editor *e);
+bool editor_directory_prompt(const char *cmd);
+bool editor_filename_prompt(const char *cmd);
+const char *editor_relative_base(const Editor *e);
+bool editor_input_replace(Editor *e,size_t from,size_t to,const char *s,size_t n);
 void editor_finish_search(Editor *e,bool cancel);
 bool editor_insert(Editor *e,const char *s,size_t n);
 void editor_copy(Editor *e,const char *s);

@@ -1,11 +1,11 @@
 """cpydiff: line-oriented comparison and merge for cpymacs."""
-__version__ = "0.1.1"
+__version__ = "0.2.0"
 
 _MAX_BYTES = 16 << 20
 _MAX_LINES = 250_000
 _MAX_HUNKS = 20_000
 _VIEW = "cpydiff-mode"
-_INPUT = "cpydiff-input-mode"
+_DIR_VIEW = "cpydiff-directory-mode"
 _PAGE = 200  # cpymacs' maximum visible height
 _TITLES = {
     "ediff": ("File A", "File B"),
@@ -389,9 +389,14 @@ class _Layout:
         self.starts, self.spans, self.at = [], [], []
         self.total = 0
         self.inline = lru_cache(maxsize=512)(_inline)
+        a, b = lines
+        self.equal = {h for h, (i, j, k, l, _) in enumerate(hunks)
+                      if j - i == l - k and a[i:j] == b[k:l]}
 
         def add(i, j, k, l, tag):
-            length = 1 if tag == -2 else max(j - i, l - k)
+            # Even after copying a deletion, the empty region must remain
+            # selectable so that r a / r b can restore it.
+            length = 1 if tag == -2 else max(j - i, l - k, int(tag >= 0))
             if length:
                 self.starts.append(self.total)
                 self.spans.append((i, j, k, l, tag))
@@ -413,7 +418,7 @@ class _Layout:
             x, y = j, l
         same(x, y, len(lines[0]) - x)
 
-    def draw(self, top, col, current, choices):
+    def draw(self, top, col, current, choices, refine=True):
         from bisect import bisect_right
         a, b = self.lines
         out = ([], [])
@@ -441,9 +446,14 @@ class _Layout:
                 flag += "?"
             elif choices is not None:
                 flag += "ABO"[choices[h]] if h in choices else "!"
+            elif h in self.equal:
+                flag += "="
             else:
                 flag += "+" if i == j else "-" if k == l else "~"
-            pair = self.inline(first, second)
+            if refine:
+                pair = self.inline(first, second)
+            else:
+                pair = [f"{_plain(text)} [{eol}]" for text, eol in (first, second)]
             for side, num, stop, string in zip(out, (x, y), (j, l), pair):
                 side.append(f"{flag}{num+1:4}  {string}" if num < stop else flag + "   .")
         return out, select
@@ -547,24 +557,20 @@ class _Doc:
 
 def _select(api, ident):
     """Select by stable id. switch-to-buffer would silently create missing names."""
-    start = api.buffer["id"]
-    while True:
-        if api.buffer["id"] == ident:
-            return api.buffer
-        api.run_command("next-buffer")
-        if api.buffer["id"] == start:
-            raise _Stop("Buffer was closed; quit and restart")
+    current = api.buffer
+    if current["id"] == ident:
+        return current
+    match = next((b for b in api.buffers() if b["id"] == ident), None)
+    if match:
+        api.run_command("switch-to-buffer", match["name"])
+        current = api.buffer
+        if current["id"] == ident:
+            return current
+    raise _Stop("Buffer was closed; quit and restart")
 
 
 def _inventory(api):
-    before = api.buffer
-    result = {}
-    while True:
-        info = api.buffer
-        result[info["id"]] = info
-        api.run_command("next-buffer")
-        if api.buffer["id"] == before["id"]:
-            return result
+    return {b["id"]: b for b in api.buffers()}
 
 
 def _file(path):
@@ -580,12 +586,15 @@ def _file(path):
 
 
 _HELP = (
-    ("n / p     next / previous", "j         jump to number"),
+    ("SPC n / DEL p  next / prev", "j         jump to number"),
     ("v / V     scroll 8 rows", "< / >     pan 12 characters"),
-    ("C-n / C-p scroll one", ".         center current"),
+    ("C-n / C-p scroll one", "C-l or .  center current"),
     ("a         A -> B", "b         B -> A"),
-    ("u / U     undo / redo", "r or !    refresh"),
-    ("w         ignore space/tab", "f         fold / unfold"),
+    ("ra / rb   restore A or B", "wa / wb   save A or B"),
+    ("u / U     undo / redo", "!         recompute"),
+    ("##        ignore space/tab", "f         fold / unfold"),
+    ("~         swap A and B", "|         toggle split"),
+    ("*         fine differences", "h         toggle highlight"),
     ("TAB       select save side", "C-x C-s   save selected"),
     ("+ add   - delete   ~ edit", '? coarse   "..." changed'),
     ("3-way: a/b/o pick A/B/base", "m apply to B   t preview"),
@@ -603,21 +612,24 @@ class _Session:
         self.rendered = {}
         self.visited = {}
         self.args = []
-        self.prompt = None
         self.split = self.help = self.preview = False
         self.ignore, self.fold = False, True
+        self.refine = self.highlight = True
         self.directory = None
         self.docs, self.undo, self.redo = [], [], []
         self.layout = self.merge = None
         self.index = self.top = self.col = 0
         self.target = 1
+        self.side_by_side = True
+        self.generation = 0
+        self.original = None
         self.stale = False
         self.closed = False
         self.ready = False
 
     def _new(self, key, mode):
         api = self.api
-        names = {b["name"] for b in _inventory(api).values()}
+        names = {b["name"] for b in api.buffers()}
         n = 1
         while (name := f"*cd-{key}{n}*") in names:
             n += 1
@@ -625,130 +637,25 @@ class _Session:
         api.run_command("switch-to-buffer", name)
         self.owned[key] = api.buffer
         self.rendered.pop(key, None)
-        api.set_mode(mode, "cpydiff", 1 if mode == _VIEW else 0, "DIFF TYPE LIMIT SKIP")
+        api.set_mode(mode, "cpydiff", 1, "DIFF TYPE LIMIT SKIP")
 
     def _check(self, key):
         info = _select(self.api, self.owned[key]["id"])
         if (info["name"] != self.owned[key]["name"] or info["path"] or
                 info["modified"] or info["revision"] != self.owned[key]["revision"] or
-                info["mode"] != _VIEW or not self.api.get_option("read_only")):
+                info["mode"] not in (_DIR_VIEW, _VIEW) or not self.api.get_option("read_only")):
             raise _Stop("View changed outside cpydiff; quit with M-x ediff-quit")
 
-    def _ask(self, jump=False):
-        api = self.api
-        if "input" not in self.owned:
-            self._new("input", _INPUT)
-        else:
-            self._input_check()
-        if jump:
-            title, candidates, default = "Jump to number", [], ""
-        else:
-            title = _TITLES[self.command][len(self.args)]
-            field = "name" if self.command == "ediff-buffers" else "path"
-            candidates = [info[field] for info in self.initial.values()
-                          if info[field] and info[field] not in self.args]
-            default = candidates[0] if candidates else ""
-            if self.command == "ediff-directories":
-                candidates, default = [], ""
-        suffix = "\n\n" + title + "  |  RET accept   Esc cancel"
-        if default:
-            suffix += "\nEmpty selects " + _safe(default)
-        if candidates:
-            suffix += "\nTAB cycles open buffers\n" + "\n".join(
-                "  " + _safe(s[:256]) for s in candidates[:100])
-        name = self.owned["input"]["name"]
-        api.log(name, suffix)
-        api.set_option("read_only", False)
-        self.owned["input"] = api.buffer
-        self.prompt = (jump, default, suffix, candidates)
-        api.status("Ediff | " + title + " on first line | RET accept, Esc cancel")
-
-    def _input_check(self):
-        api = self.api
-        info = _select(api, self.owned["input"]["id"])
-        if (info["path"] or info["mode"] != _INPUT or
-                info["name"] != self.owned["input"]["name"]):
-            raise _Stop("Input buffer changed outside cpydiff")
-        return info
-
-    def _clear_input(self):
-        # Only rewind the disposable form. Never clear or replace a user's undo log.
-        api = self.api
-        info = self._input_check()
-        if info["modified"]:
-            count = info["revision"] - self.owned["input"]["revision"]
-            try:
-                api.run_command("undo", count=min(count, 100000))
-            except RuntimeError:
-                # Revision counts edits and undo/redo, not just undo groups.
-                if api.buffer["modified"]:
-                    raise
-            if api.buffer["modified"]:
-                raise _Stop("Could not reset input; form retained")
-        api.set_option("read_only", True)
-        self.owned["input"] = api.buffer
-
-    def _answer(self, action):
-        api = self.api
-        jump, default, suffix, candidates = self.prompt
-        if action == "cancel":
-            if not jump:
-                self.close()
-                return
-            self._clear_input()
-            self.prompt = None
-            self._return_to_view()
-            self._drop("input")
-            self.draw()
-            return
-        info = self._input_check()
-        if info["size"] > _size(suffix) + 8192:
-            raise _Stop("Input too long; Esc cancels")
-        text = api.get_text()
-        value = text.removesuffix(suffix)
-        if not text.endswith(suffix) or "\r" in value or "\n" in value:
-            raise _Stop("Edit only the first line; Esc cancels")
-        if action == "cycle":
-            if candidates:
-                idx = candidates.index(value) + 1 if value in candidates else 0
-                item = candidates[idx % len(candidates)]
-                api.replace(0, _size(value), item)
-                api.point = _size(item)
-            return
-        value = value or default
-        if not value:
-            raise _Stop("Enter a value or press Esc")
-        if jump:
-            if not value.isascii() or not value.isdecimal() or len(value) > 8:
-                raise _Stop("Enter a number")
-            number = int(value)
-            if not 1 <= number <= self._count():
+    def _jump(self, value):
+        try:
+            if not (value.isascii() and value.isdecimal() and len(value) <= 8
+                    and 1 <= int(value) <= self._count()):
                 raise _Stop("Number outside range")
-        elif self.command == "ediff-buffers":
-            if not any(v["name"] == value for v in self.initial.values()):
-                raise _Stop("No such existing buffer")
-        elif self.command == "ediff-directories":
-            import os
-            value = os.path.realpath(os.path.expanduser(value))
-            if not os.path.isdir(value):
-                raise _Stop("Not a directory")
-        else:
-            _file(value)  # validate here, expand only once when visiting
-        self._clear_input()
-        self.prompt = None
-        if jump:
-            self.index = number - 1
-            self._return_to_view()
-            self._drop("input")
-            self.center()
+            self._left()
+            self._step("jump", int(value))
             self.draw()
-        else:
-            self.args.append(value)
-            if len(self.args) < len(_TITLES[self.command]):
-                self._ask()
-            else:
-                self._drop("input")
-                self.start()
+        except Exception as exc:
+            self.api.status("Ediff | " + _safe(str(exc)[:500]))
 
     def _visit(self, values):
         api = self.api
@@ -775,12 +682,15 @@ class _Session:
     def _split(self):
         api = self.api
         try:
-            api.run_command("split-window-right")
+            api.run_command("split-window-right" if self.side_by_side else "split-window-below")
         except RuntimeError:
             return
         api.run_command("other-window")
         try:
-            self._new("B", _VIEW)
+            if "B" in self.owned:
+                self._check("B")
+            else:
+                self._new("B", _VIEW)
         except Exception as exc:
             api.run_command("delete-window")
             if isinstance(exc, RuntimeError) and "Buffer limit reached" in str(exc):
@@ -796,7 +706,7 @@ class _Session:
             self.directory = (roots, _directories(roots), 0)
         else:
             self._build(self._visit(self.args))
-        self._new("A", _VIEW)
+        self._new("A", _DIR_VIEW if self.directory else _VIEW)
         if not self.directory:
             self._split()
         self.draw()
@@ -815,12 +725,30 @@ class _Session:
             lines = tuple(doc.lines for doc in docs)
             hunks = _diff(*(_keys(seq, ignore) for seq in lines))
         layout = _Layout(lines, hunks, self.fold)
+        self.generation += 1
+        self.original = (lines, hunks) if not merge else None
         self.layout, self.merge, self.docs = layout, merge, docs
         self.ignore, self.stale, self.preview = ignore, False, False
         self.index = min(self.index, max(len(hunks) - 1, 0))
         self.center()
 
-    def _reload(self, expected=None):
+    def _realign(self, docs, side, index):
+        # A single native edit or its undo only changes one region. Keep
+        # Ediff numbering and shift subsequent offsets on that side alone.
+        delta = len(docs[side].lines) - len(self.docs[side].lines)
+        hunks = list(self.layout.hunks)
+        if delta:
+            for h in range(index, len(hunks)):
+                region = list(hunks[h])
+                if h != index:
+                    region[2 * side] += delta
+                region[2 * side + 1] += delta
+                hunks[h] = tuple(region)
+        self.layout = _Layout(tuple(doc.lines for doc in docs), hunks, self.fold)
+        self.docs, self.index, self.stale = docs, index, False
+        self.center()
+
+    def _reload(self, expected=None, region=None):
         docs = []
         for doc in self.docs:
             info = _select(self.api, doc.info["id"])
@@ -832,17 +760,24 @@ class _Session:
         if external or (self.stale and expected is None):
             self.undo.clear()
             self.redo.clear()
-        self._build(docs, self.ignore, keep=not external)
+        if not external and region and region[0] == self.generation:
+            self._realign(docs, expected, region[1])
+        else:
+            self._build(docs, self.ignore, keep=not external)
         return external
 
     def _guard(self):
         if self.stale:
-            raise _Stop("Stale comparison; press r")
+            raise _Stop("Stale comparison; press !")
+        live = _inventory(self.api)
         for doc in self.docs:
-            info = _select(self.api, doc.info["id"])
+            info = live.get(doc.info["id"])
+            if not info:
+                raise _Stop("Buffer was closed; quit and restart")
             if not doc.matches(info):
                 self.stale = True
-                raise _Stop("Source changed; press r before editing")
+                raise _Stop("Source changed; press ! before editing")
+            doc.info["modified"] = info["modified"]
 
     def _count(self):
         return len(self.layout.hunks) if self.docs else len(self.directory[1])
@@ -915,7 +850,9 @@ class _Session:
             message = f"Ediff dirs {counter} | n/p j RET open r rescan q close"
         else:
             choices = self.merge.choices if self.merge else None
-            out, selected = self.layout.draw(self.top, self.col, self.index, choices)
+            out, selected = self.layout.draw(self.top, self.col, self.index, choices, self.refine)
+            if not self.highlight:
+                selected = []
             mode = "ignore SP/TAB" if self.ignore else "exact"
             if self.merge:
                 unresolved = count - len(choices)
@@ -926,7 +863,9 @@ class _Session:
                 if not self.preview and self.index in choices:
                     message = f"Merge {counter} picked {'ABO'[choices[self.index]]} | {mode} | t preview m apply"
             else:
-                message = f"Ediff {counter} {mode} | a A>B b B>A u/U TAB save:{'AB'[self.target]} ? q"
+                if count and self.index in self.layout.equal:
+                    mode = "identical block | ra/rb restore"
+                message = f"Ediff {counter} {mode} | a A>B b B>A wa/wb save ? q"
                 if count and self.layout.hunks[self.index][4]:
                     message = f"Ediff {counter} | coarse region, copying disabled"
             if not count and not self.merge:
@@ -969,7 +908,7 @@ class _Session:
         self.stale = True
         api.replace(start, end, replacement)
         self.target = side
-        self.undo.append(side)
+        self.undo.append((side, (self.generation, self.index)))
         self.redo.clear()
 
     def _apply(self):
@@ -991,7 +930,7 @@ class _Session:
         self.docs = self.docs[-2:]
         self.merge = None
         self.preview = False
-        self.undo = [1]
+        self.undo = [(1, None)]
         self.index = 0
         if self._reload(1):
             return "Applied to B; hook changed text. Review before saving."
@@ -1005,11 +944,13 @@ class _Session:
             raise _Stop("Press t to leave preview")
         start = self.layout.at[self.index]
         i, j, k, l, coarse = self.layout.hunks[self.index]
-        if not start - 2 <= self.top < start + max(j-i, l-k):
+        if not start - 2 <= self.top < start + max(1, j-i, l-k):
             raise _Stop("Press . to return to the selected block first")
         if coarse:
             raise _Stop("Coarse region; edit manually")
         if self.merge:
+            if action not in ("a", "b", "o"):
+                raise _Stop("Choose a, b or o in a merge")
             choices = self.merge.choices
             value = "abo".index(action)
             previous = choices.get(self.index)
@@ -1020,12 +961,20 @@ class _Session:
             return f"Conflict {self.index+1}: chose {('A','B','base')[value]} | n next, m apply"
         if action == "o":
             raise _Stop("Base is available in 3-way merge only")
-        side = int(action == "a")
-        if side:
-            self._replace(1, k, l, self.docs[0].lines, i, j)
+        if action in ("ra", "rb"):
+            side = int(action == "rb")
+            lines, hunks = self.original
+            source = lines[side]
+            x, y = hunks[self.index][2 * side:2 * side + 2]
         else:
-            self._replace(0, i, j, self.docs[1].lines, k, l)
-        if self._reload(side):
+            side = int(action == "a")
+            source = self.docs[1-side].lines
+            x, y = (i, j) if side else (k, l)
+        start, end = (k, l) if side else (i, j)
+        if self.docs[side].lines[start:end] == source[x:y]:
+            return "Region already matches"
+        self._replace(side, start, end, source, x, y)
+        if self._reload(side, (self.generation, self.index)):
             return "A hook changed the result. Review the buffer before saving."
 
     def _history(self, redo):
@@ -1046,28 +995,32 @@ class _Session:
                 self.merge.choices[index] = value
             self.center()
         else:
-            doc = self.docs[entry]
+            side, region = entry
+            doc = self.docs[side]
             _select(self.api, doc.info["id"])
             if self.api.get_option("read_only"):
                 raise _Stop("Destination is read-only")
             self.stale = True
             self.api.run_command("redo" if redo else "undo")
-            self.target = entry
-            if self._reload(entry):
+            self.target = side
+            if self._reload(side, region):
                 return "Hook changed the result; session history reset"
         dest.append(source.pop())
 
-    def _save(self):
+    def _save(self, side):
         if not self.docs or self.merge:
             raise _Stop("Apply a merge or open a file pair first")
         self._guard()
-        doc = self.docs[self.target]
+        doc = self.docs[side]
         info = _select(self.api, doc.info["id"])
         if not info["path"]:
             raise _Stop("Unnamed buffer; quit and use C-x C-w in that buffer")
         if not info["modified"]:
             return "Selected buffer is unchanged"
         self.api.save_file()
+        # A refused side-specific save must not silently redirect C-x C-s
+        # while the old target is still shown in the view.
+        self.target = side
         saved = self.api.buffer
         if doc.matches(saved):
             doc.info = saved
@@ -1087,12 +1040,17 @@ class _Session:
         if any(os.path.realpath(path) != os.path.join(os.path.realpath(root), name)
                for root, path in zip(roots, paths)):
             raise _Stop("Link or directory changed; rescan")
-        docs = self._visit(paths)
+        try:
+            self._build(self._visit(paths))
+        except Exception:
+            self._return_to_view()
+            self._release()
+            raise
         self.directory = roots, rows, self.index
-        self._build(docs)
         self.index = 0
         self.center()
         self._return_to_view()
+        self.api.set_mode(_VIEW, "cpydiff", 1)
         self._split()
 
     def _back(self):
@@ -1102,9 +1060,11 @@ class _Session:
             self.api.run_command("other-window")
             self.api.run_command("delete-window")
             self.split = False
+        if "B" in self.owned:
             self._drop("B")
             self.rendered.pop("B", None)
-        self.docs, self.layout = [], None
+        self.api.set_mode(_DIR_VIEW, "cpydiff", 1, "DIFF TYPE LIMIT SKIP")
+        self.docs, self.layout, self.original = [], None, None
         self.undo.clear()
         self.redo.clear()
         self.ignore, self.target = False, 1
@@ -1134,8 +1094,8 @@ class _Session:
             else:
                 self.index = max(0, min(self._count() - 1, self.index + delta))
                 self.center()
-        elif key == "save":
-            return self._save()
+        elif key in ("save", "wa", "wb"):
+            return self._save(self.target if key == "save" else int(key == "wb"))
         elif not self.docs:
             if key == "enter":
                 self._open_pair()
@@ -1156,8 +1116,37 @@ class _Session:
         elif key == "s":
             if not self.split:
                 self._split()
+        elif key == "|":
+            if self.split:
+                self.api.run_command("other-window")
+                self.api.run_command("delete-window")
+                self.split = False
+            self.side_by_side = not self.side_by_side
+            self._split()
+            if not self.split:
+                self.side_by_side = not self.side_by_side
+                self._split()
+                return "Not enough room for that split"
+        elif key == "~" and not self.merge:
+            self._guard()
+
+            def swapped(hunks):
+                return [(k, l, i, j, coarse) for i, j, k, l, coarse in hunks]
+
+            self.layout = _Layout(self.layout.lines[::-1], swapped(self.layout.hunks), self.fold)
+            lines, hunks = self.original
+            self.original = (lines[::-1], swapped(hunks))
+            self.docs.reverse()
+            self.target ^= 1
+            for history in (self.undo, self.redo):
+                history[:] = [(1-side, region) for side, region in history]
+            self.center()
         elif key == "d":
             self._back()
+        elif key == "*":
+            self.refine = not self.refine
+        elif key == "h":
+            self.highlight = not self.highlight
         elif key == "f":
             self.fold = not self.fold
             self.layout = _Layout(self.layout.lines, self.layout.hunks, self.fold)
@@ -1165,7 +1154,7 @@ class _Session:
         elif key == "w" and not self.merge:
             self._guard()
             self._build(self.docs, not self.ignore)
-        elif key in ("a", "b", "o"):
+        elif key in ("a", "b", "o", "ra", "rb"):
             return self._choose(key)
         elif key in ("u", "U"):
             return self._history(key == "U")
@@ -1188,17 +1177,12 @@ class _Session:
         if key in ("quit", "q"):
             self.close()
             return
-        if self.prompt:
-            if key not in ("accept", "cycle", "cancel"):
-                raise _Stop("RET to accept, Esc to cancel")
-            self._answer(key)
-            return
         self._left()
         if key == "j" and not self.help:
             if not self._count() or self.preview:
                 raise _Stop("No selectable difference")
             if api.argument_count == 1:
-                self._ask(True)
+                api.prompt(f"Jump to number (1-{self._count()}): ", self._jump)
                 return
             key = "jump"
         try:
@@ -1215,7 +1199,7 @@ class _Session:
         if (info and info["name"] == old["name"] and not info["path"] and
                 not info["modified"] and info["revision"] == old["revision"]):
             api.run_command("kill-buffer", info["name"])
-        elif info and info["mode"] in (_INPUT, _VIEW):
+        elif info and info["mode"] in (_DIR_VIEW, _VIEW):
             # Someone edited or saved the view. Keep it and its undo log,
             # but release the session keymap to make ordinary typing possible.
             original = api.buffer["id"]
@@ -1241,25 +1225,16 @@ class _Session:
         self.closed = True
         api = self.api
         warnings = []
-        left = self.owned.get("A", {}).get("id")
+        wanted = self.owned.get("A", {}).get("id")
         right = self.owned.get("B", {}).get("id")
-        form = self.owned.get("input", {}).get("id")
-        wanted = form if self.prompt else left
         found = False
         # There is no public pane inventory. Find our pane in display order.
         if wanted:
-            for _ in range(8):
+            for _ in range(api.buffer["window_count"]):
                 if api.buffer["id"] == wanted:
                     found = True
                     break
                 api.run_command("other-window")
-            if not found:
-                api.run_command("other-window", count=-8)
-        if found and self.prompt:
-            try:
-                self._clear_input()
-            except Exception:
-                warnings.append("input retained")
         if found and self.split:
             api.run_command("other-window")
             if api.buffer["id"] == right:
@@ -1280,13 +1255,17 @@ class _Session:
         api.status("Ediff closed" + (" | " + ", ".join(warnings) if warnings else ""))
 
 
-_KEYS = {key: key for key in "npabrjvVuU!q?wf<>.omtds"}
-_KEYS.update({"RET": "enter", "TAB": "tab", "C-x C-s": "save", "C-n": "down",
+_KEYS = {key: key for key in "npabjvVuU!q?f<>.omtds|~*h"}
+_KEYS.update({" ": "n", "DEL": "p", "<delete>": "p", "<backspace>": "p",
+              "C-l": ".", "^": "V", "r a": "ra", "r b": "rb",
+              "w a": "wa", "w b": "wb", "# #": "w", "W": "w",
+              "RET": "enter", "TAB": "tab", "C-x C-s": "save", "C-n": "down",
               "C-p": "up", "<down>": "down", "<up>": "up", "C-v": "v",
               "M-v": "V", "<next>": "v", "<prior>": "V", "C-/": "u",
               "C-_": "u", "C-x u": "u", "C-?": "U", "ESC": "q"})
-_FORM_KEYS = {"RET": "accept", "ESC": "cancel", "C-c C-k": "cancel",
-              "TAB": "cycle", "C-x C-s": "blocked", "C-x C-w": "blocked"}
+_DIR_KEYS = {key: action for key, action in _KEYS.items()
+             if action in ("n", "p", "j", ".", "v", "V", "up", "down", "enter", "?", "q")}
+_DIR_KEYS.update({"r": "!", "g": "!"})
 
 
 class _Controller:
@@ -1296,14 +1275,60 @@ class _Controller:
     def _bind(self, api):
         if self.bound:
             return
-        for mode, keys in ((_VIEW, _KEYS), (_INPUT, _FORM_KEYS)):
+        for mode, keys in ((_VIEW, _KEYS), (_DIR_VIEW, _DIR_KEYS)):
             for token, action in keys.items():
                 name = "cpydiff-key-" + str(ord(action) if len(action) == 1 else action)
                 api.add_command(name, lambda ed, k=action: self.call(ed, k))
                 api.bind_key(token, name, mode=mode)
         self.bound = True
 
-    def call(self, api, cmd):
+    def _ask(self, api, cmd, values=()):
+        # No session or temporary buffers exist yet. Dropping the callback
+        # on C-g discards even a partially answered sequence of prompts.
+        import os
+        title = _TITLES[cmd][len(values)]
+        origin = api.buffer
+        buffers = [origin, *(b for b in api.buffers() if b["id"] != origin["id"])]
+        kind = {"ediff-directories": "directory", "ediff-buffers": "buffer"}.get(cmd, "file")
+        field = "name" if kind == "buffer" else "path"
+        default = next((b[field] for b in buffers if b[field] and b[field] not in values), "")
+        if kind == "directory":
+            default = ""
+        root = origin["directory"] or os.path.dirname(origin["path"]) or os.getcwd()
+        initial = "" if kind == "buffer" else os.path.join(root, "")
+        shown = os.path.basename(default) if kind == "file" and os.path.dirname(default) == root else default
+        if len(shown) > 64:
+            shown = "…" + shown[-63:]
+        label = title + (f" (default {_safe(shown)})" if default else "") + ": "
+
+        def accept(value):
+            try:
+                if not value or (kind == "file" and value == initial and default):
+                    value = default
+                if not value:
+                    raise _Stop("Enter a value or press C-g")
+                if kind == "buffer":
+                    if not any(b["name"] == value for b in api.buffers()):
+                        raise _Stop("No such existing buffer")
+                else:
+                    value = os.path.join(root, os.path.expanduser(value))
+                    if kind == "file":
+                        _file(value)
+                    elif not os.path.isdir(value):
+                        raise _Stop("Not a directory")
+            except (OSError, ValueError, _Stop) as exc:
+                self._ask(api, cmd, values)
+                api.status("Ediff | " + _safe(str(exc)[:500]))
+                return
+            answers = values + (value,)
+            if len(answers) < len(_TITLES[cmd]):
+                self._ask(api, cmd, answers)
+            else:
+                self.call(api, cmd, answers)
+
+        api.prompt(label, accept, initial, kind=kind)
+
+    def call(self, api, cmd, answers=None):
         if self.busy:
             api.status("Ediff is busy")
             return
@@ -1313,24 +1338,26 @@ class _Controller:
                 if self.session:
                     raise _Stop("Already comparing; use M-x ediff-quit first")
                 self._bind(api)
-                session = self.session = _Session(api, cmd)
-                if api.argument is None:
-                    session._ask()
-                else:
+                if answers is None:
+                    if api.argument is None:
+                        self._ask(api, cmd)
+                        return
                     import json
                     values = json.loads(api.argument)
                     if not (isinstance(values, list) and len(values) == len(_TITLES[cmd])
                             and all(isinstance(s, str) and s and "\0" not in s for s in values)):
                         raise _Stop("Expected a JSON array of names or paths")
-                    session.args = values
-                    session.start()
+                    answers = values
+                session = self.session = _Session(api, cmd)
+                session.args = answers
+                session.start()
             elif self.session:
                 self.session.action(cmd)
             else:
                 api.status("No active Ediff session")
         except Exception as exc:
             session = self.session
-            if session and not session.closed and not session.ready and not session.prompt:
+            if session and not session.closed and not session.ready:
                 try:
                     session.close()
                 except Exception:

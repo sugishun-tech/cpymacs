@@ -14,10 +14,18 @@ def identity(st: os.stat_result) -> tuple[int, ...]:
     return (st.st_dev, st.st_ino, st.st_mode, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
 
 
-def _mode(path: Path) -> int:
+def _stamp(path: Path) -> tuple[int, ...]:
     if not path.name or path.name == "..":
         raise ValueError(f"Cannot operate on a directory root, . or ..: {path}")
-    return path.lstat().st_mode
+    return identity(path.lstat())
+
+
+def _verify(path, expected, touched=()):
+    # Earlier operations in the same batch may take a long time. Check again
+    # just before touching this name. A sibling hard link changes ctime.
+    actual = _stamp(path)
+    if actual != expected and not (expected[:2] in touched and actual[:-1] == expected[:-1]):
+        raise OSError(errno.ESTALE, "Source changed during operation", str(path))
 
 
 def _target(source: Path, destination: Path) -> Path:
@@ -64,22 +72,22 @@ def _copy_file(source: str | Path, target: str | Path) -> None:
     os.utime(target, ns=(before.st_atime_ns, before.st_mtime_ns))
 
 
-def _copy(source: Path, target: Path) -> None:
+def _copy(source: Path, target: Path, stamp) -> None:
     # Publish only complete copies. A failed tree copy leaves no partial target.
     with tempfile.TemporaryDirectory(dir=target.parent) as stage:
         staged = Path(stage) / "copy"
-        mode = source.lstat().st_mode
+        mode = stamp[2]
         if stat.S_ISLNK(mode):
             staged.symlink_to(os.readlink(source))
         elif stat.S_ISDIR(mode):
             shutil.copytree(source, staged, symlinks=True, copy_function=_copy_file)
         else:
             _copy_file(source, staged)
+        _verify(source, stamp)
         _rename(staged, target)
 
 
-def transfer(sources: list[Path], destination: Path, *, move: bool) -> list[Path]:
-    """Check the whole selection first, then publish each entry without replacing."""
+def _targets(sources: list[Path], destination: Path) -> list[Path]:
     if not sources:
         raise ValueError("No entries selected")
     if len(sources) > 1 and not destination.is_dir():
@@ -87,16 +95,29 @@ def transfer(sources: list[Path], destination: Path, *, move: bool) -> list[Path
     targets = [_target(path, destination) for path in sources]
     if len(set(targets)) != len(targets):
         raise ValueError("Several entries have the same destination")
+    return targets
+
+
+def transfer(sources: list[Path], destination: Path, *, move: bool) -> list[Path]:
+    """Check the whole selection first, then publish each entry without replacing."""
+    targets = _targets(sources, destination)
     parent = targets[0].parent.resolve(strict=True)
+    stamps = {path: _stamp(path) for path in sources}
+    moved = set()
     for path in sources:
-        if stat.S_ISDIR(_mode(path)) and parent.is_relative_to(path.resolve(strict=True)):
+        mode = stamps[path][2]
+        if not move and not (stat.S_ISLNK(mode) or stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
+            raise OSError(errno.EINVAL, "Cannot copy a special file", str(path))
+        if stat.S_ISDIR(mode) and parent.is_relative_to(path.resolve(strict=True)):
             raise ValueError(f"Destination is inside {path}")
     for count, (source, target) in enumerate(zip(sources, targets)):
         try:
+            _verify(source, stamps[source], moved)
             if move:
                 _rename(source, target)
+                moved.add(stamps[source][:2])
             else:
-                _copy(source, target)
+                _copy(source, target, stamps[source])
         except OSError as exc:
             if not count:
                 raise
@@ -106,15 +127,19 @@ def transfer(sources: list[Path], destination: Path, *, move: bool) -> list[Path
 
 def delete(sources: list[Path], *, recursive: bool = False) -> None:
     """Remove links themselves. Require explicit permission for nonempty trees."""
-    directories = {p for p in sources if stat.S_ISDIR(_mode(p))}
+    stamps = {path: _stamp(path) for path in sources}
+    directories = {p for p in sources if stat.S_ISDIR(stamps[p][2])}
+    removed = set()
     if not recursive:
         for path in directories:
             if next(path.iterdir(), None) is not None:
                 raise OSError(errno.ENOTEMPTY, "Directory not empty", str(path))
     for count, path in enumerate(sources):
         try:
+            _verify(path, stamps[path], removed)
             if path not in directories:
                 path.unlink()
+                removed.add(stamps[path][:2])
             elif recursive:
                 shutil.rmtree(path)
             else:
@@ -129,10 +154,33 @@ def mkdir(path: Path) -> None:
     path.mkdir()
 
 
+def links(sources: list[Path], destination: Path, *, symbolic: bool,
+          relative: bool = False) -> list[Path]:
+    targets = _targets(sources, destination)
+    stamps = {path: _stamp(path) for path in sources}
+    linked = set()
+    for source in sources:
+        if stat.S_ISDIR(stamps[source][2]) and not symbolic:
+            raise ValueError("Cannot hard-link a directory")
+    for count, (source, target) in enumerate(zip(sources, targets)):
+        try:
+            _verify(source, stamps[source], linked)
+            if symbolic:
+                # Resolve the destination directory, but always link to the
+                # selected entry itself (which may be a dangling symlink).
+                path = source.absolute()
+                if relative:
+                    path = os.path.relpath(path, target.parent.resolve(strict=True))
+                target.symlink_to(path)
+            else:
+                os.link(source, target, follow_symlinks=False)
+                linked.add(stamps[source][:2])
+        except OSError as exc:
+            if not count:
+                raise
+            raise OSError(f"Linked {count} of {len(sources)} entries: {exc}") from exc
+    return targets
+
+
 def link(source: Path, target: Path, *, symbolic: bool) -> None:
-    _mode(source)
-    target = _target(source, target)
-    if symbolic:
-        target.symlink_to(source.absolute())
-    else:
-        os.link(source, target, follow_symlinks=False)
+    links([source], target, symbolic=symbolic)

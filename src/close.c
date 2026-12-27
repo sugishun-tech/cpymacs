@@ -18,7 +18,7 @@ static void set_prompt(Editor *e,const char *label,const char *command) {
     size_t n=strlen(label);if(n>=sizeof e->prompt)n=sizeof e->prompt-1;
     n=utf8_complete_prefix(label,n);memcpy(e->prompt,label,n);e->prompt[n]=0;
     snprintf(e->prompt_command,sizeof e->prompt_command,"%s",command);
-    e->input[0]=0;e->input_point=0;
+    e->input[0]=0;e->input_point=0;e->history_index=0;
 }
 static void clear_query(Editor *e) {
     e->close_mode=CLOSE_NONE;e->close_count=e->close_index=0;
@@ -325,7 +325,7 @@ static bool long_answer(Editor *e,const char *key,bool killing,bool *handled) {
     if(killing && (!*e->input || !strcmp(e->input,"save and then kill"))) {clear_prompt(e);return save_current(e,NULL);}
     if(killing)editor_message(e,"Please answer yes, no, or save and then kill");
     else editor_message(e,"Please answer yes or no.");
-    e->input[0]=0;e->input_point=0;return true;
+    e->input[0]=0;e->input_point=0;e->history_index=0;return true;
 }
 bool editor_close_key(Editor *e,const char *key,bool *handled) {
     *handled=true;
@@ -335,6 +335,7 @@ bool editor_close_key(Editor *e,const char *key,bool *handled) {
     if(!strcmp(e->prompt_command,"close-save-file")) {
         if(strcmp(key,"RET")){*handled=false;return true;}
         if(!*e->input){editor_message(e,"A file name is required");return true;}
+        editor_remember_file(e);
         char path[CP_PROMPT_MAX];strcpy(path,e->input);clear_prompt(e);return save_current(e,path);
     }
     if(strcmp(e->prompt_command,"save-query-confirm")){*handled=false;return true;}

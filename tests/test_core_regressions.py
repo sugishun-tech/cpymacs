@@ -25,6 +25,70 @@ class CoreRegressions(unittest.TestCase):
         self.sessions.append(session)
         return session
 
+    def test_switch_default_and_kill_return_to_dired(self):
+        (self.directory / "日本.txt").write_text("one")
+        s = self.session(self.directory)
+        listing = s.pane["id"], s.pane["point"]
+        s.keys("RET")
+        self.assertEqual(s.text(), "one")
+        for _ in range(2):
+            s.keys("C-x", "b", "RET")
+            self.assertEqual((s.pane["id"], s.pane["point"]), listing)
+            s.keys("C-x", "b", "RET")
+            self.assertEqual(s.text(), "one")
+        s.keys("C-x", "k", "RET")
+        self.assertEqual((s.pane["id"], s.pane["point"]), listing)
+
+    def test_kill_restores_each_window_and_skips_closed_buffers(self):
+        s = self.session("--no-python")
+        s.command("switch-to-buffer", "first")
+        s.keys("C-x", "2")
+        s.command("switch-to-buffer", "shared")
+        s.keys("C-x", "o")
+        s.command("switch-to-buffer", "second")
+        s.command("switch-to-buffer", "shared")
+        s.keys("C-x", "k", "RET")
+        self.assertEqual([p["name"] for p in s.state["panes"]], ["first", "second"])
+        s.command("switch-to-buffer", "third")
+        s.command("kill-buffer", "second")
+        s.keys("C-x", "k", "RET")
+        self.assertEqual(s.pane["name"], "*scratch*")
+        s.keys("C-x", "o")
+        self.assertEqual(s.pane["name"], "first")
+
+    def test_listing_refresh_preserves_other_window_by_name(self):
+        for name in ("a", "b", "資料"):
+            (self.directory / name).touch()
+        s = self.session(self.directory)
+        s.keys("C-x", "2", "C-x", "o", "n", "n", "C-x", "o")
+        (self.directory / "c").touch()
+        for key in ("m", "(", "g", "s"):
+            s.keys(key, "C-x", "o")
+            at = s.text().encode()[s.pane["point"]:].decode().splitlines()[0]
+            self.assertEqual(at, "資料")
+            s.keys("C-x", "o")
+
+    def test_command_prefix_reaches_plugin_and_survives_nested_calls(self):
+        config = self.directory / "prefix.py"
+        config.write_text(
+            'def prefix(api):\n'
+            '    value = (api.argument_count, api.argument_explicit, api.argument_universal)\n'
+            '    api.run_command("beginning-of-line")\n'
+            '    assert value == (api.argument_count, api.argument_explicit, api.argument_universal)\n'
+            '    api.status(str(value))\n'
+            'api.add_command("test-prefix", prefix)\n'
+            'api.bind_key("C-c p", "test-prefix")\n'
+        )
+        s = self.session("--config", config)
+        for keys, expected in [
+                ((), (1, False, False)), (("M-1",), (1, True, False)),
+                (("M-4",), (4, True, False)), (("C-u",), (4, True, True)),
+                (("C-u", "C-u"), (16, True, True)), (("C-u", "4"), (4, True, False)),
+                (("M--",), (-1, True, False)), (("C-u", "M-x", "C-g"), (1, False, False))]:
+            for command in (("C-c", "p"), ("M-x", *"test-prefix", "RET")):
+                s.keys(*keys, *command)
+                self.assertEqual(s.state["message"], str(expected), (keys, command))
+
     def test_new_file_dot_alias_reuses_unsaved_buffer(self):
         target = self.directory / "new.txt"
         session = self.session()

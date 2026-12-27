@@ -216,9 +216,22 @@ static void draw_state(Terminal *terminal, char **cache, int *oldrows, int *oldc
     const char *input = json_string(state,"input","");
     const char *hint=*prompt?(*terminal->notice?terminal->notice:json_string(state,"message","")):"";
     json_object *choices=json_field(state,"completions");
-    int choice_rows=0;
-    if(*prompt && rows>=3 && json_object_is_type(choices,json_type_array) &&
-       json_object_array_length(choices)<=(size_t)rows-2)choice_rows=(int)json_object_array_length(choices);
+    int choice_rows=0,choice_count=0,choice_columns=1;
+    int selected=(int)json_int(state,"completion_index",-1);
+    bool focused=jbool(state,"completion_focus",false);
+    if(*prompt && rows>=3 && json_object_is_type(choices,json_type_array)){
+        int64_t columns=json_int(state,"completion_columns",1);
+        if(columns>0 && columns<=cols)choice_columns=(int)columns;
+        size_t count=json_object_array_length(choices);
+        if(count<=(size_t)(rows-2)*(size_t)choice_columns){
+            choice_count=(int)count;
+            choice_rows=(choice_count+choice_columns-1)/choice_columns;
+        }
+    }
+    bool list_cursor=focused && selected>=0 && selected<choice_count;
+    int cell_width=cols/choice_columns;
+    int heading=choice_rows && rows>=choice_rows+6?1:0;
+    int overlay=choice_rows+heading;
     /* Read pane geometry once, rather than repeating dictionary lookups for
        every visible row in both the comparison and painting passes. */
     size_t pane_count=json_object_array_length(panes);
@@ -249,6 +262,10 @@ static void draw_state(Terminal *terminal, char **cache, int *oldrows, int *oldc
         if(cursor_x>=cols)minibuffer_left=cursor_x-cols+1;
         cursor_x-=minibuffer_left;
     }
+    if(list_cursor){
+        cursor_y=rows-2-choice_rows+selected/choice_columns;
+        cursor_x=selected%choice_columns*cell_width+(cell_width>2?2:0);
+    }
     if (terminal->dragging) { cursor_y = terminal->mouse_y; cursor_x = terminal->mouse_x; }
     if (cursor_y < 0) cursor_y = 0; if (cursor_y >= rows) cursor_y = rows-1;
     if (cursor_x < 0) cursor_x = 0; if (cursor_x >= cols) cursor_x = cols-1;
@@ -261,7 +278,7 @@ static void draw_state(Terminal *terminal, char **cache, int *oldrows, int *oldc
         int previous_cursor=terminal->painted_body_cursor && screenrow==terminal->painted_cursor_y?terminal->painted_cursor_x:-1;
         /* Also repaint the old overlay when editing resumes or the last
            page is shorter. The underlying panes may be byte-for-byte equal. */
-        bool completion_row=(choice_rows && screenrow>=rows-2-choice_rows) ||
+        bool completion_row=(overlay && screenrow>=rows-2-overlay) ||
             (terminal->painted_completion_rows && screenrow>=rows-2-terminal->painted_completion_rows);
         if(compatible && cache[screenrow] && screenrow<rows-1 && !menu_row && !completion_row && current_cursor==previous_cursor &&
            same_row(layout,pane_count,screenrow))continue;
@@ -269,35 +286,54 @@ static void draw_state(Terminal *terminal, char **cache, int *oldrows, int *oldc
         FILE *out = open_memstream(&line,&length); if (!out) return;
         if (screenrow == rows-1) {
             fprintf(out,"\033[%d;1H",rows);
-            Paint paint = {.out=out, .limit=cols, .cursor=*prompt?cursor_x:-1, .face=-1};
+            Paint paint = {.out=out, .limit=cols, .cursor=*prompt && !list_cursor?cursor_x:-1, .face=-1};
             if (*prompt) {
                 int skip=minibuffer_left;
                 paint_scrolled(&paint,prompt,strlen(prompt),(int)json_int(state,"prompt_face",CP_FACE_PROMPT),&skip);
                 paint_scrolled(&paint,input,strlen(input),(int)json_int(state,"input_face",CP_FACE_DEFAULT),&skip);
+                if(*hint && (choice_rows || !strcmp(hint,"Sole completion") ||
+                    !strcmp(hint,"Complete, but not unique") || !strcmp(hint,"No completions"))){
+                    paint_text(&paint," [",2,CP_FACE_PROMPT);
+                    paint_text(&paint,hint,strlen(hint),CP_FACE_PROMPT);
+                    paint_text(&paint,"]",1,CP_FACE_PROMPT);
+                }
             } else {
                 const char *message = *terminal->notice ? terminal->notice : json_string(state,"message","");
                 paint_text(&paint,message,strlen(message),*terminal->notice?CP_FACE_ERROR:CP_FACE_DEFAULT);
             }
             paint_padding(&paint,0);
-        } else if(choice_rows && screenrow>=rows-2-choice_rows) {
-            int index=screenrow-(rows-2-choice_rows),selected=(int)json_int(state,"completion_index",-1);
+        } else if(overlay && screenrow>=rows-2-overlay) {
+            int row=screenrow-(rows-2-choice_rows);
             fprintf(out,"\033[%d;1H",screenrow+1);
-            Paint paint={.out=out,.limit=cols,.cursor=-1,.face=-1};
-            if(index==choice_rows) {
-                int64_t start=json_int(state,"completion_start",0),total=json_int(state,"completion_total",0);
+            Paint paint={.out=out,.limit=cols,.cursor=list_cursor && screenrow==cursor_y?cursor_x:-1,.face=-1};
+            int64_t start=json_int(state,"completion_start",0),total=json_int(state,"completion_total",0);
+            if(row<0){
+                char label[128];
+                snprintf(label,sizeof label,"%lld possible completion%s    %s",(long long)total,total==1?"":"s",
+                    focused?"TAB next  S-TAB previous  C-g minibuffer":"M-Down / M-Up preview   M-RET choose");
+                paint_text(&paint,label,strlen(label),CP_FACE_PROMPT);
+                paint_padding(&paint,CP_FACE_DEFAULT);
+            }else if(row==choice_rows) {
                 char label[180];
                 snprintf(label,sizeof label,"*Completions* %lld-%lld of %lld   %s",
-                    (long long)start+1,(long long)start+choice_rows,(long long)total,
-                    selected<0?"TAB page   M-v select":"n/p move   RET choose   q close");
+                    (long long)start+1,(long long)start+choice_count,(long long)total,
+                    focused?"n/p move   RET choose   q close":"TAB page   M-v select");
                 const char *title=*terminal->notice?terminal->notice:label;
                 paint_text(&paint,title,strlen(title),CP_FACE_MODELINE);
                 paint_padding(&paint,CP_FACE_MODELINE);
-            } else {
-                int face=index==selected?CP_FACE_REGION:CP_FACE_DEFAULT;
-                const char *name=json_object_get_string(json_object_array_get_idx(choices,(size_t)index));
-                paint_ascii(&paint,index==selected?"> ":"  ",2,face);
-                if(name)paint_text(&paint,name,strlen(name),face);
-                paint_padding(&paint,face);
+            }else{
+                for(int col=0;col<choice_columns;col++){
+                    int index=row*choice_columns+col;
+                    if(index>=choice_count)break;
+                    paint.limit=col==choice_columns-1?cols:(col+1)*cell_width;
+                    int face=index==selected?CP_FACE_REGION:CP_FACE_DEFAULT;
+                    const char *name=json_object_get_string(json_object_array_get_idx(choices,(size_t)index));
+                    if(cell_width>2)paint_ascii(&paint,index==selected?"> ":"  ",2,face);
+                    if(name)paint_text(&paint,name,strlen(name),face);
+                    paint_padding(&paint,CP_FACE_DEFAULT);
+                }
+                paint.limit=cols;
+                paint_padding(&paint,CP_FACE_DEFAULT);
             }
         } else for (size_t i = 0; i < pane_count; ++i) {
             const PanePaint *info=&layout[i];
@@ -372,7 +408,7 @@ static void draw_state(Terminal *terminal, char **cache, int *oldrows, int *oldc
     terminal->painted_cursor_x=cursor_x;terminal->painted_cursor_y=cursor_y;
     terminal->painted_body_cursor=body_cursor;
     terminal->painted_menu=terminal->menu;terminal->painted_menu_y=terminal->menu_y;
-    terminal->painted_completion_rows=choice_rows;
+    terminal->painted_completion_rows=overlay;
     snprintf(terminal->painted_hint,sizeof terminal->painted_hint,"%s",hint);
 }
 
@@ -626,7 +662,8 @@ static void sequence_key(const char *seq,char *key) {
         } else if(code==1) {
             bool word=modifier==3 || modifier==5 || modifier==7;
             switch(final) {
-            case 'A':mapped="<up>";break;case 'B':mapped="<down>";break;
+            case 'A':mapped=modifier==3?"M-<up>":"<up>";break;
+            case 'B':mapped=modifier==3?"M-<down>":"<down>";break;
             case 'C':mapped=word?"M-f":"<right>";break;
             case 'D':mapped=word?"M-b":"<left>";break;
             case 'H':mapped=word?"M-<":"<home>";break;

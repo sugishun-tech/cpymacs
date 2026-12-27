@@ -27,9 +27,10 @@ uint64_t editor_state_id(const Editor *e,int rows,int cols) {
     HASH(e->colors);HASH(e->quit);HASH(e->detach);HASH(e->input_point);
     STRING(e->message);STRING(e->prompt);STRING(e->prompt_command);STRING(e->input);STRING(e->key_prefix);STRING(e->theme);
     if(*e->prompt_command)STRING(e->prompt_directory);
+    HASH(e->completion_tab);HASH(e->completion_cx);HASH(e->completion_quote);HASH(e->history_index);
     if(e->completions){
         HASH(e->completion_generation);HASH(e->completion_index);
-        HASH(e->completion_focus);HASH(e->completion_pending);
+        HASH(e->completion_focus);HASH(e->completion_preview);
     }
     HASH(e->search_buffer);HASH(e->search_has_match);HASH(e->search_match_start);HASH(e->search_match_end);
     HASH(e->search_revision);HASH(e->search_failed);HASH(e->search_backward);HASH(e->search_wrapped);STRING(e->search_good);
@@ -213,9 +214,12 @@ json_object *editor_snapshot(Editor *e,int rows,int cols) {
     json_object *out=json_object_new_object(),*panes=json_object_new_array(),*colors=json_object_new_array();
     json_set_int(out,"protocol",1);json_set_int(out,"kill_generation",(int64_t)e->kill_generation);json_set_int(out,"rows",rows);json_set_int(out,"cols",cols);json_set_string(out,"message",e->message);
     json_set_string(out,"prompt",e->prompt);json_set_string(out,"input",e->input);json_set_int(out,"input_point",(int64_t)e->input_point);
-    if(e->completions && !e->completion_pending) {
+    if(e->completions) {
         /* Send one page, even for directories with many thousands of names. */
-        size_t total=json_object_array_length(e->completions),limit=editor_completion_rows(rows);
+        size_t columns=editor_completion_columns(e);
+        size_t total=json_object_array_length(e->completions),limit=editor_completion_rows(rows)*columns;
+        json_set_int(out,"completion_columns",(int64_t)columns);
+        json_object_object_add(out,"completion_focus",json_object_new_boolean(e->completion_focus));
         size_t first=e->completion_index/limit*limit;
         json_object *page=json_object_new_array();
         for(size_t i=first;i<total && i<first+limit;i++)
@@ -223,7 +227,7 @@ json_object *editor_snapshot(Editor *e,int rows,int cols) {
         json_object_object_add(out,"completions",page);
         json_set_int(out,"completion_start",(int64_t)first);
         json_set_int(out,"completion_total",(int64_t)total);
-        json_set_int(out,"completion_index",e->completion_focus?(int64_t)(e->completion_index-first):-1);
+        json_set_int(out,"completion_index",(e->completion_focus || e->completion_preview)?(int64_t)(e->completion_index-first):-1);
     }
     bool isearch=!strncmp(e->prompt_command,"isearch-",8),replacing=!strcmp(e->prompt_command,"query-step");
     json_set_int(out,"prompt_face",isearch && e->search_failed?CP_FACE_ERROR:CP_FACE_PROMPT);

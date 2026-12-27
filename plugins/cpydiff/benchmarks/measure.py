@@ -88,7 +88,7 @@ def diff_editor(home, kind, a, b, repeats=7):
             message = snapshot["message"]
             if n >= 0:
                 samples["open"].append(duration)
-            for key in ("n","p","v","V",".","r","a","q"):
+            for key in ("n","p","v","V",".","!","a","q"):
                 duration, snap = timed(e.keys,key)
                 if n >= 0:
                     samples[key].append(duration)

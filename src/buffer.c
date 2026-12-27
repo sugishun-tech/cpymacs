@@ -42,8 +42,23 @@ void editor_message(Editor *e,const char *fmt,...) {
 }
 void editor_switch(Editor *e,Buffer *b) {
     for(size_t i=0;i<e->buffer_count;i++) if(e->buffers[i]==b) { Pane *pane=&e->panes[e->active_pane];
-        if(pane->buffer!=b->id)*pane=(Pane){.buffer=b->id,.point=b->point};
+        if(pane->buffer!=b->id)*pane=(Pane){.buffer=b->id,.point=b->point,.previous_buffer=pane->buffer};
+        if(!e->close_mode)b->last_selected=++e->selection_serial;
         e->current=(int)i;return; }
+}
+/* C-x b RET prefers a recent buffer that isn't already on screen. Keep
+   creation order intact for next-buffer and for plugins enumerating buffers. */
+Buffer *editor_other_buffer(Editor *e,const Buffer *skip) {
+    Buffer *best=NULL;bool visible=false;
+    for(size_t i=0;i<e->buffer_count;i++) {
+        Buffer *candidate=e->buffers[i];if(candidate==skip)continue;
+        bool shown=false;
+        for(int j=0;j<e->pane_count;j++)if(e->panes[j].buffer==candidate->id){shown=true;break;}
+        if(!best || (visible && !shown) || (visible==shown && candidate->last_selected>best->last_selected)) {
+            best=candidate;visible=shown;
+        }
+    }
+    return best;
 }
 /* Commands and completion identify buffers by display name. Keep names
  * unique even for an unsaved scratch buffer and a file with the same leaf. */
@@ -71,6 +86,7 @@ void editor_init(Editor *e) {
     unsigned long c[]=CP_CYBERPUNK_COLORS;
     memcpy(e->colors,c,sizeof c); e->pane_count=1;
     Buffer *b=editor_new_buffer(e,"*scratch*"); e->panes[0].buffer=b->id;
+    b->last_selected=++e->selection_serial;
     editor_windows_init(e);
     editor_default_bindings(e);
     editor_message(e,"cpymacs | C-x C-f open | C-x C-s save | C-x C-c quit | M-x commands");
@@ -95,18 +111,22 @@ static void free_buffer(Buffer *b) {
 void editor_drop_buffer(Editor *e,Buffer *b) {
     if(plugins_in_hook()){editor_message(e,"Cannot close buffers from an editor hook");return;}
     if(e->buffer_count==1)editor_new_buffer(e,"*scratch*");
-    Buffer *fallback=NULL,*selected=editor_buffer(e);
-    for(size_t i=0;i<e->buffer_count;i++)if(e->buffers[i]!=b){fallback=e->buffers[i];break;}
+    Buffer *fallback=editor_other_buffer(e,b),*selected=editor_buffer(e);
     if(!fallback)return;
-    if(selected==b)selected=fallback;
-    for(int i=0;i<e->pane_count;i++)if(e->panes[i].buffer==b->id){e->panes[i].buffer=fallback->id;e->panes[i].point=fallback->point;e->panes[i].top=e->panes[i].left=0;}
+    for(int i=0;i<e->pane_count;i++)if(e->panes[i].buffer==b->id) {
+        Buffer *previous=editor_by_id(e,e->panes[i].previous_buffer);
+        if(!previous || previous==b)previous=fallback;
+        e->panes[i]=(Pane){.buffer=previous->id,.point=previous->point};
+        if(i==e->active_pane)selected=previous;
+    }
     for(size_t i=0;i<e->buffer_count;i++)if(e->buffers[i]==b){memmove(e->buffers+i,e->buffers+i+1,(e->buffer_count-i-1)*sizeof(Buffer*));e->buffer_count--;break;}
     editor_recovery_forget(e,b);free_buffer(b);editor_switch(e,selected);
 }
 void editor_destroy(Editor *e) {
     editor_recovery_destroy(e);
     plugins_shutdown(e);
-    if(e->completions)json_object_put(e->completions);
+    editor_clear_completions(e);
+    for(size_t i=0;i<e->history_count;i++)free(e->file_history[i]);
     for(size_t i=0;i<e->buffer_count;i++)free_buffer(e->buffers[i]);
     for(int i=0;i<e->kill_count;i++)free(e->kill_ring[i]);
     for(size_t i=0;i<e->macro_len;i++)free(e->macro_keys[i]);free(e->macro_keys);

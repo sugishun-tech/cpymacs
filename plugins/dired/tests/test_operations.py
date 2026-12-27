@@ -153,6 +153,52 @@ class Operations(unittest.TestCase):
         self.assertTrue(self.folder.exists())
         self.assertEqual((target / self.file.name).read_text(), "hello")
 
+    def test_batch_delete_rechecks_later_entries(self):
+        victim = self.root / "second"
+        victim.write_text("old")
+        replacement = self.root / "replacement"
+        replacement.write_text("new")
+        unlink = Path.unlink
+
+        def change_next(path):
+            unlink(path)
+            if path == self.file:
+                replacement.replace(victim)
+
+        with patch.object(Path, "unlink", change_next):
+            with self.assertRaisesRegex(OSError, "Deleted 1 of 2.*changed"):
+                ops.delete([self.file, victim])
+        self.assertEqual(victim.read_text(), "new")
+
+    def test_batch_with_hardlinked_siblings(self):
+        sibling = self.root / "second"
+        os.link(self.file, sibling)
+        sources = [self.file, sibling]
+        linked = ops.links(sources, self.folder, symbolic=False)
+        self.assertTrue(all(self.file.samefile(path) for path in linked))
+        ops.delete(linked)
+        ops.transfer(sources, self.folder, move=True)
+        self.assertTrue(linked[0].samefile(linked[1]))
+
+    def test_link_preflight_and_relative_alias(self):
+        with self.assertRaisesRegex(ValueError, "hard-link"):
+            ops.links([self.file, self.folder], self.folder, symbolic=False)
+        self.assertFalse((self.folder / self.file.name).exists())
+        subdir = self.folder / "subdir"
+        subdir.mkdir()
+        alias = self.root / "alias"
+        alias.symlink_to(subdir)
+        target, = ops.links([self.file], alias, symbolic=True, relative=True)
+        self.assertEqual(target.readlink(), Path("../..") / self.file.name)
+        self.assertTrue(target.samefile(self.file))
+
+    def test_batch_special_file_is_rejected_before_copying(self):
+        fifo = self.root / "fifo"
+        os.mkfifo(fifo)
+        with self.assertRaises(OSError):
+            ops.transfer([self.file, fifo], self.folder, move=False)
+        self.assertEqual(list(self.folder.iterdir()), [])
+
 
 if __name__ == "__main__":
     unittest.main()
