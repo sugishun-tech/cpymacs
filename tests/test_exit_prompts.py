@@ -238,6 +238,44 @@ class ExitPrompts(unittest.TestCase):
         self.assertEqual(session.text(), "prefix\none\nTWO\nthree\n")
         self.assertEqual(path.read_text(), session.text())
 
+    def test_save_hook_eol_conversion_preserves_each_parked_point(self):
+        config = self.directory / "save-hook.py"
+        config.write_text(
+            "from cpymacs import api\n"
+            "api.on('before_save', lambda editor: editor.run_command('set-line-ending', 'crlf'))\n"
+        )
+        path = self.file()
+        session = self.session("--config", config, path)
+        session.set("a\n日\n本\nx", point=2)
+        session.keys("C-x", "3", "C-x", "o")
+        session.request("point", byte=6)
+        session.keys("C-x", "s", "y")
+        self.assertEqual(path.read_bytes(), "a\r\n日\r\n本\r\nx".encode())
+        self.assertEqual([p["point"] for p in session.state["panes"]], [3, 8])
+
+    def test_write_file_prompt_cannot_be_redirected_to_another_buffer(self):
+        session = self.session("--no-python")
+        session.set("unsaved original")
+        target = self.directory / "copy"
+        session.command("write-file")
+        session.request("insert", text=str(target))
+        session.command("switch-to-buffer", "other", expected=False)
+        session.request("open", path=str(self.file()), expected=False)
+        self.assertFalse(target.exists())
+        session.keys("RET")
+        self.assertEqual(target.read_text(), "unsaved original")
+
+    def test_replace_prompt_keeps_the_buffer_that_started_it(self):
+        session = self.session("--no-python")
+        session.set("first first")
+        session.command("replace-string")
+        session.request("insert", text="first")
+        session.command("switch-to-buffer", "other", expected=False)
+        session.keys("RET", "x")
+        session.request("open", path=str(self.file()), expected=False)
+        session.keys("RET")
+        self.assertEqual(session.text(), "x x")
+
     def test_tiny_terminal_preview_failure_keeps_editing_buffer(self):
         session, path = self.changed_file()
         session.request("snapshot", rows=2, cols=1)

@@ -32,7 +32,7 @@ def _path(root: Path, answer: str) -> Path:
 def _interactive(api, action, *args):
     try:
         action(*args)
-    except (OSError, RuntimeError, ValueError, re.error) as exc:
+    except (OSError, RuntimeError, ValueError, OverflowError, re.error) as exc:
         api.status(display(str(exc)))
 
 
@@ -410,6 +410,7 @@ class Dired:
 
     def action(self, v, row, command, selected):
         api = self.api
+        expected = {v.directory / entry.name: entry.stamp for entry in selected}
         single = len(selected) == 1
         what = display(selected[0].name) if single else f"[{len(selected)} files]"
         if command in {"dired-do-delete", "dired-do-flagged-delete"}:
@@ -426,7 +427,7 @@ class Dired:
                     return _ask(api, f"Recursively delete {what} and all contents (yes or no) ",
                                 partial(confirm, recursive=True), kind="confirm")
                 try:
-                    operations.delete(paths, recursive=recursive)
+                    operations.delete(paths, recursive=recursive, expected=expected)
                 finally:
                     self.refresh(v, row)
                 api.status(f"Deleted {what}")
@@ -446,9 +447,9 @@ class Dired:
             try:
                 if verb in ("Hardlink", "Symlink", "Relative symlink"):
                     focus = operations.links(paths, target, symbolic=verb != "Hardlink",
-                                             relative=verb == "Relative symlink")[0]
+                                             relative=verb == "Relative symlink", expected=expected)[0]
                 else:
-                    destinations = operations.transfer(paths, target, move=move)
+                    destinations = operations.transfer(paths, target, move=move, expected=expected)
                     focus = destinations[0]
                     for source, dest in zip(paths, destinations):
                         if dest.parent.resolve() == v.directory:

@@ -28,6 +28,17 @@ def _verify(path, expected, touched=()):
         raise OSError(errno.ESTALE, "Source changed during operation", str(path))
 
 
+def _stamps(sources, expected):
+    # Preserve the selection's identity across the UI/operation boundary.
+    # Check the entire batch before changing even the first file, then check
+    # each entry again as it is processed. Direct callers can omit a listing.
+    if expected is None:
+        return {path: _stamp(path) for path in sources}
+    for path in sources:
+        _verify(path, expected[path])
+    return expected
+
+
 def _target(source: Path, destination: Path) -> Path:
     target = destination / source.name if destination.is_dir() else destination
     if "\0" in str(target):
@@ -98,11 +109,11 @@ def _targets(sources: list[Path], destination: Path) -> list[Path]:
     return targets
 
 
-def transfer(sources: list[Path], destination: Path, *, move: bool) -> list[Path]:
+def transfer(sources: list[Path], destination: Path, *, move: bool, expected=None) -> list[Path]:
     """Check the whole selection first, then publish each entry without replacing."""
     targets = _targets(sources, destination)
     parent = targets[0].parent.resolve(strict=True)
-    stamps = {path: _stamp(path) for path in sources}
+    stamps = _stamps(sources, expected)
     moved = set()
     for path in sources:
         mode = stamps[path][2]
@@ -125,9 +136,9 @@ def transfer(sources: list[Path], destination: Path, *, move: bool) -> list[Path
     return targets
 
 
-def delete(sources: list[Path], *, recursive: bool = False) -> None:
+def delete(sources: list[Path], *, recursive: bool = False, expected=None) -> None:
     """Remove links themselves. Require explicit permission for nonempty trees."""
-    stamps = {path: _stamp(path) for path in sources}
+    stamps = _stamps(sources, expected)
     directories = {p for p in sources if stat.S_ISDIR(stamps[p][2])}
     removed = set()
     if not recursive:
@@ -155,9 +166,9 @@ def mkdir(path: Path) -> None:
 
 
 def links(sources: list[Path], destination: Path, *, symbolic: bool,
-          relative: bool = False) -> list[Path]:
+          relative: bool = False, expected=None) -> list[Path]:
     targets = _targets(sources, destination)
-    stamps = {path: _stamp(path) for path in sources}
+    stamps = _stamps(sources, expected)
     linked = set()
     for source in sources:
         if stat.S_ISDIR(stamps[source][2]) and not symbolic:

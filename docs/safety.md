@@ -138,7 +138,11 @@ idle polling also checks for due work, even without a new key. Use
 and EOF attempt a final checkpoint outside signal handlers. Successful saves
 and explicit discard clean up the corresponding copies. Even when the buffer
 revision has not changed, a due or forced check now verifies the checkpoint
-path and metadata. It attempts to replace a missing or altered checkpoint.
+path and metadata. The editor holds one close-on-exec file descriptor per
+live checkpoint to identify its file. If another file replaces a checkpoint
+or a hard link appears, the editor leaves that entry alone and writes its
+next copy under a new name. External writers can still race the final
+filesystem operation. Avoid editing the checkpoint directory during a session.
 
 A checkpoint can contain the exact text that triggered a save warning.
 A failed checkpoint reports a problem and leaves the original alone. SIGKILL,
@@ -160,8 +164,10 @@ python3 tools/recover.py --list
 python3 tools/recover.py --extract /absolute/path/session-example.cpr --output recovered-copy.py
 ```
 
-The `.cpr` format contains metadata and raw text. Open the extracted file
-to compare it with the saved version.
+The `.cpr` format contains metadata and raw text. A buffer label over
+4096 UTF-8 bytes is shortened with `name_truncated` set to true. The path
+and file bytes stay intact. Open the extracted file to compare it with the
+saved version.
 
 ## Independent text check
 

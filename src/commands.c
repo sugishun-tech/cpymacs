@@ -235,6 +235,38 @@ static size_t normalized_point(const char *s,size_t at,size_t newline_width) {
     }
     return result;
 }
+/* Line-ending conversion replaces a span that may cover many windows'
+ * points. Save live and temporarily hidden markers by logical position,
+ * then remap them before any hook can observe the new text. */
+typedef struct {
+    Pane *pane;
+    size_t row,offset;
+} LineMarker;
+typedef struct {
+    LineMarker items[CP_MAX_PANES*2+CP_EDIT_PANES];
+    size_t count;
+} LineMarkers;
+static void remember_lines(Editor *e,Buffer *b,LineMarkers *markers) {
+    markers->count=0;
+    Pane *groups[]={e->panes,e->completion.original,e->close_origin_views};
+    int counts[]={e->pane_count,e->completion.saved_count,e->close_mode?e->close_origin_count:0};
+    for(size_t g=0;g<sizeof groups/sizeof *groups;g++)for(int i=0;i<counts[g];i++) {
+        Pane *pane=&groups[g][i];
+        if(pane->buffer!=b->id)continue;
+        size_t point=pane==&e->panes[e->active_pane]?b->point:pane->point;
+        /* A byte position inside CRLF maps past the normalized newline,
+           just as normalized_point treats a prefix ending in CR. */
+        if(point && text_byte(&b->text,point)=='\n' && text_byte(&b->text,point-1)=='\r')point++;
+        size_t row=text_line_of(&b->text,point);
+        markers->items[markers->count++]=(LineMarker){pane,row,point-text_line_start(&b->text,row)};
+    }
+}
+static void restore_lines(Buffer *b,const LineMarkers *markers) {
+    for(size_t i=0;i<markers->count;i++) {
+        const LineMarker *m=&markers->items[i];
+        m->pane->point=text_line_start(&b->text,m->row)+m->offset;
+    }
+}
 static bool set_line_ending(Editor *e,const char *argument) {
     Buffer *b=editor_buffer(e);
     if(!argument){editor_prompt(e,"Line ending (lf/crlf/cr): ","set-line-ending","");return true;}
@@ -250,14 +282,13 @@ static bool set_line_ending(Editor *e,const char *argument) {
     if(converted) {
         size_t point=normalized_point(original,b->point,crlf?2:1);
         size_t mark=normalized_point(original,b->mark,crlf?2:1);
-        size_t pane_points[CP_MAX_PANES];
-        for(int i=0;i<e->pane_count;i++)if(e->panes[i].buffer==b->id)
-            pane_points[i]=normalized_point(original,i==e->active_pane?b->point:e->panes[i].point,crlf?2:1);
+        LineMarkers markers;
+        remember_lines(e,b,&markers);
         unsigned char before=b->crlf?2:b->cr_only?3:1;
         bool ok=editor_set_text_deferred(e,converted,strlen(converted));free(converted);
         if(!ok){free(original);return false;}
         b->point=point;b->mark=mark;
-        for(int i=0;i<e->pane_count;i++)if(e->panes[i].buffer==b->id)e->panes[i].point=pane_points[i];
+        restore_lines(b,&markers);
         Edit *d=&b->history[b->history_pos-1];
         d->after_point=point;d->after_mark=mark;d->before_eol=before;d->after_eol=crlf?2:cr_only?3:1;
     }
@@ -290,15 +321,8 @@ static bool undo(Editor *e,bool redo,long n) {
         uint64_t group=b->history[redo?b->history_pos:b->history_pos-1].group;
         do {
             Edit *d=&b->history[redo?b->history_pos:b->history_pos-1];
-            size_t pane_rows[CP_MAX_PANES],pane_offsets[CP_MAX_PANES];
-            /* EOL conversion replaces a large span without changing line
-               contents. Preserve live pane markers by line and in-line byte
-               offset, including panes created or moved since the edit. */
-            if(d->before_eol)for(int i=0;i<e->pane_count;i++)if(e->panes[i].buffer==b->id) {
-                size_t point=e->panes[i].point;
-                pane_rows[i]=text_line_of(&b->text,point);
-                pane_offsets[i]=point-text_line_start(&b->text,pane_rows[i]);
-            }
+            LineMarkers markers;
+            if(d->before_eol)remember_lines(e,b,&markers);
             editor_lex_invalidate(b,d->at);
             text_exchange(&b->text,d->at,redo?d->removed_len:d->added_len,&d->inactive);
             unsigned char selection=redo?d->after_selection:d->before_selection;
@@ -307,12 +331,8 @@ static bool undo(Editor *e,bool redo,long n) {
                starts a fresh region. Restore the visible mouse selection. */
             b->mark_active=(selection&6)==6;
             b->selection_origin=(selection&4)?CP_SELECTION_MOUSE:CP_SELECTION_KEYBOARD;
-            if(d->before_eol) {
-                for(int i=0;i<e->pane_count;i++)if(e->panes[i].buffer==b->id) {
-                    size_t start=text_line_start(&b->text,pane_rows[i]),end=text_line_end(&b->text,pane_rows[i]);
-                    e->panes[i].point=start+(pane_offsets[i]>end-start?end-start:pane_offsets[i]);
-                }
-            } else editor_relocate_panes(e,b,d->at,redo?d->removed_len:d->added_len,redo?d->added_len:d->removed_len);
+            if(d->before_eol)restore_lines(b,&markers);
+            else editor_relocate_panes(e,b,d->at,redo?d->removed_len:d->added_len,redo?d->added_len:d->removed_len);
             b->point=redo?d->after_point:d->before_point; b->mark=redo?d->after_mark:d->before_mark;
             b->state=redo?d->after_state:d->before_state;
             if(d->before_eol){unsigned char ending=redo?d->after_eol:d->before_eol;b->crlf=ending==2;b->cr_only=ending==3;}
@@ -1026,8 +1046,11 @@ static bool buffer_key(Editor *e,const char *key) {
 bool editor_external_yank(Editor *e,const char *s) {
     if(!utf8_valid(s,strlen(s)))return false;
     if(!*s)return true;
+    if(editor_buffer(e)->readonly){editor_message(e,"Buffer is read-only");return false;}
     editor_copy(e,s);
-    return editor_command(e,"yank",NULL,1,false);
+    if(!editor_command(e,"yank",NULL,1,false))return false;
+    e->key_prefix[0]=0;e->prefix_set=e->prefix_digits=e->prefix_negative=false;
+    return true;
 }
 
 /* Programmatic insertion and the internal clipboard preserve raw bytes. */

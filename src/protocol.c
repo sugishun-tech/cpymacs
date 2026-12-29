@@ -15,6 +15,11 @@ static bool field_type(json_object *req,const char *name,enum json_type type,boo
 static json_object *failure(const char *message) {
     json_object *r=json_object_new_object();json_object_object_add(r,"ok",json_object_new_boolean(false));json_set_string(r,"error",message);return r;
 }
+static void echo_id(json_object *response,json_object *req) {
+    /* json-c represents an explicit JSON null by a NULL pointer. */
+    json_object *id=NULL;
+    if(json_object_object_get_ex(req,"id",&id))json_object_object_add(response,"id",json_object_get(id));
+}
 static bool safe_values(json_object *value) {
     if(!value)return true;
     if(json_object_is_type(value,json_type_string))
@@ -52,12 +57,16 @@ static bool drag_selection(Editor *e,json_object *req) {
     if(!coordinates(e,req,"pane",&target,&b,&at) ||
        !field_type(req,"source_pane",json_type_int,true) ||
        !field_type(req,"start",json_type_int,true) || !field_type(req,"end",json_type_int,true) ||
+       !field_type(req,"buffer_id",json_type_int,false) ||
        !field_type(req,"revision",json_type_int,true) || !field_type(req,"copy",json_type_boolean,false)){
         editor_message(e,"Invalid drag coordinates or source range");return false;
     }
     int64_t source=json_int(req,"source_pane",-1),a=json_int(req,"start",-1),z=json_int(req,"end",-1),revision=json_int(req,"revision",-1);
     if(source<0 || source>=e->pane_count || e->panes[source].buffer!=b->id){editor_message(e,"Drag between different buffers is not supported; use copy/paste");return false;}
-    if(a<0 || z<=a || (uint64_t)z>text_size(&b->text) || revision<0 || (uint64_t)revision!=b->revision ||
+    /* Revisions are local to one buffer. A shared client can switch the
+       source pane between mouse-down and release without changing the number. */
+    if(json_int(req,"buffer_id",b->id)!=b->id ||
+       a<0 || z<=a || (uint64_t)z>text_size(&b->text) || revision<0 || (uint64_t)revision!=b->revision ||
        !text_boundary(&b->text,(size_t)a) || !text_boundary(&b->text,(size_t)z)){
         editor_message(e,"Drag cancelled: the source changed or is invalid");return false;
     }
@@ -104,22 +113,30 @@ json_object *editor_request(Editor *e,json_object *req) {
     if((e->completion.focused || e->completion.body || e->completion.only) && !strcmp(op,"command") &&
        strcmp(json_string(req,"name",""),"keyboard-quit") && strcmp(json_string(req,"name",""),"kill-emacs"))
         return failure("Return to the minibuffer before running another command");
-    /* A separate client must not change the target of an outstanding
-       save/kill confirmation. Keep the prompt live for keys or C-g. */
-    if((e->close_mode || e->python_prompt) && (!strcmp(op,"open") || !strcmp(op,"save") ||
-       !strcmp(op,"replace") || !strcmp(op,"set_text") || !strcmp(op,"point") ||
-       (!strcmp(op,"command") && strcmp(json_string(req,"name",""),"keyboard-quit") &&
-        strcmp(json_string(req,"name",""),"kill-emacs"))))
-        return failure(e->python_prompt?"Finish or cancel the plugin prompt first":"Finish or cancel the save/close prompt first");
-    if(!strcmp(op,"open") || !strcmp(op,"replace") || !strcmp(op,"set_text") ||
-       !strcmp(op,"point"))e->last_kind=0;
+    /* These prompts apply their answer to the initiating buffer. A direct
+       request from another client must not redirect a save or replacement.
+       Keep query-step and incremental search interruptible, as before. */
+    bool bound_prompt=!strcmp(e->prompt_command,"write-file") ||
+        !strcmp(e->prompt_command,"replace-from") || !strcmp(e->prompt_command,"replace-to") ||
+        !strcmp(e->prompt_command,"query-from") || !strcmp(e->prompt_command,"query-to") ||
+        !strcmp(e->prompt_command,"set-line-ending");
+    if((e->close_mode || e->python_prompt || bound_prompt) &&
+       (!strcmp(op,"open") || !strcmp(op,"save") || !strcmp(op,"replace") ||
+        !strcmp(op,"set_text") || !strcmp(op,"point") ||
+        (!strcmp(op,"command") && strcmp(json_string(req,"name",""),"keyboard-quit") &&
+         strcmp(json_string(req,"name",""),"kill-emacs"))))
+        return failure(e->python_prompt?"Finish or cancel the plugin prompt first":
+                       e->close_mode?"Finish or cancel the save/close prompt first":
+                       "Finish or cancel the minibuffer prompt first");
+    if(!strcmp(op,"open") || !strcmp(op,"save") || !strcmp(op,"replace") ||
+       !strcmp(op,"set_text") || !strcmp(op,"point"))e->last_kind=0;
     if(!strcmp(op,"poll")) {
         if(!field_type(req,"since",json_type_int,true))return failure("poll requires an integer since token");
         /* A poll can also trigger a due checkpoint. */
         if(e->safety_mode)editor_recovery_tick(e,false);
         if((uint64_t)json_int(req,"since",-1)==editor_state_id(e,rows,cols)){
             json_object *r=json_object_new_object();json_object_object_add(r,"ok",json_object_new_boolean(true));
-            json_object_object_add(r,"unchanged",json_object_new_boolean(true));json_object *id=json_field(req,"id");if(id)json_object_object_add(r,"id",json_object_get(id));return r;
+            json_object_object_add(r,"unchanged",json_object_new_boolean(true));echo_id(r,req);return r;
         }
     }else if(!strcmp(op,"snapshot") || !strcmp(op,"hello")){}
     else if(!strcmp(op,"key")) {
@@ -221,7 +238,7 @@ json_object *editor_request(Editor *e,json_object *req) {
             }
             if(ok)result=json_object_new_string_len(s,(int)(z-a));free(s);
         }
-    }else if(!strcmp(op,"clipboard_paste")) {
+    }else if(!strcmp(op,"clipboard_paste") || !strcmp(op,"yank_external")) {
         if(!field_type(req,"text",json_type_string,true))return failure("text must be a string");
         const char *s=json_string(req,"text","");
         if(json_field(req,"pane") || json_field(req,"line") || json_field(req,"column")) {
@@ -234,23 +251,14 @@ json_object *editor_request(Editor *e,json_object *req) {
                 b->point=at;b->mark_active=false;b->selection_origin=CP_SELECTION_MOUSE;b->goal_valid=false;
             }
         }
-        if(*s){e->group++;ok=editor_paste(e,s);if(ok)e->last_kind=0;}
-    }else if(!strcmp(op,"yank_external")) {
-        if(!field_type(req,"text",json_type_string,true))return failure("text must be a string");
-        const char *s=json_string(req,"text","");
-        if(json_field(req,"pane") || json_field(req,"line") || json_field(req,"column")){
-            int pane;Buffer *b;size_t at;
-            if(!coordinates(e,req,"pane",&pane,&b,&at))return failure("Invalid drop coordinates");
-            if(*e->prompt_command)return failure("Finish or cancel the minibuffer before dropping text");
-            if(b->readonly)return failure("Buffer is read-only");
-            e->panes[e->active_pane].point=editor_buffer(e)->point;e->active_pane=pane;editor_switch(e,b);
-            b->point=at;b->mark_active=false;b->goal_valid=false;
+        if(*s) {
+            if(!strcmp(op,"yank_external") && !*e->prompt_command)ok=editor_external_yank(e,s);
+            else {e->group++;ok=editor_paste(e,s);if(ok)e->last_kind=0;}
         }
-        ok=*e->prompt_command?editor_paste(e,s):editor_external_yank(e,s);
     }else if(!strcmp(op,"quit"))ok=editor_command(e,jbool(req,"force",false)?"kill-emacs":"save-buffers-kill-terminal",NULL,1,false);
     else return failure("Unknown operation");
     json_object *response=json_object_new_object();json_object_object_add(response,"ok",json_object_new_boolean(ok));if(!ok)json_set_string(response,"error",e->message);
-    json_object *id=json_field(req,"id");if(id)json_object_object_add(response,"id",json_object_get(id));if(result)json_object_object_add(response,"result",result);
+    echo_id(response,req);if(result)json_object_object_add(response,"result",result);
     /* Recovery warnings are reflected in this response's snapshot and its
      * matching state_id, never patched into an already-hashed view. */
     if(e->safety_mode && !editor_recovery_tick(e,false))json_set_string(response,"recovery_warning",e->message);

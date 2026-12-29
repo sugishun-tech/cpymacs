@@ -1,5 +1,5 @@
 """cpydiff: line-oriented comparison and merge for cpymacs."""
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 _MAX_BYTES = 16 << 20
 _MAX_LINES = 250_000
@@ -573,10 +573,29 @@ def _inventory(api):
     return {b["id"]: b for b in api.buffers()}
 
 
-def _file(path):
+def _root(origin):
+    import os
+    return origin["directory"] or os.path.dirname(origin["path"]) or os.getcwd()
+
+
+def _file(api, path):
     import os
     import stat
-    path = os.path.join(os.getcwd(), os.path.expanduser(path))
+    # Match the editor's canonical parent + leaf for new files. A live
+    # buffer may not yet exist on disk, or disk contents may have grown.
+    # _Doc applies the size limit to the actual buffer in either case.
+    parent, leaf = os.path.split(path)
+    if leaf:
+        if os.path.islink(path):
+            canonical = os.path.realpath(path, strict=True)
+        else:
+            try:
+                canonical = os.path.join(os.path.realpath(parent, strict=True), leaf)
+            except FileNotFoundError:
+                # cpymacs retains the absolute spelling until the parent exists.
+                canonical = path
+        if any(b["path"] == canonical for b in api.buffers()):
+            return canonical
     info = os.stat(path)
     if not stat.S_ISREG(info.st_mode):
         raise _Stop("Expected an existing regular file")
@@ -667,7 +686,7 @@ class _Session:
                     raise _Stop("No such existing buffer")
                 _select(api, info["id"])
             else:
-                path = _file(value)
+                path = _file(api, value)
                 existing = _inventory(api)
                 api.open_file(path)
                 info = api.buffer
@@ -701,8 +720,12 @@ class _Session:
 
     def start(self):
         import os
+        if self.command != "ediff-buffers":
+            # Resolve both arguments before visiting A can change the base.
+            root = _root(self.origin)
+            self.args = tuple(os.path.join(root, os.path.expanduser(p)) for p in self.args)
         if self.command == "ediff-directories":
-            roots = tuple(os.path.realpath(os.path.expanduser(p)) for p in self.args)
+            roots = tuple(os.path.realpath(p) for p in self.args)
             self.directory = (roots, _directories(roots), 0)
         else:
             self._build(self._visit(self.args))
@@ -1294,7 +1317,7 @@ class _Controller:
         default = next((b[field] for b in buffers if b[field] and b[field] not in values), "")
         if kind == "directory":
             default = ""
-        root = origin["directory"] or os.path.dirname(origin["path"]) or os.getcwd()
+        root = _root(origin)
         initial = "" if kind == "buffer" else os.path.join(root, "")
         shown = os.path.basename(default) if kind == "file" and os.path.dirname(default) == root else default
         if len(shown) > 64:
@@ -1313,7 +1336,7 @@ class _Controller:
                 else:
                     value = os.path.join(root, os.path.expanduser(value))
                     if kind == "file":
-                        _file(value)
+                        _file(api, value)
                     elif not os.path.isdir(value):
                         raise _Stop("Not a directory")
             except (OSError, ValueError, _Stop) as exc:

@@ -32,6 +32,12 @@ CLOCK_SHIM = r'''
 static int enabled_flag(const char *name) {
     const char *path=getenv(name);return path && access(path,F_OK)==0;
 }
+int fstatat(int fd,const char *name,struct stat *st,int flags) {
+    static int (*original)(int,const char *,struct stat *,int);
+    if(!original)original=dlsym(RTLD_NEXT,"fstatat");
+    if(!strncmp(name,"session-",8) && enabled_flag("CPYMACS_TEST_LOOKUP_FAILURE")) {errno=EIO;return -1;}
+    return original(fd,name,st,flags);
+}
 int fsync(int fd) {
     struct stat st;
     if(enabled_flag("CPYMACS_TEST_FAIL_DIRSYNC_FLAG") && syscall(SYS_fstat,fd,&st)==0 && S_ISDIR(st.st_mode)) {errno=EIO;return -1;}
@@ -319,6 +325,143 @@ class RecoveryTests(unittest.TestCase):
         session.request('save')
         self.assertEqual(path.read_bytes(), b'draft')
         self.assertEqual(self.checkpoints(), [])
+
+    def test_save_as_checkpoint_does_not_unlink_the_saved_file(self):
+        session = self.session()
+        session.set('my text')
+        destination = self.checkpoints()[0]
+        session.request('save', path=str(destination), force=True)
+        self.assertFalse(session.pane['modified'])
+        self.assertEqual(destination.read_bytes(), b'my text')
+        session.set('edited later')
+        self.assertEqual(destination.read_bytes(), b'my text')
+        other, = set(self.checkpoints()) - {destination}
+        self.assertEqual(self.payload(other)[1], b'edited later')
+
+    def test_an_unrelated_replacement_survives_checkpoint_and_cleanup(self):
+        session = self.session()
+        session.set('first')
+        old = self.checkpoints()[0]
+        replacement = self.directory / 'foreign'
+        replacement.write_bytes(b'unrelated')
+        replacement.replace(old)
+        session.set('second')
+        session.command('recovery-checkpoint')
+        self.assertEqual(old.read_bytes(), b'unrelated')
+        current, = set(self.checkpoints()) - {old}
+        self.assertEqual(self.payload(current)[1], b'second')
+        replacement.write_bytes(b'unrelated too')
+        replacement.replace(current)
+        session.request('quit', force=True)
+        self.close(session)
+        self.assertEqual(current.read_bytes(), b'unrelated too')
+        self.assertEqual(old.read_bytes(), b'unrelated')
+
+    def test_private_copies_are_readable_even_with_a_restrictive_umask(self):
+        path = self.directory / 'draft.txt'
+        path.write_bytes(b'original')
+        backups = self.directory / '.cpymacs-backups'
+        previous = os.umask(0o777)
+        try:
+            session = self.session(path)
+            session.set('edited')
+            checkpoint = self.checkpoints()[0]
+            extracted = self.directory / 'extracted'
+            self.tool('--extract', checkpoint, '--output', extracted)
+        finally:
+            os.umask(previous)
+        self.assertEqual(stat.S_IMODE(self.recovery.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(extracted.stat().st_mode), 0o600)
+        self.assertEqual(extracted.read_bytes(), b'edited')
+        self.assertEqual(stat.S_IMODE(checkpoint.stat().st_mode), 0o600)
+        self.assertEqual(self.payload(checkpoint)[1], b'edited')
+        session.request('save')
+        self.assertEqual(stat.S_IMODE(backups.stat().st_mode), 0o700)
+        backup, = backups.iterdir()
+        self.assertEqual(stat.S_IMODE(backup.stat().st_mode), 0o600)
+        self.assertEqual(backup.read_bytes(), b'original')
+
+    def test_checkpoint_recreation_and_hardlinks_do_not_lose_other_files(self):
+        session = self.session()
+        session.set('one')
+        original = self.checkpoints()[0]
+        original.unlink()
+        original.write_bytes(b'new unrelated file')
+        session.command('recovery-checkpoint')
+        self.assertEqual(original.read_bytes(), b'new unrelated file')
+        second, = set(self.checkpoints()) - {original}
+        alias = self.directory / 'hardlink'
+        os.link(second, alias)
+        session.set('two')
+        session.command('recovery-checkpoint')
+        self.assertTrue(alias.samefile(second))
+        self.assertEqual(self.payload(alias)[1], b'one')
+        third, = set(self.checkpoints()) - {original, second}
+        self.assertEqual(self.payload(third)[1], b'two')
+
+    def test_failed_lookup_does_not_remove_an_unverified_checkpoint_name(self):
+        if not self.clock.exists():
+            self.skipTest('requires fault injection')
+        flag = self.directory / 'lookup-failure'
+        session = self.session(LD_PRELOAD=self.preload_prefix + str(self.clock),
+                               CPYMACS_TEST_LOOKUP_FAILURE=str(flag))
+        session.set('one')
+        checkpoint = self.checkpoints()[0]
+        flag.touch()
+        session.set('two')
+        session.command('recovery-checkpoint', expected=False)
+        session.request('quit', force=True)
+        self.close(session)
+        self.assertEqual(self.payload(checkpoint)[1], b'one')
+
+    def test_repeated_checkpoint_replacements_and_failures_release_descriptors(self):
+        if not self.clock.exists():
+            self.skipTest('requires fault injection')
+        flag = self.directory / 'sync-failure'
+        session = self.session(LD_PRELOAD=self.preload_prefix + str(self.clock),
+                               CPYMACS_TEST_FAIL_DIRSYNC_FLAG=str(flag))
+        descriptors = Path(f'/proc/{session.proc.pid}/fd')
+        if not descriptors.exists():
+            self.skipTest('requires procfs')
+        session.set('one')
+        count = len(list(descriptors.iterdir()))
+        for i in range(30):
+            session.set(f'edit {i}')
+            flag.touch()
+            session.command('recovery-checkpoint', expected=False)
+            flag.unlink()
+            session.command('recovery-checkpoint')
+        self.assertEqual(len(list(descriptors.iterdir())), count)
+        session.request('save', path=str(self.directory / 'saved'))
+        self.assertLess(len(list(descriptors.iterdir())), count)
+        self.assertEqual(self.checkpoints(), [])
+
+    def test_an_oversized_buffer_label_does_not_make_recovery_unreadable(self):
+        session = self.session()
+        name = '日' * 30000
+        session.command('switch-to-buffer', name)
+        session.set('exact content')
+        checkpoint = self.checkpoints()[0]
+        output = self.directory / 'recovered'
+        self.tool('--extract', checkpoint, '--output', output)
+        self.assertEqual(output.read_bytes(), b'exact content')
+        records = json.loads(self.tool('--list', '--directory', self.recovery).stdout)
+        self.assertTrue(records[0]['name_truncated'])
+        self.assertTrue(name.startswith(records[0]['name']))
+
+    def test_malformed_metadata_does_not_hide_other_recoverable_files(self):
+        session = self.session()
+        session.set('ready')
+        header, content = self.payload(self.checkpoints()[0])
+        invalid = [dict(header, path='\ud800'), dict(header, name='\udc80'),
+                   dict(header, path='a\x00b'), dict(header, format=True),
+                   dict(header, created_unix=float('nan'))]
+        for number, data in enumerate(invalid):
+            snapshot = self.recovery / f'session-bad-{number}.cpr'
+            snapshot.write_bytes(MAGIC + json.dumps(data).encode() + b'\n' + content)
+        records = json.loads(self.tool('--list', '--directory', self.recovery, code=1).stdout)
+        self.assertEqual(len(records), len(invalid) + 1)
+        self.assertEqual(sum(record['verified'] for record in records), 1)
 
     def test_explicit_kill_buffer_removes_only_its_checkpoint(self):
         session = self.session()

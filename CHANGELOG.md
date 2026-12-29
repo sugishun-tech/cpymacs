@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.16 - 2026-12-30
+
+- Protect saved files and unrelated replacements during checkpoint refresh and cleanup. Keep private recovery, backup and extracted files readable by their owner under restrictive umasks. Bound long recovery labels and report damaged metadata without hiding other checkpoints.
+- Recheck file destinations when a previously missing parent directory appears. Dired carries the confirmed file identities through batch preflight and handles oversized regexp repeat counts.
+- Preserve UTF-8 cursor positions through completion window changes, line-ending conversions, undo, redo and save hooks. Respect dangling symlinks and literal tilde entries during filename completion.
+- Keep Write File, replacement and line-ending answers tied to their original buffer. Check the source buffer ID on terminal drags. Preserve clipboard state on rejected or empty external drops, clear pending prefixes on successful paste and expire yank-pop across direct saves. Echo explicit null request IDs.
+- Bundle cpydiff 0.2.1. Resolve relative Ediff arguments from the starting buffer and compare live drafts even when the file has yet to be created or its disk contents have grown.
+
 ## 0.2.15 - 2026-12-27
 
 - Show `*Completions*` as a read-only buffer in a bottom window. Keep the minibuffer live while moving between editing windows and the list. Revisit a dismissed list with `C-x b`.

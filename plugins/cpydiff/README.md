@@ -1,4 +1,4 @@
-# cpydiff 0.2.0
+# cpydiff 0.2.1
 
 Run `M-x ediff RET`, select file A, then file B. Use `TAB` for filename
 completion and `RET` to accept a path or the displayed default. Press `C-g`

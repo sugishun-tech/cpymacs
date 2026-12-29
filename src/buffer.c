@@ -292,6 +292,20 @@ static bool unresolved_symlink(const char *path) {
     /* Canonical names must never become replacement symlinks on save. */
     struct stat st;return lstat(path,&st)==0 && S_ISLNK(st.st_mode);
 }
+/* A new buffer can predate its parent directory. Once that parent exists,
+ * different spellings (including ../) may name the same directory entry.
+ * Compare parents only for matching leaves, without following the leaf. */
+static bool same_destination(const char *a,const char *b) {
+    if(!strcmp(a,b))return true;
+    const char *left=strrchr(a,'/'),*right=strrchr(b,'/');
+    if(!left || !right || strcmp(left,right))return false;
+    char *first=xstrdup(a),*second=xstrdup(b);
+    first[left-a+1]=0;second[right-b+1]=0;
+    struct stat x,y;
+    bool same=stat(first,&x)==0 && stat(second,&y)==0 &&
+              x.st_dev==y.st_dev && x.st_ino==y.st_ino;
+    free(first);free(second);return same;
+}
 /* Installing a verified temporary with rename/link can change ctime. */
 static bool same_except_ctime(const struct stat *a,const struct stat *b) {
     return a->st_dev==b->st_dev && a->st_ino==b->st_ino && a->st_size==b->st_size
@@ -476,12 +490,13 @@ static bool backup_still_named(int directory,const BackupRecord *record) {
 static bool backup_previous(int directory,const char *path,int source,
                             const struct stat *original,const unsigned char *expected,
                             BackupRecord *record) {
-    if(mkdirat(directory,".cpymacs-backups",0700)!=0 && errno!=EEXIST)return false;
+    if(editor_private_mkdirat(directory,".cpymacs-backups")!=0 && errno!=EEXIST)return false;
     int backup=open_backup_directory(directory);
     if(backup<0)return false;
     unsigned char digest[32];
     char temporary[96]="";int target=transaction_file(backup,temporary,0600);bool ok=target>=0;
     int error=ok?0:errno;
+    if(ok && fchmod(target,0600)!=0){error=errno;ok=false;}
     if(ok && !copy_digest(source,target,digest)){error=errno;ok=false;}
     if(ok && (!source_unchanged(source,original) || (expected && memcmp(expected,digest,32)))) {
         error=EBUSY;ok=false;
@@ -553,7 +568,7 @@ bool editor_open(Editor *e,const char *path) {
     char *p=absolute_path(path);
     if(!utf8_valid(p,strlen(p))){editor_message(e,"File name must be valid UTF-8");free(p);return false;}
     if(unresolved_symlink(p)){editor_message(e,"Cannot open unresolved symbolic link; create its target first");free(p);return false;}
-    for(size_t i=0;i<e->buffer_count;i++) if(e->buffers[i]->path && !strcmp(p,e->buffers[i]->path)) { editor_switch(e,e->buffers[i]); free(p); return true; }
+    for(size_t i=0;i<e->buffer_count;i++) if(e->buffers[i]->path && same_destination(p,e->buffers[i]->path)) { editor_switch(e,e->buffers[i]); free(p); return true; }
     int fd=open(p,O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC);char *s=NULL;size_t n=0;struct stat st;bool known=false;
     unsigned char digest[32]={0};
     if(fd<0 && errno!=ENOENT) { editor_message(e,"Open failed: %s",strerror(errno)); free(p); return false; }
@@ -629,7 +644,7 @@ bool editor_save(Editor *e,const char *path,bool force) {
     if(unresolved_symlink(p)){editor_message(e,"Refusing to replace a symbolic link changed since open; create its target first");free(p);return false;}
     for(size_t i=0;i<e->buffer_count;i++) {
         Buffer *other=e->buffers[i];
-        if(other!=b && other->path && !strcmp(other->path,p)) {
+        if(other!=b && other->path && same_destination(other->path,p)) {
             editor_message(e,"Destination already belongs to buffer %s",other->name);free(p);return false;
         }
     }
@@ -640,7 +655,7 @@ bool editor_save(Editor *e,const char *path,bool force) {
     if(dirfd<0){editor_message(e,"Cannot open save directory: %s",strerror(errno));free(directory);free(p);return false;}
     struct stat now;bool exists=false;
     int source=-1,fd=-1,error=0;char temporary[96]="";const char *stage="Save";bool committed=false;
-    bool same=b->path && !strcmp(b->path,p);unsigned char digest[32],old_digest[32];
+    bool same=b->path && same_destination(b->path,p);unsigned char digest[32],old_digest[32];
     BackupRecord backup;
     mode_t new_mode=0;void *new_acl=NULL;
 #ifdef __linux__

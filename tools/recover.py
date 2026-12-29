@@ -52,6 +52,22 @@ def open_snapshot(path: Path):
     return os.fdopen(descriptor, 'rb')
 
 
+def metadata_fields(pairs):
+    # Version 1 is a flat record. Validate every label before returning it
+    # in --list, including escaped lone surrogates accepted by json.loads.
+    result = {}
+    for key, value in pairs:
+        if key in result or type(value) not in (str, int, bool, type(None)):
+            raise ValueError('invalid recovery metadata field')
+        for text in (key, value):
+            if isinstance(text, str):
+                if '\x00' in text:
+                    raise ValueError('NUL in recovery metadata')
+                text.encode('utf-8')
+        result[key] = value
+    return result
+
+
 def inspect_snapshot(stream):
     before = os.fstat(stream.fileno())
     if stream.readline(len(MAGIC) + 1) != MAGIC:
@@ -59,8 +75,11 @@ def inspect_snapshot(stream):
     header = stream.readline(65537)
     if len(header) > 65536 or not header.endswith(b'\n'):
         raise ValueError('checkpoint header is oversized or incomplete')
-    metadata = json.loads(header)
-    if not isinstance(metadata, dict) or metadata.get('format') != 1:
+    try:
+        metadata = json.loads(header.decode('utf-8'), object_pairs_hook=metadata_fields)
+    except RecursionError as error:
+        raise ValueError('invalid recovery metadata nesting') from error
+    if not isinstance(metadata, dict) or type(metadata.get('format')) is not int or metadata['format'] != 1:
         raise ValueError('invalid recovery metadata')
     size = metadata.get('bytes')
     digest = metadata.get('sha256')
@@ -98,6 +117,7 @@ def extract(path: Path, output: Path) -> dict:
             computed = hashlib.sha256()
             count = 0
             with os.fdopen(descriptor, 'wb') as target:
+                os.fchmod(target.fileno(), 0o600)
                 for block in iter(lambda: stream.read(65536), b''):
                     target.write(block)
                     computed.update(block)
@@ -120,6 +140,13 @@ def extract(path: Path, output: Path) -> dict:
                 pass
             raise
     return metadata
+
+
+def print_json(data, **options):
+    # Keep Unicode filenames readable while escaping arbitrary filesystem
+    # bytes represented by Python as surrogate escapes.
+    text = json.dumps(data, ensure_ascii=False, **options)
+    print(text.encode('utf-8', 'backslashreplace').decode('utf-8'))
 
 
 def main(argv=None) -> int:
@@ -149,12 +176,12 @@ def main(argv=None) -> int:
                 except (ValueError, OSError, UnicodeError) as error:
                     records.append({'snapshot': str(path), 'verified': False, 'error': str(error)})
                     damaged = True
-            print(json.dumps(records, ensure_ascii=False, indent=2))
+            print_json(records, indent=2)
             return 1 if damaged else 0
         if args.output is None:
             parser.error('--extract requires --output NEW_FILE')
         metadata = extract(args.extract, args.output)
-        print(json.dumps({'output': str(args.output), 'bytes': metadata['bytes'], 'sha256': metadata['sha256']}, ensure_ascii=False))
+        print_json({'output': str(args.output), 'bytes': metadata['bytes'], 'sha256': metadata['sha256']})
         return 0
     except (ValueError, OSError, UnicodeError) as error:
         print(f'cpymacs recovery: {error}', file=sys.stderr)

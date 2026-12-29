@@ -42,7 +42,7 @@ typedef struct {
     int menu_x, menu_y, menu_hover, start_x, start_y, mouse_x, mouse_y, source_pane;
     int painted_cursor_x, painted_cursor_y, painted_menu_y;
     bool painted_body_cursor, painted_menu;
-    int64_t drag_start, drag_end, drag_revision, paste_state;
+    int64_t drag_start, drag_end, drag_revision, drag_buffer_id, paste_state;
     char notice[256],painted_hint[2048];
 } Terminal;
 
@@ -992,6 +992,7 @@ static void mouse_event(Terminal *terminal,const InputEvent *event) {
             if(inside) {
                 json_object *r=position_request(terminal->dragging?"drag":"click",pane,line,column);
                 if(terminal->dragging) {
+                    json_set_int(r,"buffer_id",terminal->drag_buffer_id);
                     json_set_int(r,"source_pane",terminal->source_pane);json_set_int(r,"start",terminal->drag_start);json_set_int(r,"end",terminal->drag_end);json_set_int(r,"revision",terminal->drag_revision);
                     json_object_object_add(r,"copy",json_object_new_boolean(copy));
                 }
@@ -1060,6 +1061,7 @@ static void mouse_event(Terminal *terminal,const InputEvent *event) {
         json_object *answer=send_request(terminal,r),*hit=json_field(answer,"result");
         if(answer && jbool(answer,"ok",false) && jbool(hit,"selected",false)) {
             terminal->drag_pending=true;terminal->dragging=false;terminal->source_pane=pane;
+            terminal->drag_buffer_id=json_int(hit,"buffer_id",-1);
             terminal->drag_start=json_int(hit,"start",0);terminal->drag_end=json_int(hit,"end",0);terminal->drag_revision=json_int(hit,"revision",0);
             json_object_put(answer);return;
         }

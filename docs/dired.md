@@ -134,5 +134,6 @@ Buffer undo and [safety-mode backups](safety.md) do not reverse these changes.
 - Copies preserve symbolic links and reject special files such as FIFOs.
   Copy and rename use Linux `renameat2` with `RENAME_NOREPLACE`. Moving
   across filesystems is unsupported. A batch can stop after completing some
-  entries. cpymacs rechecks entries as it processes the batch. Filesystem
-  operations can race with other programs. Check the result before retrying.
+  entries. cpymacs checks all sources against the listing before it starts
+  and rechecks each entry as it processes the batch. Filesystem operations
+  can race with other programs. Check the result before retrying.

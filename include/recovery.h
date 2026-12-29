@@ -2,6 +2,9 @@
 #define CPYMACS_RECOVERY_H
 #include "editor.h"
 
+/* mkdirat(0700) with owner access preserved for private safety copies. */
+int editor_private_mkdirat(int parent,const char *name);
+
 /* Called only at request boundaries, idle timeouts and shutdown, never in a signal
  * handler. force bypasses the 30-second retry/write interval. Fast mode is a
  * no-op without allocation, environment reads or I/O; forced requests fail.

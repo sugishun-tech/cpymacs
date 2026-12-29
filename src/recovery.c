@@ -1,4 +1,4 @@
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE
 #include "recovery.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -16,10 +16,12 @@
 typedef struct {
     int id;
     uint64_t revision,attempt_ms,checked_ms;
+    int pin;
+    dev_t device;
     ino_t inode;
     off_t size;
     struct timespec changed;
-    bool checkpointed,attempted,durable;
+    bool attempted,durable;
     char file[96];
 } RecoverySlot;
 typedef struct {
@@ -45,6 +47,22 @@ static bool recovery_enabled(Editor *e) {
     }
     return e->recovery_setting==1;
 }
+int editor_private_mkdirat(int parent,const char *name) {
+    if(mkdirat(parent,name,0700)!=0)return -1;
+    /* A restrictive umask can remove owner permissions too. Repair only
+     * directories we just created, without changing the process umask or
+     * following a substituted symlink. Linux O_PATH works even for mode 0. */
+    int fd=openat(parent,name,O_PATH|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if(fd<0)return -1;
+    struct stat st;
+    int result=fstat(fd,&st);
+    if(!result && (st.st_uid!=geteuid() || (st.st_mode&0077))){errno=EPERM;result=-1;}
+    if(!result && (st.st_mode&0700)!=0700) {
+        char path[64];snprintf(path,sizeof path,"/proc/self/fd/%d",fd);
+        result=chmod(path,(st.st_mode&07000)|0700);
+    }
+    int error=errno;close(fd);if(result)errno=error;return result;
+}
 /* Open each component without following symlinks. Parent directories may have
  * ordinary system permissions; the final checkpoint directory is owner-only. */
 static int private_directory(const char *path,bool create) {
@@ -55,7 +73,7 @@ static int private_directory(const char *path,bool create) {
         char *end=strchr(part,'/');if(end)*end=0;
         if(!*part || !strcmp(part,".") || !strcmp(part,"..")){close(fd);free(copy);errno=EINVAL;return -1;}
         if(create) {
-            if(mkdirat(fd,part,0700)==0) {
+            if(editor_private_mkdirat(fd,part)==0) {
                 if(fsync(fd)!=0){int error=errno;close(fd);free(copy);errno=error;return -1;}
             } else if(errno!=EEXIST){int error=errno;close(fd);free(copy);errno=error;return -1;}
         }
@@ -158,15 +176,33 @@ static RecoverySlot *slot_for(Recovery *r,int id) {
     if(empty){empty->id=id;snprintf(empty->file,sizeof empty->file,"session-%s-buffer-%d.cpr",r->token,id);}
     return empty;
 }
+static bool checkpoint_identity(const RecoverySlot *slot,const struct stat *named) {
+    return slot->pin && S_ISREG(named->st_mode) && named->st_nlink==1 &&
+           named->st_dev==slot->device && named->st_ino==slot->inode;
+}
 /* A revision identifies the in-memory text only. A cleanup tool can remove
  * or truncate its last checkpoint while the buffer remains untouched. */
 static bool checkpoint_present(Recovery *r,RecoverySlot *slot) {
     struct stat named;
     return directory_named(r) &&
            fstatat(r->directory,slot->file,&named,AT_SYMLINK_NOFOLLOW)==0 &&
-           S_ISREG(named.st_mode) && named.st_nlink==1 && named.st_ino==slot->inode &&
+           checkpoint_identity(slot,&named) &&
            named.st_size==slot->size && named.st_ctim.tv_sec==slot->changed.tv_sec &&
            named.st_ctim.tv_nsec==slot->changed.tv_nsec;
+}
+/* A Save As or an external rename can turn the old checkpoint pathname into
+ * an ordinary file. Only refresh our own inode. Leave unrelated entries
+ * alone and choose a fresh name in this session. */
+static bool checkpoint_destination(Recovery *r,RecoverySlot *slot) {
+    for(unsigned attempt=0;attempt<128;attempt++) {
+        struct stat st;
+        if(fstatat(r->directory,slot->file,&st,AT_SYMLINK_NOFOLLOW)!=0)return errno==ENOENT;
+        if(checkpoint_identity(slot,&st))return true;
+        if(slot->pin)close(slot->pin);
+        slot->pin=0;slot->durable=false;
+        snprintf(slot->file,sizeof slot->file,"session-%s-buffer-%d-%lu.cpr",r->token,slot->id,++r->serial);
+    }
+    errno=EEXIST;return false;
 }
 static bool checkpoint(Recovery *r,RecoverySlot *slot,Buffer *b) {
     if(!directory_named(r))return false;
@@ -175,7 +211,15 @@ static bool checkpoint(Recovery *r,RecoverySlot *slot,Buffer *b) {
     json_object *metadata=json_object_new_object();if(!metadata){errno=ENOMEM;return false;}
     json_object_object_add(metadata,"format",json_object_new_int(1));
     json_object_object_add(metadata,"path",b->path?json_object_new_string(b->path):NULL);
-    json_object_object_add(metadata,"name",json_object_new_string(b->name));
+    /* The extractor bounds its metadata line at 64 KiB. Protocol buffer
+     * labels can be much larger; keep a UTF-8 preview, never trim the path
+     * or the payload. Account for six-byte JSON escapes in the label. */
+    size_t label=strlen(b->name);
+    if(label>4096) {
+        label=utf8_complete_prefix(b->name,4096);
+        json_object_object_add(metadata,"name_truncated",json_object_new_boolean(true));
+    }
+    json_object_object_add(metadata,"name",json_object_new_string_len(b->name,(int)label));
     json_object_object_add(metadata,"buffer_id",json_object_new_int(b->id));
     json_object_object_add(metadata,"point",json_object_new_int64((int64_t)b->point));
     json_object_object_add(metadata,"revision",json_object_new_int64((int64_t)b->revision));
@@ -185,6 +229,7 @@ static bool checkpoint(Recovery *r,RecoverySlot *slot,Buffer *b) {
     json_object_object_add(metadata,"created_unix",json_object_new_int64((int64_t)time(NULL)));
     const char *json=json_object_to_json_string_ext(metadata,JSON_C_TO_STRING_PLAIN);
     size_t json_size=strlen(json),header_size=sizeof RECOVERY_MAGIC-1+json_size+1;
+    if(json_size>=65536){json_object_put(metadata);errno=EFBIG;return false;}
     char *header=xmalloc(header_size+1);snprintf(header,header_size+1,"%s%s\n",RECOVERY_MAGIC,json);
     json_object_put(metadata);
     char temporary[128];int fd=-1;
@@ -194,7 +239,7 @@ static bool checkpoint(Recovery *r,RecoverySlot *slot,Buffer *b) {
         if(fd>=0 || errno!=EEXIST)break;
     }
     if(fd<0){free(header);return false;}
-    bool ok=write_all(fd,header,header_size);int error=ok?0:errno;
+    bool ok=fchmod(fd,0600)==0 && write_all(fd,header,header_size);int error=ok?0:errno;
     FILE *stream=NULL;
     if(ok) {stream=fdopen(fd,"r+b");if(!stream){error=errno;ok=false;}}
     if(ok && b->bom && fwrite("\xef\xbb\xbf",1,3,stream)!=3){error=errno;ok=false;}
@@ -203,12 +248,17 @@ static bool checkpoint(Recovery *r,RecoverySlot *slot,Buffer *b) {
     if(ok && !verify_snapshot(fd,header,header_size,b)){error=errno;ok=false;}
     struct stat verified;
     if(ok && (fsync(fd)!=0 || fstat(fd,&verified)!=0)){error=errno;ok=false;}
+    /* A device/inode pair can be reused immediately after unlink. Keep
+     * one close-on-exec reference per live checkpoint until retirement. */
+    int pin=-1;
+    if(ok && (pin=fcntl(fd,F_DUPFD_CLOEXEC,3))<0){error=errno;ok=false;}
     if(stream) {if(fclose(stream)!=0 && ok){error=errno;ok=false;}} else close(fd);
     free(header);
-    if(ok && !directory_named(r)){error=errno;ok=false;}
+    if(ok && (!directory_named(r) || !checkpoint_destination(r,slot))){error=errno;ok=false;}
     if(ok && renameat(r->directory,temporary,r->directory,slot->file)!=0){error=errno;ok=false;}
     if(ok) {
-        slot->checkpointed=true;slot->durable=false;
+        if(slot->pin)close(slot->pin);
+        slot->pin=pin;slot->durable=false;slot->device=verified.st_dev;slot->inode=verified.st_ino;
         struct stat named;
         if(fsync(r->directory)!=0 || !directory_named(r) ||
            fstatat(r->directory,slot->file,&named,AT_SYMLINK_NOFOLLOW)!=0){error=errno;ok=false;}
@@ -221,21 +271,30 @@ static bool checkpoint(Recovery *r,RecoverySlot *slot,Buffer *b) {
             slot->revision=b->revision;slot->durable=true;
         }
     }
-    else if(unlinkat(r->directory,temporary,0)!=0 && errno!=ENOENT)
-        perror("cpymacs: recovery temporary cleanup");
+    else {
+        if(pin>=0)close(pin);
+        if(unlinkat(r->directory,temporary,0)!=0 && errno!=ENOENT)
+            perror("cpymacs: recovery temporary cleanup");
+    }
     if(!ok)errno=error?error:EIO;
     return ok;
 }
 void editor_recovery_forget(Editor *e,Buffer *b) {
     Recovery *r=e->recovery;if(!r || r->directory<0)return;
     for(size_t i=0;i<CP_MAX_BUFFERS;i++)if(r->slots[i].id==b->id) {
-        if(r->slots[i].checkpointed) {
-            if((unlinkat(r->directory,r->slots[i].file,0)!=0 && errno!=ENOENT) || fsync(r->directory)!=0) {
+        RecoverySlot *slot=&r->slots[i];
+        if(slot->pin) {
+            struct stat st;
+            bool found=fstatat(r->directory,slot->file,&st,AT_SYMLINK_NOFOLLOW)==0;
+            if((!found && errno!=ENOENT) ||
+               (found && checkpoint_identity(slot,&st) &&
+                ((unlinkat(r->directory,slot->file,0)!=0 && errno!=ENOENT) || fsync(r->directory)!=0))) {
                 editor_message(e,"Recovery checkpoint cleanup failed: %s",strerror(errno));
-                editor_diagnostic(e->message);return;
+                editor_diagnostic(e->message);
             }
+            close(slot->pin);
         }
-        memset(&r->slots[i],0,sizeof r->slots[i]);return;
+        memset(slot,0,sizeof *slot);return;
     }
 }
 bool editor_recovery_tick(Editor *e,bool force) {
@@ -286,6 +345,7 @@ bool editor_recovery_tick(Editor *e,bool force) {
 }
 void editor_recovery_destroy(Editor *e) {
     Recovery *r=e->recovery;if(!r)return;
+    for(size_t i=0;i<CP_MAX_BUFFERS;i++)if(r->slots[i].pin)close(r->slots[i].pin);
     if(r->directory>=0)close(r->directory);free(r->path);free(r);e->recovery=NULL;
 }
 void editor_recovery_finish(Editor *e,bool discard) {

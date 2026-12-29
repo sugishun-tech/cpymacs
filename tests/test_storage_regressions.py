@@ -9,6 +9,42 @@ from test_integration import Session
 
 
 class StorageRegressions(unittest.TestCase):
+    def test_late_parent_creation_does_not_hide_another_buffers_destination(self):
+        for mode in ('--fast', '--safety'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                target = root / 'draft.txt'
+                target.write_bytes(b'original')
+                parent = root / 'not-created-yet'
+                alias = parent / '..' / target.name
+                session = Session(mode, '--no-python', target, env=dict(os.environ, CPYMACS_RECOVERY='0'))
+                try:
+                    session.request('open', path=str(alias))
+                    session.set('second buffer')
+                    parent.mkdir()
+                    response = session.request('save', force=True, expected=False)
+                    self.assertIn('already belongs', response['error'])
+                    self.assertEqual(target.read_bytes(), b'original')
+                    self.assertEqual(session.text(), 'second buffer')
+                    self.assertTrue(session.pane['modified'])
+                finally:
+                    session.close()
+
+    def test_reopening_through_a_late_parent_alias_reuses_the_draft(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            parent = root / 'create-later'
+            alias = parent / '..' / 'draft.txt'
+            session = Session('--fast', '--no-python', alias)
+            try:
+                session.set('unsaved')
+                parent.mkdir()
+                session.request('open', path=str(root / 'draft.txt'))
+                self.assertEqual(session.text(), 'unsaved')
+                self.assertTrue(session.pane['modified'])
+            finally:
+                session.close()
+
     def test_same_size_external_edit_with_restored_mtime_is_not_overwritten(self):
         with tempfile.TemporaryDirectory(prefix='cpymacs-storage-') as directory:
             path = Path(directory) / 'preserved-timestamp.txt'

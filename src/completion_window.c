@@ -124,9 +124,13 @@ void editor_completion_arrange(Editor *e,char key) {
     if(!w->saved_count){
         w->saved_count=e->pane_count-(e->completions?1:0);
         w->saved_layout=e->layout;w->saved_origin=w->origin;
-        if(!e->completions){
-            e->panes[e->active_pane].point=editor_buffer(e)->point;
-            memcpy(w->original,e->panes,(size_t)w->saved_count*sizeof(Pane));
+        e->panes[e->active_pane].point=editor_buffer(e)->point;
+        for(int i=0;i<w->saved_count;i++){
+            /* Retain pre-list scroll positions, but take live markers.
+               Edits since the listing appeared may have shifted UTF-8
+               boundaries before the tree was parked. */
+            if(e->completions)w->original[i].point=e->panes[i].point;
+            else w->original[i]=e->panes[i];
         }
     }
     Pane listing={0};

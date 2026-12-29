@@ -131,6 +131,7 @@ class JsonProtocolTests(unittest.TestCase):
                 accepted += 1
                 self.assertTrue(got["ok"], (index, frame, got))
                 self.assertEqual(got["result"], "", (index, frame, got))
+                self.assertEqual("id" in got, "id" in want, (index, frame, got))
                 self.assertEqual(got.get("id"), want.get("id"), (index, frame, got))
         self.assertGreater(accepted, 2400)
         self.assertGreater(rejected, 2400)

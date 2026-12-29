@@ -84,6 +84,58 @@ class Editor(unittest.TestCase):
         e.keys("C-g")
         self.assertEqual(e.text().encode(), a.read_bytes())
 
+    def test_compare_unsaved_new_file_from_prompt(self):
+        e = self.editor()
+        new = self.dir / "draft.txt"
+        e.send("open", path=str(new))
+        e.send("insert", text="unsaved")
+        state = e.mx("ediff-files", "", self.b.name)
+        self.assertIn("Ediff 1/1", state["message"])
+        e.keys("a", "q")
+        self.assertEqual(e.text(), "unsaved")
+        e.command("switch-to-buffer", self.b.name)
+        self.assertEqual(e.text(), "unsaved")
+        self.assertFalse(new.exists())
+        self.assertNotEqual(self.b.read_text(), "unsaved")
+        self.assertIn("No such file", e.compare("missing", self.b)["message"])
+
+    def test_live_draft_before_its_directory_exists(self):
+        e = self.editor()
+        new = self.dir / "later" / "draft"
+        e.send("open", path=str(new))
+        e.send("insert", text="draft")
+        self.assertIn("Ediff 1/1", e.compare(new, self.b)["message"])
+        e.keys("q")
+        self.assertEqual(e.text(), "draft")
+        self.assertFalse(new.parent.exists())
+
+    def test_relative_arguments_use_one_origin_even_when_first_file_switches(self):
+        e = self.editor()
+        nested = self.dir / "subdir"
+        (nested / "left").mkdir(parents=True)
+        (nested / "left" / "a").write_text("A")
+        (nested / "b").write_text("B")
+        (nested / "left" / "b").write_text("wrong")
+        (self.dir / "b").write_text("wrong")
+        e.send("open", path=str(nested / "origin"))
+        state = e.compare("left/a", "b")
+        self.assertIn("Ediff 1/1", state["message"])
+        e.keys("a", "w", "b", "q")
+        self.assertEqual((nested / "b").read_text(), "A")
+        self.assertEqual((nested / "left" / "b").read_text(), "wrong")
+        self.assertEqual((self.dir / "b").read_text(), "wrong")
+
+    def test_live_buffer_size_takes_precedence_over_external_growth(self):
+        e = self.editor()
+        e.send("open", path=str(self.a))
+        e.send("insert", text="unsaved")
+        with self.a.open("r+b") as stream:
+            stream.truncate(17 << 20)
+        self.assertIn("Ediff 1/2", e.compare(self.a, self.b)["message"])
+        e.keys("q")
+        self.assertTrue(e.text().startswith("unsaved"))
+        self.assertEqual(self.a.stat().st_size, 17 << 20)
+
     def test_copy_keeps_numbers_restore_by_region_and_save_sides(self):
         e = self.editor("safety")
         a = b"start\nleft\nx\nmid\na\n"

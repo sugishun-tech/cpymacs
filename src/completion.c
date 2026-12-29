@@ -101,6 +101,9 @@ static bool expand_parent(Editor *e,size_t end) {
         struct stat st;
         if(stat(path,&st)!=0){
             if(errno!=ENOENT || !len || ++scans>16)return false;
+            /* ENOENT also describes a dangling symlink. It is a literal
+               directory entry, so never redirect it to a longer sibling. */
+            if(lstat(path,&st)==0 || errno!=ENOENT)return false;
             path[at]=0;
             DIR *dir=opendir(at?path:".");if(!dir)return false;
             bool found=false;
@@ -192,6 +195,12 @@ fail:
    previewing a directory must not move the next replacement inside it. */
 static bool use_candidate(Editor *e,const char *name) {
     size_t n=strlen(name),from=e->completion_from;
+    /* A literal entry picked at the start of a relative path must survive
+       the home-directory expansion performed on submission. */
+    if(!from && editor_filename_prompt(e->prompt_command) &&
+       (!strcmp(name,"~") || !strcmp(name,"~/"))){
+        name=n==1?"./~":"./~/";n+=2;
+    }
     if(e->input[e->completion_to]=='/' && n && name[n-1]=='/')n--;
     if(!editor_input_replace(e,e->completion_from,e->completion_to,name,n))return false;
     e->completion_from=from;e->completion_to=e->input_point;

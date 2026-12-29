@@ -326,6 +326,32 @@ class DiredTests(unittest.TestCase):
         s.keys("RET")
         self.assertEqual(s.text(), "unsavedtwo")
 
+    def test_replacement_after_confirmation_aborts_whole_batch(self):
+        # Reproduce the gap between the UI's last check and batch preflight
+        # without relying on a timing-sensitive background writer.
+        config = self.root.parent / "writer.py"
+        config.write_text("""\
+from dired import operations
+def replace_last(func):
+    def wrapped(paths, *args, **kwargs):
+        victim = paths[-1]
+        (victim.parent / "replacement").replace(victim)
+        return func(paths, *args, **kwargs)
+    return wrapped
+for name in ("delete", "transfer", "links"):
+    setattr(operations, name, replace_last(getattr(operations, name)))
+""")
+        s = self.start("--config", config, self.root)
+        for action in "DRCHSY":
+            with self.subTest(action=action):
+                (self.root / "replacement").write_text("new")
+                s.keys("g", "U", "j", *self.first.name, "RET", "m", "m", action)
+                s.keys(*("yes" if action == "D" else self.child.name), "RET")
+                self.assertIn("changed", s.state["message"])
+                self.assertEqual(self.first.read_text(), "one")
+                self.assertEqual(self.second.read_text(), "new")
+                self.assertEqual([p.name for p in self.child.iterdir()], ["日本 語.py"])
+
     def test_escaped_names_and_dangling_symlinks(self):
         special = self.root / "-a\nD  fake\x1b"
         special.write_text("original")
@@ -417,6 +443,15 @@ class DiredTests(unittest.TestCase):
         s.keys("*", "/", "C-u", "*", "/")
         self.assertEqual(self.marks(), ["*", " ", " ", " ", " "])
         self.assertTrue(backup.exists() and autosave.exists())
+
+    def test_regexp_repeat_overflow_leaves_flags_and_input_usable(self):
+        s = self.start()
+        s.keys("m", "%", "d", *"b{99999999999}", "RET")
+        self.assertFalse(s.state["prompt"])
+        self.assertTrue(s.state["message"])
+        self.assertEqual(self.marks(), ["*", " ", " "])
+        s.keys("%", "d", "^", "b", "RET")
+        self.assertEqual(self.marks(), ["*", "D", " "])
 
     def test_prefix_overrides_marks_including_explicit_one(self):
         s = self.start()

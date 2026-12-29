@@ -40,6 +40,11 @@ class RenderProtocolTests(unittest.TestCase):
         return self.req('hit_test',pane=0,line=0,column=start,no_snapshot=True)['result']
     def drag(self,hit,column,**kw):
         return self.req('drag',source_pane=0,pane=0,line=0,column=column,start=hit['start'],end=hit['end'],revision=hit['revision'],**kw)
+    def test_null_id_echo_is_distinct_from_an_absent_id(self):
+        token=self.state['state_id']
+        self.assertEqual(self.req('poll',since=token,id=None),{'ok':True,'unchanged':True,'id':None})
+        self.assertNotIn('id',self.req('poll',since=token))
+
     def test_conditional_poll_tracks_edits_cursor_theme_and_resize(self):
         token=self.state['state_id']
         a=self.req('poll',since=token,id='client',rows=8,cols=20)
@@ -112,6 +117,28 @@ class RenderProtocolTests(unittest.TestCase):
         self.req('clipboard_paste',text=' text')
         self.req('key',key='x')
         self.assertEqual(self.text(),'pasted textx')
+
+    def test_external_yank_clears_prefix_only_after_insertion(self):
+        self.req("key",key="M-3")
+        self.req("yank_external",text="日")
+        self.req("key",key="x")
+        self.assertEqual(self.text(),"日x")
+        self.req("key",key="C-x")
+        self.req("yank_external",text="本")
+        self.assertEqual(self.state["prefix"],"")
+        self.req("command",name="toggle-read-only")
+        self.req("key",key="C-x")
+        self.req("yank_external",text="rejected",ok=False)
+        self.assertEqual(self.req("kill_ring")["result"],"本")
+        self.assertEqual(self.state["prefix"],"C-x")
+
+    def test_empty_external_drop_preserves_point_and_selection(self):
+        self.set("abcde")
+        self.select(1,3)
+        token=self.state["state_id"]
+        self.req("yank_external",pane=0,line=0,column=4,text="")
+        self.assertEqual(self.state["state_id"],token)
+        self.assertEqual(self.req("selection")["result"],"bc")
 
     def test_empty_rejected_and_readonly_paste_keep_pending_prefix(self):
         self.req('key',key='C-x')
@@ -331,6 +358,20 @@ class RenderProtocolTests(unittest.TestCase):
         hit=self.select(1,5)
         revision=hit['revision'];self.drag(hit,3)
         self.assertEqual(self.pane['revision'],revision)
+    def test_drag_rejects_reused_source_pane_at_same_revision(self):
+        self.set("abcde")
+        hit=self.select(0,2)
+        self.req("command",name="switch-to-buffer",argument="other")
+        self.set("56789")
+        self.assertEqual(self.pane["revision"],hit["revision"])
+        self.drag(hit,4,buffer_id=hit["buffer_id"],ok=False)
+        self.assertEqual(self.text(),"56789")
+        self.drag(hit,4,buffer_id="invalid",ok=False)
+        self.assertEqual(self.text(),"56789")
+        self.req("command",name="switch-to-buffer",argument="*scratch*")
+        self.drag(hit,4,buffer_id=hit["buffer_id"])
+        self.assertEqual(self.text(),"cdabe")
+
     def test_drag_stale_revision_and_invalid_utf8_boundary_do_not_edit(self):
         self.set('日本 tail');hit=self.select(0,2)
         self.req('insert',text='X');before=self.text()

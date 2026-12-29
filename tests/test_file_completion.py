@@ -112,6 +112,21 @@ class FilenameCompletion(unittest.TestCase):
         s.keys("TAB", "RET")
         self.assertEqual(s.text(), "demo.pyc")
 
+    def test_relative_tilde_choice_remains_literal(self):
+        self.files("~")
+        s = self.session("--no-python")
+        s.keys("C-x", "C-f", "C-a", "C-k", "M-<up>")
+        self.assertEqual(s.state["input"], "./~")
+        s.keys("M-<up>", "M-<down>", "M-RET")
+        self.assertEqual(s.text(), "~")
+        (self.root / "~").unlink()
+        (self.root / "~").mkdir()
+        self.files("~/note")
+        s.keys("C-x", "C-f", "C-a", "C-k", "M-<up>", "M-RET")
+        self.assertEqual(s.state["input"], "./~/")
+        s.keys("n", "TAB", "RET")
+        self.assertEqual(s.text(), "~/note")
+
     def test_no_match_new_file_and_write_file(self):
         s = self.session("--no-python")
         s.keys("C-x", "C-f", *"not here", "TAB")
@@ -270,6 +285,18 @@ class FilenameCompletion(unittest.TestCase):
         self.assertEqual(s.state["input"], self.prefix + "project/target")
         s.keys("M-<up>", "M-<down>", "M-RET", "RET")
         self.assertEqual(s.text(), "project/target")
+
+    def test_missing_parent_expansion_respects_dangling_symlink(self):
+        (self.root / "proj").symlink_to("missing")
+        (self.root / "project").mkdir()
+        self.files("project/note")
+        s = self.session("--no-python")
+        s.keys("C-x", "C-f", *"proj/n", "TAB")
+        self.assertEqual(s.state["input"], self.prefix + "proj/n")
+        self.assertNotIn("completions", s.state)
+        (self.root / "proj").unlink()
+        s.keys("TAB")
+        self.assertEqual(s.state["input"], self.prefix + "project/note")
 
     def test_horizontal_grid_movement_and_focus_cancel(self):
         self.files(*(f"file{i}" for i in range(7)))
@@ -574,6 +601,34 @@ class FilenameCompletion(unittest.TestCase):
         self.assertEqual(s.text(), "日original buffer")
         self.assertEqual([p["point"] for p in s.state["panes"]], [3, 4])
         self.assertEqual(s.pane["index"], 1)
+
+    def test_utf8_edit_before_first_temporary_window_change(self):
+        self.files("aa", "ab")
+        s = self.session("--no-python")
+        s.keys("C-x", "3", "C-x", "o", "C-f", "C-x", "C-f", "a", "TAB",
+               "C-x", "o", "日", "C-x", "1", "C-x", "o", "C-g")
+        self.assertEqual([p["point"] for p in s.state["panes"]], [3, 4])
+        self.assertEqual(s.pane["index"], 1)
+        s.keys("!")
+        self.assertEqual(s.text(), "日o!riginal buffer")
+
+    def test_parked_panes_track_line_ending_undo_redo(self):
+        self.files("aa", "ab")
+        self.original.write_text("a\n日\nx")
+        for key, text, points in (("C-/", "a\n日\nx", [2, 5]),
+                                  ("C-?", "a\r\n日\r\nx", [3, 6])):
+            with self.subTest(key=key):
+                s = self.session("--no-python")
+                s.request("point", byte=2)
+                s.command("set-line-ending", "crlf")
+                if key == "C-?":
+                    s.command("undo")
+                s.keys("C-x", "3", "C-x", "o", "C-f")
+                s.keys("C-x", "C-f", "a", "TAB", "C-x", "o", "C-x", "1",
+                       key, "C-x", "o", "C-g")
+                self.assertEqual(s.text(), text)
+                self.assertEqual([p["point"] for p in s.state["panes"]], points)
+                self.assertEqual(s.pane["index"], 1)
 
     def test_reopened_list_is_readonly_from_python_and_cannot_be_saved(self):
         self.files("aa", "ab")

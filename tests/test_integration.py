@@ -836,6 +836,20 @@ api.bind_key("C-c r", "redefine-macro")
                 s.command('yank-pop', expected=False)
                 self.assertEqual(s.text(), before)
 
+    def test_direct_save_hook_cannot_leave_stale_yank_pop_range(self):
+        config = self.config("from cpymacs import api\n"
+                             "api.on('after_save', lambda editor: editor.set_text('oldNEW'))\n")
+        path = self.directory / 'hook.txt'
+        s = self.session('--config', config, path)
+        s.request('yank_external', text='old')
+        s.request('yank_external', text='new')
+        s.request('save')
+        self.assertEqual(path.read_text(), 'oldnew')
+        self.assertEqual(s.pane['point'], 6)
+        s.keys('M-y', expected=False)
+        self.assertEqual(s.text(), 'oldNEW')
+        self.assertTrue(s.pane['modified'])
+
     def test_clicking_another_buffer_invalidates_yank_pop(self):
         s = self.session('--no-python')
         s.command('split-window-right')
